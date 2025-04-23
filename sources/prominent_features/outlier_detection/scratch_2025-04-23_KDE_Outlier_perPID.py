@@ -54,6 +54,14 @@ df_voltage, _, _, _ = \
 # -- Check that features are in df columns
 features = sorted(list(set(df_voltage.columns).intersection(set(features))))
 
+
+features = ['alpha_mean',
+            'psd_beta',
+            'psd_delta',
+            'psd_gamma',
+            'rms_ap',
+            'rms_lf']
+
 ##
 # Take PID into new DF and drop PID from df_voltage (baseline distribution)
 pid = '0ce74616-abf8-47c2-86d9-f821cd25efd3'
@@ -73,7 +81,6 @@ y = df_new[feature].values
 plt.scatter(y, 2000 * np.ones(y.shape))
 
 
-
 ##
 # Regions
 regions = np.unique(df_new[mapping + '_id']).astype(int)
@@ -84,9 +91,13 @@ for count, region in tqdm.tqdm(enumerate(regions), total=len(regions)):
     df_region = select_series(df_voltage, features=features,
                               acronym=None, id=region, mapping=mapping)
 
-    # Get channel indices that are in region
+    # Get channel indices that are in region, keeping only feature values
     df_new_compute = select_series(df_new, features=features,
                                    acronym=None, id=region, mapping=mapping)
+    # Get channel indices that are in region, but keeping all info besides features
+    idx_reg = np.where(df_new[mapping + '_id'] == region)
+    df_new_compute2 = df_new.iloc[idx_reg].copy()
+
 
     train_data = df_region.to_numpy()
     test_data = df_new_compute.to_numpy()
@@ -95,14 +106,14 @@ for count, region in tqdm.tqdm(enumerate(regions), total=len(regions)):
     score_out = detect_outliers_kde(train_data, test_data)
 
     # Save into new column
-    df_new_compute[feature + '_q'] = score_out  # TODO check ordering of channels
+    df_new_compute2[feature + '_q'] = score_out  # TODO check ordering of channels
 
 
     # Concatenate dataframes
     if count == 0:
-        df_save = df_new_compute.copy()
+        df_save = df_new_compute2.copy()
     else:
-        df_save = pd.concat([df_save, df_new_compute])
+        df_save = pd.concat([df_save, df_new_compute2])
 
 ##
 # Assign high and low values for picked threshold
