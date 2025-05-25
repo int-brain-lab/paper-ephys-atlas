@@ -53,7 +53,7 @@ def compute_outlier_gaussianfit(train_data, test_data, debug=False):
 
     if np.min(test_data) < np.min(x_train):
         # Pad below
-        add_x = np.arange(np.min(test_data), np.min(x_train) - n_padbin_add * bin_width, bin_width)
+        add_x = np.arange(np.min(test_data) - n_padbin_add * bin_width, np.min(x_train), bin_width)
         add_y = np.zeros(np.shape(add_x))
         x_train = np.concatenate((add_x, x_train))
         hist_train = np.concatenate((add_y, hist_train))
