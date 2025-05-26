@@ -68,6 +68,8 @@ def compute_outlier_gaussianfit(train_data, test_data, debug=False):
     # Step 4: Generate new y-values from test data
     y_test = interp_func(test_data)
 
+    # TODO remove padded values in y_train before doing the comparison
+
     # Step 5: Compute output probability for test samples to be outliers
     # We need to create a matrix
     # Put score train vertically, score test horizontally
