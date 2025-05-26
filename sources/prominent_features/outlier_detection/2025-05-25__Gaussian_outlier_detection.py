@@ -38,25 +38,32 @@ def debug_plot(x_train, y_train, hist_train, test_data, y_test, proba_test):
 def compute_outlier_gaussianfit(train_data, test_data, debug=False):
     # Step 1: Compute the histogram
     hist_train, x_train = compute_histogram(train_data)
+    n_original = hist_train.shape[0]
     bin_width = x_train[1] - x_train[0]
 
     # Pad above and below with bins of N=0 samples if test data has larger x-values; add 3 bins to be safe
     # This is necessary otherwise the interpolation may not have a wide-enough range
     n_padbin_add = 3
-
+    n_above = 0
+    n_below = 0
     if np.max(test_data) > np.max(x_train):
         # Pad above
         add_x = np.arange(np.max(x_train), np.max(test_data) + n_padbin_add * bin_width, bin_width)
         add_y = np.zeros(np.shape(add_x))
+        n_above = add_x.shape[0]
         x_train = np.concatenate((x_train, add_x))
         hist_train = np.concatenate((hist_train, add_y))
+
 
     if np.min(test_data) < np.min(x_train):
         # Pad below
         add_x = np.arange(np.min(test_data) - n_padbin_add * bin_width, np.min(x_train), bin_width)
         add_y = np.zeros(np.shape(add_x))
+        n_below = add_x.shape[0]
         x_train = np.concatenate((add_x, x_train))
         hist_train = np.concatenate((add_y, hist_train))
+
+    assert n_original + n_above + n_below == hist_train.shape[0]
 
     # Step 2: Smooth the histogram by applying a Gaussian filter
     sigma = (np.std(train_data) / 4) / bin_width
