@@ -1,3 +1,4 @@
+##
 import numpy as np
 from scipy.ndimage import gaussian_filter
 from scipy.interpolate import interp1d
@@ -66,8 +67,10 @@ def compute_outlier_gaussianfit(train_data, test_data, debug=False):
     assert n_original + n_above + n_below == hist_train.shape[0]
 
     # Step 2: Smooth the histogram by applying a Gaussian filter
-    sigma = (np.std(train_data) / 4) / bin_width
-    y_train = gaussian_filter(hist_train, sigma=sigma)
+    # sigma = 1.2 # (np.std(train_data) / 4) / bin_width  # TODO this does not work for data with large variance
+    # y_train = gaussian_filter(hist_train, sigma=sigma)  # TODO check for goodness of fit. Try without filtering?
+
+    y_train = hist_train
 
     # Step 3: Create the interpolation function
     interp_func = interp1d(x_train, y_train, kind='linear')  # or 'cubic', 'quadratic', etc.
@@ -157,3 +160,51 @@ assert score1[0] == score2[0]
 assert score1[1] == score2[1]
 assert score1[2] == score2[2]
 
+##
+
+# Create an odd shape distribution of 2 gaussian
+
+
+# Set random seed for reproducibility
+np.random.seed(42)
+
+# Generate train data from a normal distribution
+train_data = np.concatenate((
+    np.random.normal(loc=-4.5, scale=1.2, size=2000),
+    np.random.normal(loc=17.5, scale=2.2, size=1000)
+))
+
+# Generate test data from a normal distribution (assuming median=-3.5 ≈ mean)
+test_data = np.random.normal(loc=-3.5, scale=0.4, size=60)
+# Add some clear outliers
+test_data = np.concatenate((test_data, np.array([5.4, 6.4, 0, -9.0])))
+
+# Compute score
+score = compute_outlier_gaussianfit(train_data, test_data, debug=True)
+
+# KS test to compare
+from scipy.stats import kstest
+score_ks = np.zeros(test_data.shape)
+for i, sample in enumerate(test_data):
+    ks = kstest(sample, train_data)
+    score_ks[i] = ks.statistic
+
+
+# Plot histograms to visualize
+hist_train, x_train = compute_histogram(train_data)
+hist_test, x_test = compute_histogram(test_data)
+
+fig = plt.figure(figsize=(10, 6))
+plt.plot(x_train, hist_train, label='Original Data', linestyle='--', marker='x')
+sc = plt.scatter(test_data, np.ones(test_data.shape)-15, c=score, cmap='viridis', s=100, edgecolor='k', marker='v', zorder=1)
+sc = plt.scatter(test_data, np.ones(test_data.shape)-40, c=score_ks, cmap='viridis', s=100, edgecolor='k', marker='o', zorder=1)
+
+# Add colorbar to show the meaning of color
+cbar = plt.colorbar(sc)
+cbar.set_label('Probability of being an outlier', rotation=270, labelpad=15)
+
+plt.xlabel('Sample Value')
+plt.ylabel('Hist Count')
+plt.title('Gaussian Filter Applied')
+plt.legend()
+plt.show()
