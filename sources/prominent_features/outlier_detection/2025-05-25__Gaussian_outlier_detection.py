@@ -108,3 +108,17 @@ plt.show()
 
 # Compute score
 score = compute_outlier_gaussianfit(train_data, test_data, debug=True)
+
+##
+
+# Note: if taking a test value very far out, the train histogram will have more padded sample points
+# This could influence the mean result of the score
+# Test to see if true
+
+# Add some clear outliers
+test_data1 = np.array([-9.0, -7.8])
+test_data2 = np.array([-9.0, -1000])
+
+# Compute score
+score1 = compute_outlier_gaussianfit(train_data, test_data1, debug=True)  # array([0.94827586, 0.67241379])
+score2 = compute_outlier_gaussianfit(train_data, test_data2, debug=True)  # array([0.0091868, 1.       ])
