@@ -16,11 +16,11 @@ def compute_histogram(series, bins=None):
     return hist_values, bin_centers
 
 
-def debug_plot(x_train, y_train, hist_train, test_data, y_test, proba_test):
+def debug_plot(x_train, x_origin, y_train, hist_train, test_data, y_test, proba_test):
     # Debug
     fig = plt.figure(figsize=(10, 6))
     plt.plot(x_train, hist_train, label='Original Data', linestyle='--', marker='x')
-    plt.plot(x_train, y_train, label='Smoothed Data', linewidth=2, linestyle='-', marker='o')
+    plt.plot(x_origin, y_train, label='Smoothed Data', linewidth=2, linestyle='-', marker='o')
     # plt.plot(test_data, y_test, label='Interpolated Test Data', linewidth=2, linestyle='', marker='v')
     sc = plt.scatter(test_data, y_test, c=proba_test, cmap='viridis', s=100, edgecolor='k', marker='v', zorder=1)
     # Add colorbar to show the meaning of color
@@ -75,9 +75,9 @@ def compute_outlier_gaussianfit(train_data, test_data, debug=False):
     # Step 4: Generate new y-values from test data
     y_test = interp_func(test_data)
 
-    # TODO remove padded values in y_train before doing the comparison
-
     # Step 5: Compute output probability for test samples to be outliers
+    # Remove padded values in y_train before doing the comparison
+    y_train = y_train[n_below:n_below+n_original]
     # We need to create a matrix
     # Put score train vertically, score test horizontally
     y_train = y_train[:, np.newaxis]
@@ -88,7 +88,7 @@ def compute_outlier_gaussianfit(train_data, test_data, debug=False):
     proba_test = out.mean(axis=0)
 
     if debug:
-        debug_plot(x_train, y_train, hist_train, test_data, np.squeeze(y_test), proba_test)
+        debug_plot(x_train, x_train[n_below:n_below+n_original], y_train, hist_train, test_data, np.squeeze(y_test), proba_test)
     return proba_test
 
 ##
