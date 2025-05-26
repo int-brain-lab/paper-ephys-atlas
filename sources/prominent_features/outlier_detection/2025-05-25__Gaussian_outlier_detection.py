@@ -100,9 +100,32 @@ np.random.seed(42)
 train_data = np.random.normal(loc=-4.5, scale=1.2, size=2000)
 
 # Generate test data from a normal distribution (assuming median=-3.5 ≈ mean)
-test_data = np.random.normal(loc=-3.5, scale=0.4, size=50)
+test_data = np.random.normal(loc=-3.5, scale=0.4, size=60)
 # Add some clear outliers
-test_data = np.concatenate((test_data, np.array([5.4, 6.4, -9.0, -7.8])))
+test_data = np.concatenate((test_data, np.array([5.4, 6.4, -9.0])))
+
+# Compute score
+score = compute_outlier_gaussianfit(train_data, test_data, debug=True)
+
+##
+
+# Plot histograms to visualize
+hist_train, x_train = compute_histogram(train_data)
+hist_test, x_test = compute_histogram(test_data)
+
+fig = plt.figure(figsize=(10, 6))
+plt.plot(x_train, hist_train, label='Original Data', linestyle='--', marker='x')
+sc = plt.scatter(test_data, np.ones(test_data.shape), c=score, cmap='viridis', s=100, edgecolor='k', marker='v', zorder=1)
+# Add colorbar to show the meaning of color
+cbar = plt.colorbar(sc)
+cbar.set_label('Probability of being an outlier', rotation=270, labelpad=15)
+
+plt.xlabel('Sample Value')
+plt.ylabel('Hist Count')
+plt.title('Gaussian Filter Applied')
+plt.legend()
+plt.show()
+
 
 # Plot histograms to visualize
 plt.figure(figsize=(10, 5))
@@ -115,8 +138,6 @@ plt.legend()
 plt.grid(True)
 plt.show()
 
-# Compute score
-score = compute_outlier_gaussianfit(train_data, test_data, debug=True)
 
 ##
 
@@ -125,9 +146,14 @@ score = compute_outlier_gaussianfit(train_data, test_data, debug=True)
 # Test to see if true
 
 # Add some clear outliers
-test_data1 = np.array([-9.0, -7.8])
-test_data2 = np.array([-9.0, -1000])
+test_data1 = np.array([-9.0, 3.3, -5.2,  -7.8])
+test_data2 = np.array([-9.0, 3.3, -5.2, -1000])
 
 # Compute score
-score1 = compute_outlier_gaussianfit(train_data, test_data1, debug=True)  # array([0.94827586, 0.67241379])
-score2 = compute_outlier_gaussianfit(train_data, test_data2, debug=True)  # array([0.0091868, 1.       ])
+score1 = compute_outlier_gaussianfit(train_data, test_data1, debug=True)
+score2 = compute_outlier_gaussianfit(train_data, test_data2, debug=True)
+
+assert score1[0] == score2[0]
+assert score1[1] == score2[1]
+assert score1[2] == score2[2]
+
