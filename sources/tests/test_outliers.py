@@ -2,13 +2,12 @@ from ephys_atlas import outliers
 import numpy as np
 import unittest
 
-# Set random seed for reproducibility
-np.random.seed(42)  # TODO this does not seem to work
-
 
 class TestOutliersHistogram(unittest.TestCase):
 
     def test_usage(self):
+        # Set random seed for reproducibility
+        np.random.seed(42)  # TODO this does not seem to work
         # Generate train data from a normal distribution
         train_data = np.random.normal(loc=-4.5, scale=1.2, size=2000)
         # Generate test data from a normal distribution
@@ -18,12 +17,12 @@ class TestOutliersHistogram(unittest.TestCase):
         assert score.shape[0] == test_data.shape[0]
 
         score_out = np.array([
-            0.08, 0.2 , 0.2 , 0.26, 0.34, 0.2 , 0.2 , 0.28, 0.34, 0.3 , 0.34,
-            0.34, 0.34, 0.34, 0.08, 0.28, 0.34, 0.34, 0.2 , 0.2 , 0.2 , 0.34,
-            0.36, 0.2 , 0.36, 0.34, 0.22, 0.2 , 0.34, 0.34, 0.5 , 0.14, 0.34,
-            0.2 , 0.14, 0.28, 0.34, 0.62, 0.2 , 0.04, 0.34, 0.08, 0.26, 0.28,
-            0.34, 0.36, 0.2 , 0.2 , 0.18, 0.04, 0.34, 0.08, 0.2 , 0.06, 0.34,
-            0.48, 0.08, 0.06, 0.22, 0.28])
+            0.14, 0.22, 0.14, 0.2, 0.04, 0.26, 0.24, 0.14, 0.28, 0.32, 0.06,
+            0.14, 0.14, 0.14, 0.3, 0.22, 0.22, 0.06, 0.28, 0.08, 0.24, 0.26,
+            0.36, 0.08, 0.04, 0.26, 0.4, 0.34, 0.26, 0.18, 0.3, 0.1, 0.28,
+            0.28, 0.32, 0.48, 0.28, 0.18, 0.24, 0.02, 0.14, 0.18, 0.16, 0.26,
+            0.14, 0.32, 0.24, 0.24, 0.2, 0.26, 0.3, 0.14, 0.14, 0.2, 0.08,
+            0.14, 0.18, 0.3, 0.26, 0.26])
 
         np.testing.assert_almost_equal(score, score_out)
 
