@@ -27,6 +27,7 @@ class TestOutliersHistogram(unittest.TestCase):
         np.testing.assert_almost_equal(score, score_out)
 
     def test_bimodal(self):
+        # Check that a sample selected in between two Gaussian distributions is detected as an outlier
         # Generate train data from 2 normal distributions
         train_data = np.concatenate((
             np.random.normal(loc=-4.5, scale=1.2, size=2000),
