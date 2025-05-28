@@ -4,6 +4,7 @@ from scipy import stats
 import matplotlib.pyplot as plt
 from scipy.interpolate import interp1d
 from scipy.ndimage import gaussian_filter
+from scipy.stats import iqr
 
 # from ephys_atlas.plots import BINS
 BINS = 50
@@ -177,3 +178,62 @@ def detect_outlier_hist(train_data, test_data,
     if debug:
         debug_plot(x_train, x_train[n_below:n_below+n_original], y_train, hist_train, test_data, np.squeeze(y_test), proba_test)
     return proba_test
+
+
+##
+
+def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_factor = 16, interp_kind='linear'):
+    # Step 0 : Filter the train data to remove large outliers
+    train_data = train_data[np.abs(train_data - np.median(train_data)) < 5 * iqr(train_data)]
+
+    # Step 1: Compute the histogram using KDE, on linearly spaced vector x_train
+    # Note that for n_samples > 50 the performance of kde.score_samples drops and run takes longer
+    x_train = np.linspace(np.min(train_data), np.max(train_data), n_samples)
+    bin_width = x_train[1] - x_train[0]
+    # Fit KDE
+   # Note : STD/16 is fragile to use when there is bimodal or outliers
+    robust_std = iqr(train_data) / 1.349  # approximate standard deviation assuming normality
+    bandwidth = robust_std / bandwidth_factor
+    kde = KernelDensity(bandwidth=bandwidth, kernel='gaussian')
+    kde.fit(train_data.reshape(-1, 1))    # Reshape for usage in kde
+    # Get probability score
+    hist_train = np.exp(kde.score_samples(x_train.reshape(-1, 1)))   # Reshape for usage in kde
+    n_original = hist_train.shape[0]
+
+    # Step 2: the kde.score_samples is too slow for N>50 samples so we by-pass it by interpolating values
+    # on the made histogram
+    # Pad above and below with bins of N=0 samples if test data has larger x-values; add 3 bins to be safe
+    # This is necessary otherwise the interpolation may not have a wide-enough range
+    n_padbin_add = 3
+    n_above = 0
+    n_below = 0
+    if np.max(test_data) > np.max(x_train):
+        # Pad above
+        add_x = np.arange(np.max(x_train), np.max(test_data) + n_padbin_add * bin_width, bin_width)
+        add_y = np.zeros(np.shape(add_x))
+        n_above = add_x.shape[0]
+        x_train = np.concatenate((x_train, add_x))
+        hist_train = np.concatenate((hist_train, add_y))
+
+
+    if np.min(test_data) < np.min(x_train):
+        # Pad below
+        add_x = np.arange(np.min(test_data) - n_padbin_add * bin_width, np.min(x_train), bin_width)
+        add_y = np.zeros(np.shape(add_x))
+        n_below = add_x.shape[0]
+        x_train = np.concatenate((add_x, x_train))
+        hist_train = np.concatenate((add_y, hist_train))
+
+    assert n_original + n_above + n_below == hist_train.shape[0]
+
+    # Step 3: Create the interpolation function
+    y_train = hist_train
+    interp_func = interp1d(x_train, y_train, kind=interp_kind)  # 'linear' or 'cubic', 'quadratic', etc.
+
+    # Step 4: Generate new y-values from test data
+    y_test = interp_func(test_data)
+
+    # The outlier probability is the inverse
+    outp = 1 - y_test
+
+    return outp, x_train, hist_train
