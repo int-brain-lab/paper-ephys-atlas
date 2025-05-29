@@ -28,8 +28,9 @@ features = sorted(list(set(df_voltage.columns).intersection(set(features))))
 # features = ['alpha_mean', 'rms_lf', 'depolarisation_slope']
 ##
 # Take PID into new DF and drop PID from df_voltage (baseline distribution)
-pid = '091392a5-73f6-40f3-8552-fa917cf96deb'
+# pid = '091392a5-73f6-40f3-8552-fa917cf96deb'
 # pid = '0a45a464-a909-4b7c-a3e0-cd6cfb4262e4'
+pid = '3bd1f88b-4e0c-43a6-9483-3305e82f2fae'
 idx = df_voltage[df_voltage['pids'] == pid].index
 
 df_new = df_voltage.loc[idx].copy()
@@ -72,9 +73,8 @@ for count, region in tqdm.tqdm(enumerate(regions), total=len(regions)):
 
         if has_outliers:
             print(f'{region} - {feature} has outliers')
-            print(df_new_compute['has_outliers'])
             fig, ax = plt.subplots()
-            plot_histogram(train_data, ax=ax, xlabel=feature, title=None)
+            plot_histogram(train_data, ax=ax, xlabel=f'Region ID: {region} - {feature}', title=None)
             sc = plt.scatter(test_data, np.ones(test_data.shape) - 1.06, c=score_out, cmap='viridis', s=100,
                              edgecolor='k',
                              marker='v', zorder=1)
