@@ -5,6 +5,9 @@ import matplotlib.pyplot as plt
 from scipy.interpolate import interp1d
 from scipy.ndimage import gaussian_filter
 from scipy.stats import iqr
+import tqdm
+from ephys_atlas.plots import select_series
+import pandas as pd
 
 # from ephys_atlas.plots import BINS
 BINS = 50
@@ -197,7 +200,10 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
     kde = KernelDensity(bandwidth=bandwidth, kernel='gaussian')
     kde.fit(train_data.reshape(-1, 1))    # Reshape for usage in kde
     # Get probability score
-    hist_train = np.exp(kde.score_samples(x_train.reshape(-1, 1)))   # Reshape for usage in kde
+    # The KDE returns the log_pdf. A density can exceed 1 and is not necessarily between 0 and 1.
+    density = np.exp(kde.score_samples(x_train.reshape(-1, 1)))   # Reshape for usage in kde
+    # Normalize to get probability-like values between 0-1
+    hist_train = density / np.sum(density)
     n_original = hist_train.shape[0]
 
     # Step 2: the kde.score_samples is too slow for N>50 samples so we by-pass it by interpolating values
@@ -236,4 +242,108 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
     # The outlier probability is the inverse
     outp = 1 - y_test
 
+    return outp, x_train, hist_train
+
+
+
+def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh = 0.999999):
+
+    # Regions
+    regions = np.unique(df_new[mapping + '_id']).astype(int)
+
+    for count, region in tqdm.tqdm(enumerate(regions), total=len(regions)):
+
+        # Get channel indices that are in region, but keeping all info besides features
+        idx_reg = np.where(df_new[mapping + '_id'] == region)
+        df_new_compute = df_new.iloc[idx_reg].copy()
+        df_new_compute['has_outliers'] = False
+
+        for feature in features:
+            # Load data for that regions
+            df_train = select_series(df_base, features=[feature],
+                                     acronym=None, id=region, mapping=mapping)
+
+            # Get channel indices that are in region, keeping only feature values
+            df_test = select_series(df_new, features=[feature],
+                                    acronym=None, id=region, mapping=mapping)
+
+            # For all channels at once, test if outside the distribution for the given features
+            train_data = df_train.to_numpy()
+            test_data = df_test.to_numpy()
+            score_out, _, _ = kde_proba_distribution(train_data, test_data)
+            # score_out, _, _ = detect_outlier_histV2(train_data, test_data)
+            # Save into new column
+            df_new_compute[feature + '_q'] = score_out
+            df_new_compute[feature + '_extremes'] = 0
+            df_new_compute.loc[df_new_compute[feature + '_q'] > p_thresh, feature + '_extremes'] = 1
+            # A region is assigned as having outliers if more than half its channels are outliers
+            has_outliers = sum(df_new_compute[feature + '_extremes']) > np.floor(len(test_data) / 2)
+            if sum(df_new_compute['has_outliers'] == 0) and has_outliers:  # Reassign only if entirely False
+                df_new_compute['has_outliers'] = True
+
+        # Concatenate dataframes
+        if count == 0:
+            df_save = df_new_compute.copy()
+        else:
+            df_save = pd.concat([df_save, df_new_compute])
+
+    return df_save
+
+
+##
+def detect_outlier_histV2(train_data, test_data,
+                          debug=False, bins=None, bandwidth_factor=4, interp_kind='linear'):
+    # Step 0 : Filter the train data to remove large outliers
+    train_data = train_data[np.abs(train_data - np.median(train_data)) < 5 * iqr(train_data)]
+
+    # Step 1: Compute the histogram
+    bins = bins if bins is not None else BINS
+    hist_train, x_train = compute_histogram(train_data, bins)
+    n_original = hist_train.shape[0]
+    bin_width = x_train[1] - x_train[0]
+
+    # Normalise it
+    hist_train = hist_train / len(train_data)
+
+    # Pad above and below with bins of N=0 samples if test data has larger x-values; add 3 bins to be safe
+    # This is necessary otherwise the interpolation may not have a wide-enough range
+    n_padbin_add = 3
+    n_above = 0
+    n_below = 0
+    if np.max(test_data) > np.max(x_train):
+        # Pad above
+        add_x = np.arange(np.max(x_train), np.max(test_data) + n_padbin_add * bin_width, bin_width)
+        add_y = np.zeros(np.shape(add_x))
+        n_above = add_x.shape[0]
+        x_train = np.concatenate((x_train, add_x))
+        hist_train = np.concatenate((hist_train, add_y))
+
+
+    if np.min(test_data) < np.min(x_train):
+        # Pad below
+        add_x = np.arange(np.min(test_data) - n_padbin_add * bin_width, np.min(x_train), bin_width)
+        add_y = np.zeros(np.shape(add_x))
+        n_below = add_x.shape[0]
+        x_train = np.concatenate((add_x, x_train))
+        hist_train = np.concatenate((add_y, hist_train))
+
+    assert n_original + n_above + n_below == hist_train.shape[0]
+
+    # Step 2: Smooth the histogram by applying a Gaussian filter
+    # Note : STD/16 is fragile to use when there is bimodal or outliers
+    robust_std = iqr(train_data) / 1.349  # approximate standard deviation assuming normality
+    sigma = (robust_std / bandwidth_factor) / bin_width
+    y_train = gaussian_filter(hist_train, sigma=sigma)  # TODO check for goodness of fit.
+
+    # Step 3: Create the interpolation function
+    interp_func = interp1d(x_train, y_train, kind=interp_kind)  # 'linear' or 'cubic', 'quadratic', etc.
+
+    # Step 4: Generate new y-values from test data
+    y_test = interp_func(test_data)
+
+    # The outlier probability is the inverse
+    outp = 1 - y_test
+
+    if debug:
+        debug_plot(x_train, x_train[n_below:n_below+n_original], y_train, hist_train, test_data, np.squeeze(y_test), proba_test)
     return outp, x_train, hist_train

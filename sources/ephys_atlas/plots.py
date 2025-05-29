@@ -483,7 +483,7 @@ def figure_features_chspace(
 
     # Add pid as suptitle
     # pid = pid_df.index[0][0]
-    fig.suptitle(f"PID {pid}")
+    fig.suptitle(f"PID {pid}", y=0.08)
 
     return fig, axs
 
