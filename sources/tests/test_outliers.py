@@ -3,7 +3,7 @@ import numpy as np
 import unittest
 
 
-class TestOutliersHistogram(unittest.TestCase):
+class TestOutliersKDEProba(unittest.TestCase):
 
     def test_usage(self):
         # Set random seed for reproducibility
@@ -13,16 +13,21 @@ class TestOutliersHistogram(unittest.TestCase):
         # Generate test data from a normal distribution
         test_data = np.random.normal(loc=-3.5, scale=0.4, size=60)
         # Compute score
-        score = outliers.detect_outlier_hist(train_data, test_data)
+        score, x, hist = outliers.kde_proba_distribution(train_data, test_data)
         assert score.shape[0] == test_data.shape[0]
 
-        score_out = np.array([
-            0.14, 0.22, 0.14, 0.2, 0.04, 0.26, 0.24, 0.14, 0.28, 0.32, 0.06,
-            0.14, 0.14, 0.14, 0.3, 0.22, 0.22, 0.06, 0.28, 0.08, 0.24, 0.26,
-            0.36, 0.08, 0.04, 0.26, 0.4, 0.34, 0.26, 0.18, 0.3, 0.1, 0.28,
-            0.28, 0.32, 0.48, 0.28, 0.18, 0.24, 0.02, 0.14, 0.18, 0.16, 0.26,
-            0.14, 0.32, 0.24, 0.24, 0.2, 0.26, 0.3, 0.14, 0.14, 0.2, 0.08,
-            0.14, 0.18, 0.3, 0.26, 0.26])
+        score_out = np.array([0.94909745, 0.95985259, 0.947587  , 0.95592986, 0.93989972,
+       0.96315955, 0.96212788, 0.94726918, 0.96550552, 0.96921661,
+       0.94203708, 0.94796957, 0.94788689, 0.94578141, 0.96682835,
+       0.95866918, 0.95697261, 0.94013844, 0.96537497, 0.94521747,
+       0.96241355, 0.96347127, 0.97713305, 0.94508643, 0.9418156 ,
+       0.96301632, 0.97997165, 0.97587523, 0.96314187, 0.95152157,
+       0.96633449, 0.94571803, 0.96450351, 0.96466301, 0.97192622,
+       0.9853469 , 0.96404361, 0.95123884, 0.96199762, 0.94007265,
+       0.94884578, 0.9534981 , 0.95104398, 0.96286312, 0.9472005 ,
+       0.97326999, 0.96212302, 0.96207678, 0.95545146, 0.96287692,
+       0.96673165, 0.94662449, 0.94931726, 0.95603152, 0.94501664,
+       0.94724124, 0.95189154, 0.96782068, 0.9633992 , 0.9630637 ])
 
         np.testing.assert_almost_equal(score, score_out)
 
@@ -40,7 +45,7 @@ class TestOutliersHistogram(unittest.TestCase):
         test_data = np.concatenate((test_data, np.array([5.4, 6.4, 0, -9.0])))
 
         # Compute score
-        score = outliers.detect_outlier_hist(train_data, test_data)
+        score, _, _ = outliers.kde_proba_distribution(train_data, test_data)
         assert score[-1] == 1
 
     def test_pad_span(self):
@@ -55,9 +60,9 @@ class TestOutliersHistogram(unittest.TestCase):
         test_data2 = np.array([-9.0, 3.3, -5.2, -1000])
 
         # Compute score
-        score1 = outliers.detect_outlier_hist(train_data, test_data1)
-        score2 = outliers.detect_outlier_hist(train_data, test_data2)
+        score1, _, _ = outliers.kde_proba_distribution(train_data, test_data1)
+        score2, _, _ = outliers.kde_proba_distribution(train_data, test_data2)
 
-        assert score1[0] == score2[0]
-        assert score1[1] == score2[1]
-        assert score1[2] == score2[2]
+        for i_sample in range(0,3):
+            assert score1[i_sample] == score2[i_sample]
+

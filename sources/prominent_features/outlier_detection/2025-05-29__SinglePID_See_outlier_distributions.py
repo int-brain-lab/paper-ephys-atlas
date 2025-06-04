@@ -30,7 +30,7 @@ features = sorted(list(set(df_voltage.columns).intersection(set(features))))
 # Take PID into new DF and drop PID from df_voltage (baseline distribution)
 # pid = '091392a5-73f6-40f3-8552-fa917cf96deb'
 # pid = '0a45a464-a909-4b7c-a3e0-cd6cfb4262e4'
-pid = '3bd1f88b-4e0c-43a6-9483-3305e82f2fae'
+pid = '03c42ea1-1e04-4a3e-9b04-46d8568dcd02'
 idx = df_voltage[df_voltage['pids'] == pid].index
 
 df_new = df_voltage.loc[idx].copy()
