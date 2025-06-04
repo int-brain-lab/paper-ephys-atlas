@@ -15,6 +15,7 @@ from ephys_atlas.features import voltage_features_set
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
 local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025')
+local_save_data = local_save_fig.joinpath('data')
 # one = ONE(base_url="https://alyx.internationalbrainlab.org", mode="local")
 one = ONE()
 
@@ -47,11 +48,11 @@ df_pids = (df_voltage_test.copy().reset_index())
 pids = df_pids['pid'].unique()
 
 skip_pids = np.array([])
-count_start = 0  #skip_pids[-1]+1
+count_start = 0
 pids_skip = pids[count_start:]
-# pids_skip = [pids[109]]
 
 df_base = df_voltage.copy()
+list_pidoutlier = list()
 
 for count, pid in enumerate(pids_skip):
     try:
@@ -64,9 +65,11 @@ for count, pid in enumerate(pids_skip):
         df_save, dictout = kde_proba_1pid(df_base, df_new, features, mapping)
 
         if df_save['has_outliers'].sum() > 0:
+            list_pidoutlier.append(pid)
+
             # Save
-            df_save.to_parquet(local_save_fig.joinpath(f'{pid}_df_save.pqt'))
-            np.save(local_save_fig.joinpath(f'{pid}_dictout.npy'), dictout)
+            df_save.to_parquet(local_save_data.joinpath(f'{pid}_df_save.pqt'))
+            np.save(local_save_data.joinpath(f'{pid}_dictout.npy'), dictout)
 
             # Plot
             pid_ch_df = df_save.copy()
@@ -80,4 +83,5 @@ for count, pid in enumerate(pids_skip):
     except:
         skip_pids = np.concatenate((skip_pids, np.array([count+count_start])))
 
-np.save(local_save_fig.joinpath('skip_pids.npy'), skip_pids)
+np.save(local_save_data.joinpath('skip_pids.npy'), skip_pids)
+np.save(local_save_data.joinpath('list_pidoutlier.npy'), list_pidoutlier)
