@@ -23,24 +23,6 @@ def compute_histogram(series, bins=None):
     return hist_values, bin_centers
 
 
-def kde_fit_params(train_data):
-    kde = KernelDensity(bandwidth=np.std(train_data) / 16, kernel='gaussian')
-    kde.fit(train_data)
-    return kde
-
-
-def plot_kde_fit(train_data: np.ndarray, ax = None, kde = None):
-    if not kde:
-        kde = kde_fit_params(train_data)
-    if not ax:
-        fig, ax = plt.subplots()
-
-    score_train = kde.score_samples(train_data)
-    ax.scatter(train_data[:,0], np.exp(score_train))
-    ax.text(-3.5, 0.31, "Gaussian Kernel Density")
-
-    return ax
-
 def detect_outlier_kstest(train_data: np.ndarray, test_data: np.ndarray):
     '''
     For a single feature, compute channel by channel the KS test against the distribution
@@ -61,6 +43,27 @@ def detect_outlier_kstest(train_data: np.ndarray, test_data: np.ndarray):
 ##
 
 def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_factor = 16, interp_kind='linear'):
+    '''
+    For a single feature, compute channel by channel the outlier score using KDE for
+    the test set against the training distribution.
+
+    There are 3 main steps:
+    # Step 0 : Filter the train data to remove large outliers.
+    # Step 1: Compute the probability density "histogram" using KDE, on linearly spaced vector x_train
+    # Step 2: Get score of the test samples by interpolating values on the made histogram
+
+    Parameters:
+    - train_data: (N,) numpy array, training dataset (assumed to represent the true distribution).
+    - test_data: (M,) numpy array, test dataset (points to evaluate for outlier probability).
+    - n_samples: int, default 50, number of samples used to estimate density from KDE fit
+    - bandwidth_factor: int, default 16, dividing factor for the bandwidth of the KDE fit
+    - interp_kind: string, default 'linear', type of interpolation for the KDE fit
+
+    Returns:
+    - outp: (M,) numpy array, outlier probability statistic of each test sample being an outlier.
+    - x_train: (E, ) numpy array, x values of the histogram formed using training dataset
+    - hist_train: (E, ) numpy array, y values of the histogram formed using training dataset
+    '''
     # Step 0 : Filter the train data to remove large outliers
     train_data = train_data[np.abs(train_data - np.median(train_data)) < 5 * iqr(train_data)]
 
@@ -81,7 +84,8 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
     hist_train = density / np.sum(density)
     n_original = hist_train.shape[0]
 
-    # Step 2: the kde.score_samples is too slow for N>50 samples so we by-pass it by interpolating values
+    # Step 2: Get score of the test samples.
+    # Note: the kde.score_samples is too slow for N>50 samples so we by-pass it by interpolating values
     # on the made histogram
     # Pad above and below with bins of N=0 samples if test data has larger x-values; add 3 bins to be safe
     # This is necessary otherwise the interpolation may not have a wide-enough range
@@ -107,11 +111,11 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
 
     assert n_original + n_above + n_below == hist_train.shape[0]
 
-    # Step 3: Create the interpolation function
+    # Create the interpolation function
     y_train = hist_train
     interp_func = interp1d(x_train, y_train, kind=interp_kind)  # 'linear' or 'cubic', 'quadratic', etc.
 
-    # Step 4: Generate new y-values from test data
+    # Generate new y-values from test data
     y_test = interp_func(test_data)
 
     # The outlier probability is the inverse
