@@ -1,8 +1,5 @@
 ##
-from ephys_atlas.plots import plot_probe_rect2
-import matplotlib.pyplot as plt
 from ephys_atlas.data import load_voltage_features
-from ephys_atlas.plots import figure_features_chspace
 from ephys_atlas.outliers import kde_proba_1pid, save_score_kde
 import numpy as np
 from pathlib import Path
@@ -18,10 +15,9 @@ mapping = 'Beryl'
 features = voltage_features_set()
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
-local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2')
-local_save_data = local_save_fig.joinpath('data')
+local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2')
+local_save_data = local_save.joinpath('data')
 if not local_data_path.exists(): local_data_path.mkdir()
-if not local_save_fig.exists(): local_save_fig.mkdir()
 if not local_save_data.exists(): local_save_data.mkdir()
 
 # LABEL :  2024_W04, 2023_W51_autism

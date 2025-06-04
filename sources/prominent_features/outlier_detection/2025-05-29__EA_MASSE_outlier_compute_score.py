@@ -1,9 +1,7 @@
-from ephys_atlas.plots import plot_probe_rect2
-import matplotlib.pyplot as plt
+
 from ephys_atlas.data import load_voltage_features, download_tables
 from ephys_atlas.features import voltage_features_set
 from pathlib import Path
-from ephys_atlas.plots import figure_features_chspace
 from one.api import ONE
 from ephys_atlas.outliers import kde_proba_1pid, save_score_kde
 import numpy as np
@@ -13,17 +11,18 @@ one = ONE()
 mapping = 'Beryl'
 label = 'latest'
 features = voltage_features_set()
+DOWNLOAD = False
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
-local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_30May2025')
-local_save_data = local_save_fig.joinpath('data')
+local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_EA_04June2025_V2')
+local_save_data = local_save.joinpath('data')
 
 if not local_data_path.exists(): local_data_path.mkdir()
-if not local_save_fig.exists(): local_save_fig.mkdir()
 if not local_save_data.exists(): local_save_data.mkdir()
 
 # -- Force download and load Ephys atlas DF
-# download_tables(local_data_path, label=label, one=one, verify=False, overwrite=False, extended=False)
+if DOWNLOAD:
+    download_tables(local_data_path, label=label, one=one, verify=False, overwrite=False, extended=False)
 df_voltage, _, _, _ = \
     load_voltage_features(local_data_path.joinpath(label), mapping=mapping) # df_clusters, df_channels, df_probes
 

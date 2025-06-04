@@ -1,9 +1,7 @@
 import numpy as np
 from sklearn.neighbors import KernelDensity
 from scipy import stats
-import matplotlib.pyplot as plt
 from scipy.interpolate import interp1d
-from scipy.ndimage import gaussian_filter
 from scipy.stats import iqr
 import tqdm
 from ephys_atlas.plots import select_series
