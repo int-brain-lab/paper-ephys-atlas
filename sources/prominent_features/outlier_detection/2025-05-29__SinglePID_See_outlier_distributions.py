@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import tqdm
 from one.api import ONE
-from ephys_atlas.outliers import kde_proba_distribution, detect_outlier_histV2
+from ephys_atlas.outliers import kde_proba_distribution
 import numpy as np
 import seaborn
 

@@ -14,7 +14,6 @@ BINS = 50
 
 
 def compute_histogram(series, bins=None):
-
     bins = bins if bins is not None else BINS
 
     hist_values, bin_edges = np.histogram(series, bins=bins)
@@ -40,9 +39,10 @@ def detect_outlier_kstest(train_data: np.ndarray, test_data: np.ndarray):
         out[count] = ks_stat.statistic
     return out
 
+
 ##
 
-def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_factor = 16, interp_kind='linear'):
+def kde_proba_distribution(train_data, test_data, n_samples=50, bandwidth_factor=16, interp_kind='linear'):
     '''
     For a single feature, compute channel by channel the outlier score using KDE for
     the test set against the training distribution.
@@ -72,14 +72,14 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
     x_train = np.linspace(np.min(train_data), np.max(train_data), n_samples)
     bin_width = x_train[1] - x_train[0]
     # Fit KDE
-   # Note : STD/16 is fragile to use when there is bimodal or outliers
+    # Note : STD/16 is fragile to use when there is bimodal or outliers
     robust_std = iqr(train_data) / 1.349  # approximate standard deviation assuming normality
     bandwidth = robust_std / bandwidth_factor
     kde = KernelDensity(bandwidth=bandwidth, kernel='gaussian')
-    kde.fit(train_data.reshape(-1, 1))    # Reshape for usage in kde
+    kde.fit(train_data.reshape(-1, 1))  # Reshape for usage in kde
     # Get probability score
     # The KDE returns the log_pdf. A density can exceed 1 and is not necessarily between 0 and 1.
-    density = np.exp(kde.score_samples(x_train.reshape(-1, 1)))   # Reshape for usage in kde
+    density = np.exp(kde.score_samples(x_train.reshape(-1, 1)))  # Reshape for usage in kde
     # Normalize to get probability-like values between 0-1
     hist_train = density / np.sum(density)
     n_original = hist_train.shape[0]
@@ -99,7 +99,6 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
         n_above = add_x.shape[0]
         x_train = np.concatenate((x_train, add_x))
         hist_train = np.concatenate((hist_train, add_y))
-
 
     if np.min(test_data) < np.min(x_train):
         # Pad below
@@ -124,11 +123,13 @@ def kde_proba_distribution(train_data, test_data, n_samples = 50, bandwidth_fact
     return outp, x_train, hist_train
 
 
-
-def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh = 0.999999, min_ch = 15):
-
+def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh=0.999999, min_ch=15):
     # Regions
     regions = np.unique(df_new[mapping + '_id']).astype(int)
+    # Store the features that are outlier per brain region in a dict
+    dictout = dict((el, list()) for el in regions.tolist())
+    dictout['mapping'] = mapping
+    dictout['features'] = features
 
     for count, region in tqdm.tqdm(enumerate(regions), total=len(regions)):
 
@@ -137,6 +138,7 @@ def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh = 0.999999, min_
         df_new_compute = df_new.iloc[idx_reg].copy()
         df_new_compute['has_outliers'] = False
 
+        listout = list()
         for feature in features:
             # Load data for that regions
             df_train = select_series(df_base, features=[feature],
@@ -156,10 +158,14 @@ def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh = 0.999999, min_
             df_new_compute[feature + '_extremes'] = 0
             df_new_compute.loc[df_new_compute[feature + '_q'] > p_thresh, feature + '_extremes'] = 1
             # A region is assigned as having outliers if more than half its channels are outliers
-            # Condition on N minimum channel. Reassign only if entirely False
+            # Condition on N minimum channel.
             has_outliers = sum(df_new_compute[feature + '_extremes']) > np.floor(len(test_data) / 2)
-            if len(test_data) >= min_ch and sum(df_new_compute['has_outliers'] == 0) and has_outliers:
-                df_new_compute['has_outliers'] = True
+            if len(test_data) >= min_ch and has_outliers:
+                listout.append(feature)
+                if sum(df_new_compute['has_outliers'] == 0):  # Reassign only if entirely False
+                    df_new_compute['has_outliers'] = True
+        # Save appended list of feature in dict
+        dictout[region] = listout
 
         # Concatenate dataframes
         if count == 0:
@@ -167,4 +173,4 @@ def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh = 0.999999, min_
         else:
             df_save = pd.concat([df_save, df_new_compute])
 
-    return df_save
+    return df_save, dictout
