@@ -173,4 +173,20 @@ def kde_proba_1pid(df_base, df_new, features, mapping, p_thresh=0.999999, min_ch
         else:
             df_save = pd.concat([df_save, df_new_compute])
 
-    return df_save, dictout
+    if df_save['has_outliers'].sum() > 0:
+        has_outlier = True
+    else:
+        has_outlier = False
+
+    return df_save, dictout, has_outlier
+
+
+
+def save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase):
+    # Compute outlier score using:
+    # df_save, dictout, has_outlier = kde_proba_1pid(df_base, df_new, features, mapping)
+
+    if has_outlier:
+        # Save only if outlier are present
+        df_save.to_parquet(local_save_data.joinpath(f'{filenamebase}_df_save.pqt'))
+        np.save(local_save_data.joinpath(f'{filenamebase}_dictout.npy'), dictout)

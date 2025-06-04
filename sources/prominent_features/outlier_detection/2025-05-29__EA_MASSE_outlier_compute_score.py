@@ -5,7 +5,7 @@ from ephys_atlas.features import voltage_features_set
 from pathlib import Path
 from ephys_atlas.plots import figure_features_chspace
 from one.api import ONE
-from ephys_atlas.outliers import kde_proba_1pid
+from ephys_atlas.outliers import kde_proba_1pid, save_score_kde
 import numpy as np
 
 ##
@@ -13,8 +13,15 @@ one = ONE()
 mapping = 'Beryl'
 label = 'latest'
 features = voltage_features_set()
+
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
 local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_30May2025')
+local_save_data = local_save_fig.joinpath('data')
+
+if not local_data_path.exists(): local_data_path.mkdir()
+if not local_save_fig.exists(): local_save_fig.mkdir()
+if not local_save_data.exists(): local_save_data.mkdir()
+
 # -- Force download and load Ephys atlas DF
 # download_tables(local_data_path, label=label, one=one, verify=False, overwrite=False, extended=False)
 df_voltage, _, _, _ = \
@@ -28,9 +35,10 @@ df_pids = df_voltage.copy().reset_index()
 pids = df_pids['pid'].unique()
 
 skip_pids = np.array([])
-count_start = 0  #skip_pids[-1]+1
+count_start = 0
 pids_skip = pids[count_start:]
-# pids_skip = [pids[109]]
+
+list_pidoutlier = list()
 
 for count, pid in enumerate(pids_skip):
     try:
@@ -42,20 +50,14 @@ for count, pid in enumerate(pids_skip):
         df_base = df_voltage.drop(idx).copy()
 
         # Compute outlier score
-        df_save = kde_proba_1pid(df_base, df_new, features, mapping)
+        df_save, dictout, has_outlier = kde_proba_1pid(df_base, df_new, features, mapping)
+        save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase=pid)
 
-        if df_save['has_outliers'].sum() > 0:
-            print(f'!!!! WARNING: PID {pid} is an outlier')
-            # Plot
-            pid_ch_df = df_save.copy()
-            # Create numpy array of xy um (only 2D for plotting)
-            xy = pid_ch_df[['lateral_um', 'axial_um']].to_numpy()
-            # Plot
-            fig, axs = figure_features_chspace(pid_ch_df, [s + '_extremes' for s in features], xy, pid=pid, mapping=mapping,
-                                               plot_rect=plot_probe_rect2)
-            plt.savefig(local_save_fig.joinpath(f'{pid}_ch_extremes.png'))
+        if has_outlier:
+            list_pidoutlier.append(pid)
+
     except:
         skip_pids = np.concatenate((skip_pids, np.array([count+count_start])))
 
-print(skip_pids)
-np.save(local_save_fig.joinpath('skip_pids.npy'), skip_pids)
+np.save(local_save_data.joinpath('skip_pids.npy'), skip_pids)
+np.save(local_save_data.joinpath('list_pidoutlier.npy'), list_pidoutlier)
