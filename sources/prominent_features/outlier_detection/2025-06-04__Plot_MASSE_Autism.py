@@ -19,7 +19,7 @@ from brainbox.ephys_plots import plot_brain_regions
 from ibllib.plots import Density
 
 one = ONE()
-DOWNLOAD = False
+DOWNLOAD = True
 mapping = 'Beryl'
 features = voltage_features_set()
 rawephys_plot_start_type = 't0'
@@ -33,7 +33,7 @@ if not local_save_fig.exists(): local_save_fig.mkdir()
 # LABEL :  2024_W04, 2023_W51_autism
 
 ## ---- BASELINE DATA ----
-label = "2024_W04"
+label = "2024_W50"
 if DOWNLOAD:
     df_raw_features, df_clusters, df_channels, df_probes = ephys_atlas.data.download_tables(
         label=label, local_path=local_data_path, one=one)
