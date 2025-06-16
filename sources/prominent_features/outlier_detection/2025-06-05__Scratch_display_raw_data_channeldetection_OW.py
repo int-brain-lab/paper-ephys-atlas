@@ -55,8 +55,8 @@ features = sorted(list(set(df_voltage.columns).intersection(set(features))))
 
 # Load data
 pid_outliers = np.load(local_save_data.joinpath('list_pidoutlier.npy'))
-# pid = '8ff14841-9cec-4e94-891a-e957f02df8b7'
-pid = pid_outliers[1]  # 17 is case where outlier detection from OW does not work
+pid = '4cb60c5c-d15b-4abd-8cfd-776bc5a81dbe'
+# pid = pid_outliers[1]  # 17 is case where outlier detection from OW does not work
 
 dictout = np.load(local_save_data.joinpath(f'{pid}_dictout.npy'), allow_pickle='TRUE').item()
 df_new = pd.read_parquet(local_save_data.joinpath(f'{pid}_df_save.pqt'))

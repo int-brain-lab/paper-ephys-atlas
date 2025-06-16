@@ -1,4 +1,5 @@
 ##
+import torch
 from one.api import ONE
 from ephysatlas.region_inference import infer_regions
 from ephysatlas.decoding import load_model
@@ -9,6 +10,9 @@ from iblatlas.atlas import BrainRegions
 from iblutil.numerical import ismember
 from ephys_atlas.plots import plot_probe_rect2, get_color_br
 import matplotlib.pyplot as plt
+
+# import os
+# os.environ["DYLD_LIBRARY_PATH"] = "/opt/anaconda3/envs/iblenv/lib/python3.10/site-packages/torch/lib"
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_June')
 model_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_June/model/2024_W50_Cosmos_voter-snap-pudding')
@@ -21,9 +25,9 @@ mapping_model = 'Cosmos'
 # Note: the model needs to be manually shared for now, ask OW or PR
 one = ONE()
 
-pid = '4cb60c5c-d15b-4abd-8cfd-776bc5a81dbe' #RUN
+# pid = '4cb60c5c-d15b-4abd-8cfd-776bc5a81dbe' #RUN
 # pid = "8ff14841-9cec-4e94-891a-e957f02df8b7" #BUG
-# pid = '9f4c7582-303e-4079-865b-4987698d9355'  #BUG
+pid = '9f4c7582-303e-4079-865b-4987698d9355'  #BUG
 # pid = '3d67275d-aba0-43a2-9fad-3dc0d4c6797a'  #BUG
 ## Compute features
 features_path = local_data_path.joinpath(f'{pid}__features.pqt')
