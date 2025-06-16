@@ -65,7 +65,7 @@ def plot_results(df, predicted_probas, dict_model, pid):
         vmin=-2,
         vmax=2,
         cmap="Spectral",
-        aspect='auto',
+        aspect='auto', origin='lower'
     )
     ax[0].set_xticks(np.arange(len(features)) + 0.5)
     ax[0].set_xticklabels(features, rotation=90)
@@ -83,4 +83,5 @@ fold = 0
 dict_model = load_model(model_path.joinpath(f'FOLD0{fold}'))
 
 fig = plot_results(df, predicted_probas, dict_model, pid)
+plt.show()
 fig.savefig(local_save_fig.joinpath(f'{pid}_decoder.png'))
