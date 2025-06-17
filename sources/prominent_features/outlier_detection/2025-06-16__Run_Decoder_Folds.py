@@ -14,12 +14,13 @@ from brainbox.io.one import SpikeSortingLoader
 from iblatlas.atlas import BrainRegions
 
 model_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_June/model/2024_W50_Cosmos_voter-snap-pudding')
+# model_path = Path('/Users/gaellechapuis/Desktop/Reports/EphysAtlas/atlas-features/models/2024_W50_Cosmos_lid-basket-sense')
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_June')
 local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2/fig')
 
 one = ONE()
 regions = BrainRegions()
-
+REDO = True
 pid = "4cb60c5c-d15b-4abd-8cfd-776bc5a81dbe"
 
 ## Channels
@@ -28,11 +29,11 @@ sr_ap = ssl.raw_electrophysiology(band='ap', stream=True)
 
 ## Compute features
 features_path = local_data_path.joinpath(f'{pid}__features.pqt')
-if not features_path.exists():
+if not features_path.exists() or REDO:
 
     df = compute_features(
             pid=pid,
-            t_start=300.0,
+            t_start=100.0,
             duration=1.0,
             one=one)
 

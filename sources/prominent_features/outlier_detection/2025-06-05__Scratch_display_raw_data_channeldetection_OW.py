@@ -111,6 +111,8 @@ axs[2].plot(np.ones(indx_outliers.shape)+10, indx_outliers, 'xr')
 indx_outliers = np.where(channel_labels>0)[0]
 axs[2].plot(np.ones(indx_outliers.shape)+5, indx_outliers, 'xb')
 
+fig.savefig(local_save_fig.joinpath(f'{pid}_channel_noise_outlier.png'))
+
 ##
 df_ch = pd.DataFrame(channels)
 df_ch['channel_labels'] = channel_labels
