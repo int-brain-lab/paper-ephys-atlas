@@ -4,14 +4,15 @@ from one.api import ONE
 import pandas as pd
 from pathlib import Path
 from ephysatlas.feature_computation import compute_features
-from ephysatlas.region_inference import infer_regions
-from ephysatlas.decoding import load_model
+from ephysatlas.regionclassifier import infer_regions
+from ephysatlas.regionclassifier import load_model
 import numpy as np
 import scipy
 from matplotlib import pyplot as plt
 from ephys_atlas.plots import plot_cumulative_probas
 from brainbox.io.one import SpikeSortingLoader
-from iblatlas.atlas import BrainRegions
+from ephysatlas.anatomy import ClassifierRegions, NEW_VOID
+# from iblatlas.atlas import BrainRegions
 
 model_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_June/model/2024_W50_Cosmos_voter-snap-pudding')
 # model_path = Path('/Users/gaellechapuis/Desktop/Reports/EphysAtlas/atlas-features/models/2024_W50_Cosmos_lid-basket-sense')
@@ -19,22 +20,27 @@ local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Decoder_J
 local_save_fig = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2/fig')
 
 one = ONE()
-regions = BrainRegions()
-REDO = True
-pid = "4cb60c5c-d15b-4abd-8cfd-776bc5a81dbe"
+
+# DO NOT USE: regions = BrainRegions()
+regions = ClassifierRegions()
+regions.add_new_region(NEW_VOID)
+REDO = False
+pid = '3d67275d-aba0-43a2-9fad-3dc0d4c6797a'
 
 ## Channels
 ssl = SpikeSortingLoader(pid=pid, one=one)
 sr_ap = ssl.raw_electrophysiology(band='ap', stream=True)
 
 ## Compute features
-features_path = local_data_path.joinpath(f'{pid}__features.pqt')
+t0 = 300
+duration = 1
+features_path = local_data_path.joinpath(f'{pid}__{t0}__{duration}__features.pqt')
 if not features_path.exists() or REDO:
 
     df = compute_features(
             pid=pid,
-            t_start=100.0,
-            duration=1.0,
+            t_start=t0,
+            duration=duration,
             one=one)
 
     # Save dataframe
@@ -86,3 +92,4 @@ dict_model = load_model(model_path.joinpath(f'FOLD0{fold}'))
 fig = plot_results(df, predicted_probas, dict_model, pid)
 plt.show()
 fig.savefig(local_save_fig.joinpath(f'{pid}_decoder.png'))
+
