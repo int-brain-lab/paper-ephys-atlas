@@ -17,7 +17,7 @@ local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23Ap
 local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_EA_04June2025_V2')
 local_save_data = local_save.joinpath('data')
 
-if not local_data_path.exists(): local_data_path.mkdir()
+if not local_save.exists(): local_save.mkdir()
 if not local_save_data.exists(): local_save_data.mkdir()
 
 # -- Force download and load Ephys atlas DF
