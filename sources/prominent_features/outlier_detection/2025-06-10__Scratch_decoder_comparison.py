@@ -27,11 +27,11 @@ mapping_model = 'Cosmos'
 one = ONE()
 ##
 
-pid = '0a85a28b-e9e3-44ec-ad4d-88ba9116ff63'
+pid = '0b1a7cf3-b5a3-42ff-b0cc-9ca6a6fb4d20'
 
 ## Get the original label
 # REGULAR PID
-label = "2024_W50"
+label = "latest" #"2024_W50"
 local_df_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
 df_voltage, _, _, _ = \
     load_voltage_features(local_df_path.joinpath(label), mapping=mapping_model) # df_clusters, df_channels, df_probes

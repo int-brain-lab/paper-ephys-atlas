@@ -188,3 +188,24 @@ def save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase)
         # Save only if outlier are present
         df_save.to_parquet(local_save_data.joinpath(f'{filenamebase}_df_save.pqt'))
         np.save(local_save_data.joinpath(f'{filenamebase}_dictout.npy'), dictout)
+
+
+def compute_misaligned_proba(aids, aids_ch, predicted_probas):
+    # aids : numpy array (N,) :  predicted atlas ID of the model, for N channels
+    #        typically loaded as: np.array(dict_model["meta"]["CLASSES"])
+    # aids_ch : numpy array (N,) :original atlas ID of the channels using mapping of the model
+    #         typically loaded as: df[mapping_model + "_id"].to_numpy()
+    # predicted_probas: output probas of the infer_region model
+    #          typically loaded as: predicted_probas, _ = infer_regions(df, model_path)
+
+    # Average
+    predicted_probas_avg = np.mean(predicted_probas, axis=0)
+
+    list_val = list()
+    for i_ch in range(0, len(aids_ch)):
+        idx = np.where(aids == aids_ch[i_ch])[0][0]
+        # Find column in predicted proba avg
+        probval = predicted_probas_avg[i_ch, idx]
+
+        list_val.append(probval)
+    return np.array(list_val)
