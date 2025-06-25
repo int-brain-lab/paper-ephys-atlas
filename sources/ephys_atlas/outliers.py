@@ -191,9 +191,9 @@ def save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase)
 
 
 def compute_misaligned_proba(aids, aids_ch, predicted_probas):
-    # aids : numpy array (N,) :  predicted atlas ID of the model, for N channels
+    # aids : numpy array (M,) :  predicted atlas ID of the model
     #        typically loaded as: np.array(dict_model["meta"]["CLASSES"])
-    # aids_ch : numpy array (N,) :original atlas ID of the channels using mapping of the model
+    # aids_ch : numpy array (N,) :original atlas ID of the N channels using mapping of the model
     #         typically loaded as: df[mapping_model + "_id"].to_numpy()
     # predicted_probas: output probas of the infer_region model
     #          typically loaded as: predicted_probas, _ = infer_regions(df, model_path)
