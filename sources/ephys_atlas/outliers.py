@@ -7,6 +7,9 @@ import tqdm
 from ephys_atlas.plots import select_series
 import pandas as pd
 from ephysatlas.anatomy import ClassifierRegions, NEW_VOID
+import pandas as pd
+from one.api import ONE
+from brainbox.io.one import SpikeSortingLoader
 
 # from ephys_atlas.plots import BINS
 BINS = 50
@@ -227,3 +230,20 @@ def remap_df__original_to_model(df_new, mapping_original, mapping_model, regions
             df_new[mapping_model + "_id"]
         )
     return df_new
+
+
+def df_add_channel_label(df, pid, one=None):
+    # Get the channel labels information
+    if one is None:
+        one = ONE()
+    ssl = SpikeSortingLoader(pid=pid, one=one)
+    channels = ssl.load_channels()
+    assert channels.get('labels') is not None
+
+    df_label = pd.DataFrame(channels)[['labels', 'rawInd']].rename(columns={'rawInd': 'channel'})
+    df_label['pid'] = pid
+    df_label = df_label.set_index(['pid', 'channel'])
+
+    # Merge to get the labels column
+    df = df.merge(df_label, left_index=True, right_index=True)
+    return df
