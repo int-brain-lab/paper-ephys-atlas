@@ -6,6 +6,7 @@ from scipy.stats import iqr
 import tqdm
 from ephys_atlas.plots import select_series
 import pandas as pd
+from ephysatlas.anatomy import ClassifierRegions, NEW_VOID
 
 # from ephys_atlas.plots import BINS
 BINS = 50
@@ -209,3 +210,20 @@ def compute_misaligned_proba(aids, aids_ch, predicted_probas):
 
         list_val.append(probval)
     return np.array(list_val)
+
+
+def remap_df__original_to_model(df_new, mapping_original, mapping_model, regions=None):
+    # Remap original labels to prediction mapping
+    if regions is None:
+        regions = ClassifierRegions()
+        regions.add_new_region(NEW_VOID)
+
+    # remap Beryl onto Cosmos as the model only runs on Cosmos
+    if mapping_original != mapping_model:
+        df_new[mapping_model + "_id"] = regions.remap(
+            df_new[mapping_original + "_id"], source_map=mapping_original, target_map=mapping_model
+        )
+        df_new[mapping_model + "_acronym"] = regions.id2acronym(
+            df_new[mapping_model + "_id"]
+        )
+    return df_new
