@@ -194,6 +194,14 @@ def save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase)
         np.save(local_save_data.joinpath(f'{filenamebase}_dictout.npy'), dictout)
 
 
+def compute_predicted_avg_region_id(aids, predicted_probas):
+    # Average
+    predicted_probas_avg = np.mean(predicted_probas, axis=0)
+    idx = np.argmax(predicted_probas_avg, axis=1)
+
+    predict_region_id = aids[idx]
+    return predict_region_id
+
 def compute_misaligned_proba(aids, aids_ch, predicted_probas):
     # aids : numpy array (M,) :  predicted atlas ID of the model
     #        typically loaded as: np.array(dict_model["meta"]["CLASSES"])
@@ -238,12 +246,13 @@ def df_add_channel_label(df, pid, one=None):
         one = ONE()
     ssl = SpikeSortingLoader(pid=pid, one=one)
     channels = ssl.load_channels()
-    assert channels.get('labels') is not None
+    if channels.get('labels') is not None:
+        df_label = pd.DataFrame(channels)[['labels', 'rawInd']].rename(columns={'rawInd': 'channel'})
+        df_label['pid'] = pid
+        df_label = df_label.set_index(['pid', 'channel'])
 
-    df_label = pd.DataFrame(channels)[['labels', 'rawInd']].rename(columns={'rawInd': 'channel'})
-    df_label['pid'] = pid
-    df_label = df_label.set_index(['pid', 'channel'])
-
-    # Merge to get the labels column
-    df = df.merge(df_label, left_index=True, right_index=True)
+        # Merge to get the labels column
+        df = df.merge(df_label, left_index=True, right_index=True)
+    else:
+        df = None
     return df
