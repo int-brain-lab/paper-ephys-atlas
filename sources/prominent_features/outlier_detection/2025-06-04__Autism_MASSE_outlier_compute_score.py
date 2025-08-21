@@ -1,12 +1,11 @@
 ##
 from ephys_atlas.data import load_voltage_features
-from ephys_atlas.outliers import kde_proba_1pid, save_score_kde
+from ephysatlas.outliers import kde_proba_1pid, save_score_kde
 import numpy as np
 from pathlib import Path
 from one.api import ONE
-import ephys_atlas.data
-from ephys_atlas.data import load_voltage_features
-from ephys_atlas.features import voltage_features_set
+import ephysatlas.data
+from ephysatlas.features import voltage_features_set
 
 ##
 one = ONE()
@@ -15,9 +14,9 @@ mapping = 'Beryl'
 features = voltage_features_set()
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
-local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2')
+local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_18Aug2025')
 local_save_data = local_save.joinpath('data')
-if not local_data_path.exists(): local_data_path.mkdir()
+if not local_save.exists(): local_save.mkdir()
 if not local_save_data.exists(): local_save_data.mkdir()
 
 # LABEL :  2024_W04, 2023_W51_autism
@@ -25,7 +24,7 @@ if not local_save_data.exists(): local_save_data.mkdir()
 ## ---- BASELINE DATA ----
 label = "2024_W04"
 if DOWNLOAD:
-    df_raw_features, df_clusters, df_channels, df_probes = ephys_atlas.data.download_tables(
+    df_raw_features, df_clusters, df_channels, df_probes = ephysatlas.data.download_tables(
         label=label, local_path=local_data_path, one=one)
 df_voltage, _, _, _ = \
     load_voltage_features(local_data_path.joinpath(label), mapping=mapping) # df_clusters, df_channels, df_probes
@@ -33,7 +32,7 @@ df_voltage, _, _, _ = \
 ## ---- AUTISM DATA ----
 label = "2023_W51_autism"
 if DOWNLOAD:
-    df_raw_features, df_clusters, df_channels, df_probes = ephys_atlas.data.download_tables(
+    df_raw_features, df_clusters, df_channels, df_probes = ephysatlas.data.download_tables(
         label=label, local_path=local_data_path, one=one)
 df_voltage_test, _, _, _ = \
     load_voltage_features(local_data_path.joinpath(label), mapping=mapping) # df_clusters, df_channels, df_probes
@@ -50,7 +49,7 @@ skip_pids = np.array([])
 count_start = 0
 pids_skip = pids[count_start:]
 
-df_base = df_voltage.copy()
+df_base = df_voltage.copy().reset_index()
 list_pidoutlier = list()
 
 for count, pid in enumerate(pids_skip):
@@ -61,7 +60,9 @@ for count, pid in enumerate(pids_skip):
         df_new = df_voltage_test.loc[idx].copy()
 
         # Compute outlier score
-        df_save, dictout, has_outlier = kde_proba_1pid(df_base, df_new, features, mapping)
+        df_save, dictout, has_outlier = kde_proba_1pid(
+            df_base, df_new, features, mapping, p_thresh=0.999999,
+            min_ch=30, n_pid=4, min_ch_compute=500)
         save_score_kde(df_save, dictout, has_outlier, local_save_data, filenamebase=pid)
 
         if has_outlier:

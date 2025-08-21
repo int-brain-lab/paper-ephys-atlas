@@ -17,6 +17,9 @@ import matplotlib.pyplot as plt
 import scipy.signal
 from brainbox.ephys_plots import plot_brain_regions
 from ibllib.plots import Density
+from iblatlas.atlas import BrainRegions
+
+br = BrainRegions()
 
 one = ONE()
 DOWNLOAD = True
@@ -25,9 +28,9 @@ features = voltage_features_set()
 rawephys_plot_start_type = 't0'
 
 local_data_path = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Data/23AprTest')
-local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_04June2025_V2')
+local_save = Path('/Users/gaellechapuis/Documents/Work/EphysAtlas/Fig/OUTLIER_Autism_18Aug2025')
 local_save_data = local_save.joinpath('data')
-local_save_fig = local_save.joinpath('fig')
+local_save_fig = local_save.joinpath('fig2')
 if not local_save_fig.exists(): local_save_fig.mkdir()
 
 # LABEL :  2024_W04, 2023_W51_autism
@@ -53,7 +56,7 @@ df_voltage_test, _, _, _ = \
 ##
 # -- Check that features are in df columns
 features = sorted(list(set(df_voltage.columns).intersection(set(features))))
-
+features.remove('cor_ratio')
 ## Plot for a given PID the outliers distributions
 
 # Load data
@@ -96,7 +99,7 @@ for pid in tqdm.tqdm(pid_outliers, total=len(pid_outliers)):
 
             # Plot
             fig, ax = plt.subplots()
-            plot_histogram(train_data, ax=ax, xlabel=f'Region ID: {region} - {feature}',
+            plot_histogram(train_data, ax=ax, xlabel=f'Region ID: {region} {br.id2acronym(region)} - {feature}',
                            title=f'N PID train: {n_pid_train}',
                            normalise=True)
             sc = plt.scatter(test_data, np.ones(test_data.shape) - 1.01, c=score_out, cmap='viridis', s=100,
