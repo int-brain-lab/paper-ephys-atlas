@@ -211,9 +211,14 @@ print(f"Predicted number of rows in summary dataframe: {n_rows}")
 
 
 ##
-br = BrainRegions()
+from ephysatlas.anatomy import ClassifierRegions, NEW_VOID
+br = ClassifierRegions()
+br.add_new_region(NEW_VOID)
+
+# br = BrainRegions()
 one = ONE(base_url='https://alyx.internationalbrainlab.org', mode='remote')
 mapping = 'Beryl'
+# features = voltage_features_set(features_list = ["raw_lf_csd"])
 features = voltage_features_set()
 
 base_os = Path('/Users/gaellechapuis')
@@ -221,7 +226,7 @@ base_os = Path('/Users/gaellechapuis')
 base_path = base_os.joinpath('Documents/Work/EphysAtlas')
 
 local_data_path = base_path.joinpath('Data/2025-08-V1')
-local_save_fig = base_path.joinpath('Fig/TStat')
+local_save_fig = base_path.joinpath('Fig/TStat_3')
 
 if not local_save_fig.exists(): local_save_fig.mkdir()
 
@@ -234,7 +239,7 @@ if not load_denoised:
 ## ---- BASELINE DATA ----
 label_baseline = '2025_W28'
 load_data_path__baseline = local_data_path.joinpath(label_baseline)
-REDOWNLOAD = False
+REDOWNLOAD = True
 if REDOWNLOAD or not load_data_path__baseline.exists():
     download_path = ephysatlas.data.download_tables(load_data_path__baseline.parent, label=label_baseline, one=one)
 
@@ -313,6 +318,7 @@ for feature in features:
         fig.tight_layout()
 
         plt.savefig(local_save_fig.joinpath(f'{feature}__{br.id2acronym(region)}.png'))
+        # print(f'{region}-{feature}')
         plt.close()
 
     # # Test sign manually
