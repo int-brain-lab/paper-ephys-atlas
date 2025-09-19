@@ -55,7 +55,8 @@ def ridgeMML(Y, X, recenter=True, lambdas=None):
     # Ensure Y is zero-mean
     if recenter or computeL:
         Y_mean = Y.mean(dim=0)
-        Yc = Y - Y_mean
+        Y_std = Y.std(dim=0)
+        Yc = (Y - Y_mean) / Y_std
     else:
         Yc = Y.clone()
 
@@ -107,7 +108,7 @@ def ridgeMML(Y, X, recenter=True, lambdas=None):
     if not recenter:
         # Restore the means of X and Y (but don't rescale)
         if computeL:
-            Yc = Yc + Y_mean
+            Yc = Yc * Y_std + Y_mean
             Xs = Xs * X_std + X_mean
 
         # Augment X with a column of ones, to allow for a non-zero intercept
@@ -120,6 +121,8 @@ def ridgeMML(Y, X, recenter=True, lambdas=None):
         # Prep penalty matrix
         ep = torch.eye(p + 1, device=device)
         ep[0, 0] = 0 # No penalty for intercept column
+
+        renorm = torch.ones_like(X_std)
     else:
         # You would think you could compute X'X more efficiently as VSSV', but
         # this is numerically unstable and can alter results slightly. Oh well.
@@ -138,12 +141,7 @@ def ridgeMML(Y, X, recenter=True, lambdas=None):
 
     for i in range(n_targets):
         XtX_reg = XtX + lambdas[i] * ep
-        beta_scaled = torch.linalg.solve(XtX_reg, XtY[:, i])
-        if recenter:
-            beta = beta_scaled / renorm
-        else:
-            beta = beta_scaled
-        betas_out[:, i] = beta
+        betas_out[:, i] = torch.linalg.solve(XtX_reg, XtY[:, i])
 
     betas_out = torch.nan_to_num(betas_out)
 
@@ -252,38 +250,32 @@ def nll(lam, q, d2, n, Y_var, alpha2):
 # MLP Encoder
 # ========================================
 class MultiTaskMLP(nn.Module):
-    def __init__(self, input_dim, output_dims):
+    def __init__(self, input_dim=275, output_dim=9, hidden=1):
         super().__init__()
-        self.shared = nn.Sequential(
-            nn.Linear(input_dim, 10),
-            nn.Dropout(0.2),
-            nn.ELU()
-        )
-        self.heads = nn.ModuleList([
-            nn.Sequential(
-                nn.Linear(10 + input_dim, 10),
-                nn.ELU(),
-                nn.Linear(10, 1)
-            ) for _ in output_dims
-        ])
+        self.linear = nn.Linear(input_dim, output_dim)
+        self.non_linear = nn.Sequential(nn.Linear(input_dim, hidden),
+                                        nn.ReLU(),
+                                        nn.Linear(hidden, hidden),
+                                        nn.ReLU(),
+                                        nn.Linear(hidden, output_dim))
+
 
     def forward(self, x):
-        shared_out = self.shared(x)
-        outputs = [head(torch.cat([shared_out, x], dim=-1)).squeeze(-1)
-                   for head in self.heads]
-        return outputs  # list of [batch_size]
+        return self.linear(x) + self.non_linear(x)
 
 def train_multitask(model,
+                    target_size,
                     dataloader,
                     val_loader,
                     num_epochs,
                     learning_rate,
                     device,
                     weight_decay=1e-4,
-                    patience=3):
+                    patience=5):
     optimizer = optim.Adam(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=1)
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=2)
     criterion = nn.MSELoss()
+
     best_val_loss = float('inf')
     patience_counter = 0
     train_losses, val_losses = [], []
@@ -297,12 +289,12 @@ def train_multitask(model,
 
             optimizer.zero_grad()
             preds = model(X_batch)
-            loss = sum(criterion(preds[i], Y_batch[:, i]) for i in range(len(preds)))
+            loss = criterion(preds, Y_batch)
 
             loss.backward()
             optimizer.step()
             total_train_loss += loss.item()
-        avg_train_loss = total_train_loss / len(dataloader.dataset)
+        avg_train_loss = total_train_loss / len(dataloader)
 
         model.eval()
         total_val_loss = 0.0
@@ -310,9 +302,9 @@ def train_multitask(model,
             for X_batch, Y_batch in val_loader:
                 X_batch, Y_batch = X_batch.to(device), Y_batch.to(device)
                 preds = model(X_batch)
-                val_loss = sum(criterion(preds[i], Y_batch[:, i]) for i in range(len(preds)))
+                val_loss = criterion(preds, Y_batch)
                 total_val_loss += val_loss.item()
-        avg_val_loss = total_val_loss / len(val_loader.dataset)
+        avg_val_loss = total_val_loss / len(val_loader)
 
         train_losses.append(avg_train_loss)
         val_losses.append(avg_val_loss)
@@ -340,27 +332,6 @@ def train_multitask(model,
     plt.show()
 
     return model
-
-def run_training(X_train,
-                 Y_train,
-                 X_val,
-                 Y_val,
-                 batch_size=128,
-                 num_epochs=100,
-                 lr=1e-3,
-                 device='cuda'):
-    input_dim = X_train.shape[1]
-    output_dims = [1] * Y_train.shape[1]
-
-    train_ds = TensorDataset(X_train, Y_train)
-    val_ds = TensorDataset(X_val, Y_val)
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
-
-    model = MultiTaskMLP(input_dim, output_dims).to(device)
-    trained_model = train_multitask(model, train_loader, val_loader, num_epochs, lr, device)
-    torch.save(trained_model.state_dict(), 'mlp_model.pth')
-    return trained_model
 
 # ========================================
 # Transformer Encoder
@@ -419,6 +390,10 @@ class TransformerEncoder(nn.Module):
         h = self.norm_enc(h)
         z = self.pred_head(h)                                  # [B,C,latent_dim]
         return z
+
+def smoothness_loss(y_hat, lam=1e-3):  # y_hat: [B,C,F]
+    diff = y_hat[:, 1:, :] - y_hat[:, :-1, :]
+    return lam * (diff ** 2).mean()
 
 def transformer_encoder_train(
     model,
