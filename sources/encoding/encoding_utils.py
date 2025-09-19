@@ -11,6 +11,7 @@ import ephysatlas.data
 import ephysatlas.anatomy
 import ephysatlas.fixtures
 import ephysatlas.regionclassifier
+import ephysatlas.fixtures.misaligned_pids as MISALIGNED_PIDS
 
 from tqdm import tqdm
 from one.api import ONE
@@ -18,6 +19,40 @@ from pathlib import Path
 
 from iblatlas.genomics import agea
 from iblatlas.atlas import AllenAtlas
+
+def make_channel_mask(data):
+    """
+    data: [B, C, F]
+    returns mask: [B, C, F] where True=valid feature entries, using your 'row nonzero' rule.
+    """
+    ch_valid = (torch.sum(data, dim=2) != 0)              # [B, C]
+    return ch_valid.unsqueeze(-1).expand_as(data)         # [B, C, F]
+
+@torch.no_grad()
+def probe_center(data):
+    """
+    Probe-wise centering: subtract per-probe (over channels) mean from every channel.
+    data: [B, C, F]
+    returns (centered, per_probe_mean) where per_probe_mean is [B, 1, F].
+    """
+    mask = make_channel_mask(data)                        # [B, C, F]
+    # mean over channels for each probe, excluding zero-rows
+    # add small eps to avoid divide-by-zero if a probe has no valid channels
+    eps = 1e-12
+    valid_counts = mask.sum(dim=1, keepdim=True).clamp_min(1)    # [B, 1, F]
+    per_probe_sum = (data * mask).sum(dim=1, keepdim=True)       # [B, 1, F]
+    per_probe_mean = per_probe_sum / (valid_counts + eps)        # [B, 1, F]
+
+    centered = data.clone()
+    centered[mask] = (centered[mask] - per_probe_mean.expand_as(centered)[mask])
+    return centered, per_probe_mean
+
+@torch.no_grad()
+def probe_decenter(centered, per_probe_mean):
+    """
+    Inverse of probe_center for targets when evaluating (if you want un-centered metrics).
+    """
+    return centered + per_probe_mean
 
 @torch.no_grad()
 def masked_mean_std(x, mask, dims):
@@ -55,7 +90,7 @@ def filter_bad_probes(probe_positions, pids):
 
     return bad_probes
 
-def load_ephys_features(path_features, VINTAGE, filter_filename=None, shift=None):
+def load_ephys_features(path_features, VINTAGE, filter_filename=None):
     print("Loading ephys features")
     path_features = Path(path_features)  # parede
     if not path_features.exists():
@@ -117,25 +152,9 @@ def load_ephys_features(path_features, VINTAGE, filter_filename=None, shift=None
     # Filter probes where more than half of the positions are zeros
     bad_probe_filter = filter_bad_probes(Y_index, unique_pids)
 
-    if filter_filename is None:
-        filter_pids = []
-    else:
-        with open(filter_filename, 'r') as f:
-            filter_pids = json.load(f)
+    filter_indices = [index for index, item in enumerate(unique_pids) if (item not in set(MISALIGNED_PIDS + bad_probe_filter))]
 
-    filter_indices = [index for index, item in enumerate(unique_pids) if (item not in set(filter_pids + bad_probe_filter))]
-
-    n_probes = len(filter_indices)
-    if(shift is not None):
-        shifted_indices = np.roll(filter_indices, shift=int(shift * n_probes))
-    else:
-        shifted_indices = filter_indices
-
-    train_ind = shifted_indices[:int(0.6 * n_probes)]
-    val_ind = shifted_indices[int(0.6 * n_probes):int(0.8 * n_probes)]
-    test_ind = shifted_indices[int(0.8 * n_probes):]
-
-    return Y, Y_index, train_ind, val_ind, test_ind
+    return Y, Y_index, filter_indices
 
 def get_gaussian_kernel3d(kernel_size, sigma, device='cpu'):
     """Create a 3D Gaussian kernel."""
