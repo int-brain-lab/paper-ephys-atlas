@@ -9,9 +9,9 @@ small_feature_list = True
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 r2_all = []
-for data_type in ['merfish']: #['agea', 'merfish']:
+for data_type in ['agea', 'merfish']:
     generate_data = True
-    for model_type in ['mlp']:  # ['ridge', 'mlp', 'transformer']:
+    for model_type in ['ridge', 'mlp', 'transformer']:
         print("----- Model: ", model_type, "| data type: ", data_type, " -----")
 
         if(generate_data):
