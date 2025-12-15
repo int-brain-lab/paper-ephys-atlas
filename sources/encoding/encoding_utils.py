@@ -95,7 +95,7 @@ def load_ephys_features(path_features, VINTAGE, filter_filename=None):
     path_features = Path(path_features)  # parede
     if not path_features.exists():
         one = ONE(base_url='https://alyx.internationalbrainlab.org')
-        ephysatlas.data.download_tables(path_features.parent, label=VINTAGE, one=one)
+        path_features = ephysatlas.data.download_tables(path_features.parent, label=VINTAGE, one=one)
 
     brain_atlas = ephysatlas.anatomy.ClassifierAtlas()
 
