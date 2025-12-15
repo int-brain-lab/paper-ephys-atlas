@@ -6,7 +6,14 @@ folds = 5
 blur_features = True
 small_feature_list = True
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+if torch.cuda.is_available():
+    device = torch.device('cuda')
+elif torch.backends.mps.is_available():
+    device = torch.device('mps')
+else:
+    device = torch.device('cpu')
+
+print(f"Using Device: {device}")
 
 r2_all = []
 for data_type in ['agea', 'merfish']:
