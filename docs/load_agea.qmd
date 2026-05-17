@@ -1,0 +1,33 @@
+---
+title: "Loading AGEA (Allen Gene Expression Atlas)"
+---
+
+The Allen Gene Expression Atlas provides volumetric in-situ hybridisation data for ~4,000 genes
+mapped to the Allen Common Coordinate Framework (CCF). `label='processed'` loads the denoised volumes.
+
+```{python}
+#| eval: false
+#| file: ../sources/examples/02_download_gene_expression_atlas.py
+```
+
+## Working with the outputs
+
+Select a gene by symbol and visualise a coronal slice:
+
+```{python}
+#| eval: false
+import numpy as np
+import matplotlib.pyplot as plt
+
+igene = np.where(df_genes['gene'] == 'Slc17a7')[0][0]
+fig, ax = plt.subplots()
+agea_atlas.plot_cslice(-0.002, volume=expression_volumes[igene], ax=ax, cmap='Blues', vmin=0)
+```
+
+## Output reference
+
+| Variable | Description |
+|---|---|
+| `df_genes` | One row per gene; key column `gene` (symbol string) |
+| `expression_volumes` | 3-D arrays indexed by row position in `df_genes` |
+| `agea_atlas` | Atlas object; `.bc` converts MNI metres → voxel indices; `.plot_cslice` / `.plot_sslice` for visualisation |
