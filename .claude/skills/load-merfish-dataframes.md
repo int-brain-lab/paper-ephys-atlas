@@ -4,15 +4,7 @@ description: Load the MERFISH single-cell atlas using iblatlas. Use when the use
 
 # Load MERFISH single-cell atlas
 
-When the user asks to load MERFISH or single-cell data, use this pattern.
-
-## Pattern
-
-```python
-from iblatlas.genomics import merfish
-
-df_cells, df_classes, df_subclasses, df_supertypes, df_clusters, _, df_neurotransmitters = merfish.load()
-```
+Read `sources/examples/05_load_merfish.py` for the canonical pattern and adapt it to context.
 
 ## Outputs
 
