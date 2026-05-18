@@ -1,0 +1,41 @@
+---
+title: "Loading MERFISH Single-Cell Atlas"
+---
+
+The MERFISH dataset provides single-cell spatial transcriptomics for ~4 million cells
+with MNI coordinates and a hierarchical cell-type taxonomy (class → subclass → supertype → cluster).
+
+```{python}
+#| eval: false
+#| file: ../sources/examples/05_load_merfish.py
+```
+
+## Working with the outputs
+
+Filter a coronal slice and colour by cell class:
+
+```{python}
+#| eval: false
+import numpy as np
+import matplotlib.pyplot as plt
+
+yslice = -0.002  # metres
+mask = np.abs(df_cells['y'] - yslice) < (30 / 1e6)
+rgb = merfish.int2rgb(df_classes.loc[df_cells.loc[mask, 'class'], 'class_rgba'])
+
+fig, ax = plt.subplots()
+ax.scatter(df_cells.loc[mask, 'x'] * 1e6, df_cells.loc[mask, 'z'] * 1e6, c=rgb, s=1)
+ax.set_aspect('equal')
+ax.set(xlabel='x (µm)', ylabel='z (µm)')
+```
+
+## Output reference
+
+| Variable | Description |
+|---|---|
+| `df_cells` | One row per cell; `x`, `y`, `z` in MNI metres; integer keys `class`, `subclass`, `supertype`, `cluster` |
+| `df_classes` | Class metadata; `class_rgba` packed int → RGB via `merfish.int2rgb()` |
+| `df_subclasses` | Subclass metadata |
+| `df_supertypes` | Supertype metadata |
+| `df_clusters` | Cluster metadata |
+| `df_neurotransmitters` | Neurotransmitter metadata |

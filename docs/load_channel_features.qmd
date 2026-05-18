@@ -1,0 +1,35 @@
+---
+title: "Loading Channel Features"
+---
+
+The channel features dataframe contains one row per recording channel (~383k channels),
+combining spike waveform shape, LFP/PSD band power, CSD variants, aperiodic fit parameters,
+probe geometry, MNI coordinates, and brain region labels.
+
+```{python}
+#| eval: false
+#| file: ../sources/examples/04_load_channel_features.py
+```
+
+## Resolving the vintage automatically
+
+If no vintage is specified, resolve the latest available label before constructing `path_features`:
+
+```{python}
+#| eval: false
+one = ONE(base_url='https://alyx.internationalbrainlab.org', mode='remote')
+VINTAGE = ephysatlas.data.get_latest_label(one=one, project=PROJECT)
+```
+
+## Column reference
+
+| Group | Examples |
+|---|---|
+| Spike waveform | `trough_val`, `peak_val`, `tip_val`, `recovery_slope`, `repolarisation_slope`, `polarity` |
+| LFP / PSD bands | `psd_delta`, `psd_theta`, `psd_alpha`, `psd_beta`, `psd_gamma`, `rms_lf`, `rms_ap` |
+| CSD variants | `psd_delta_csd`, `psd_delta_csd_diff1`, `rms_lf_csd`, … |
+| Aperiodic fit | `aperiodic_exponent`, `aperiodic_offset`, `decay_fit_r_squared` |
+| Probe geometry | `axial_um`, `lateral_um` |
+| MNI coordinates | `x`, `y`, `z` (recorded); `x_target`, `y_target`, `z_target` (planned) |
+| Brain region | `acronym`, `atlas_id`, `Allen_id`, `Cosmos_id`, `Beryl_id`, `outside` |
+| Misc | `spike_count`, `channel_labels`, `cor_ratio`, `alpha_mean`, `alpha_std` |

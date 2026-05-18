@@ -1,0 +1,19 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "Ephys Atlas"
+  navbar:
+    left:
+      - href: load_channel_features.qmd
+        text: Channel Features
+      - href: load_agea.qmd
+        text: AGEA
+      - href: load_merfish.qmd
+        text: MERFISH
+
+format:
+  html:
+    theme: cosmo
+    toc: true
