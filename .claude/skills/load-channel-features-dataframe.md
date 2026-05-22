@@ -36,3 +36,25 @@ VINTAGE = ephysatlas.data.get_latest_label(one=one, project=PROJECT)
 - `brain_atlas` is expensive to construct; reuse it across calls in the same session.
 - Use `strict=True` when data integrity matters; `strict=False` for exploration.
 - `load_denoised=False` loads raw (non-denoised) features.
+
+## Probe details
+
+Read `sources/examples/06_load_probe_details.py` for the canonical pattern.
+
+`df_probes` has one row per insertion (1117 for `ibl_neuropixel_brainwide_01`):
+
+| Column | Description |
+|---|---|
+| `pid` | Probe insertion UUID — join key to channel and cell features |
+| `eid` | Session UUID |
+| `probe_name` | Probe label within the session (e.g. `probe00`) |
+| `probe_serial` | Hardware serial number |
+| `neuropixel_version` | Probe hardware version |
+| `lab` | Lab name |
+| `pname` | Brain region target name |
+| `spike_sorting` / `spike_sorting_version` | Spike sorter name and version |
+| `histology` | Histology registration status |
+| `record_length` | Recording duration (seconds) |
+| `bwm` | Whether insertion is part of the Brain-Wide Map freeze |
+
+Probe details live at `projects/{project}/df_probe_details.pqt` on S3 and are downloaded with `ephysatlas.data.download_probe_details()` — a lightweight call (~1 MB, separate from `download_tables()`). Use `download_cell_features()` for the ~1 GB cell aggregates, or `download_project_data()` for both at once. See [[load-cell-features]] for the other tables in the same project folder.
