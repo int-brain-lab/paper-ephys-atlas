@@ -1,6 +1,9 @@
 ---
+name: ea-load-gene-expression-volumes
 description: Load the Allen Gene Expression Atlas (AGEA) volumes using iblatlas. Use when the user asks to load AGEA, gene expression volumes, or the gene expression atlas.
+allowed-tools: [Read]
 ---
+name: ea-load-gene-expression-volumes
 
 # Load AGEA (Allen Gene Expression Atlas)
 

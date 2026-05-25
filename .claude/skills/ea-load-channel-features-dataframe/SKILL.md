@@ -1,6 +1,9 @@
 ---
+name: ea-load-channel-features-dataframe
 description: Load the ephys-atlas channel features dataframe using the standard project pattern. Use when the user asks to load features, the features dataframe, channel features, or ephys-atlas recording data.
+allowed-tools: [Read]
 ---
+name: ea-load-channel-features-dataframe
 
 # Load ephys-atlas features dataframe
 
@@ -57,4 +60,4 @@ Read `sources/examples/06_load_probe_details.py` for the canonical pattern.
 | `record_length` | Recording duration (seconds) |
 | `bwm` | Whether insertion is part of the Brain-Wide Map freeze |
 
-Probe details live at `projects/{project}/df_probe_details.pqt` on S3 and are downloaded with `ephysatlas.data.download_probe_details()` — a lightweight call (~1 MB, separate from `download_tables()`). Use `download_cell_features()` for the ~1 GB cell aggregates, or `download_project_data()` for both at once. See [[load-cell-features]] for the other tables in the same project folder.
+Probe details live at `projects/{project}/df_probe_details.pqt` on S3 and are downloaded with `ephysatlas.data.download_probe_details()` — a lightweight call (~1 MB, separate from `download_tables()`). Use `download_cell_features()` for the ~1 GB cell aggregates, or `download_project_data()` for both at once. See [[ea-load-cell-features]] for the other tables in the same project folder.

@@ -1,6 +1,10 @@
 ---
+name: ea-load-cell-features
 description: Load cell-level aggregate features (good units, spike templates, LFP features) for an IBL project. Use when the user asks for cell features, cluster features, spike templates, good units, stpc, stlfp, or single-unit data.
+allowed-tools: [Read]
 ---
+name: ea-load-cell-features
+
 
 # Load cell-level aggregate features
 
@@ -37,4 +41,4 @@ df_all = pd.read_parquet(path_project / 'cell_aggregates' / 'all_clusters.pqt')
 
 - `pid` is the join key to probe details (`df_probes`) and channel features (`df_features`).
 - Data lives at `projects/{project}/cell_aggregates/` on S3; `download_project_data()` fetches the whole project folder (probe details + cell aggregates) in one call.
-- See [[load-channel-features-dataframe]] for channel-level features and probe details.
+- See [[ea-load-channel-features-dataframe]] for channel-level features and probe details.

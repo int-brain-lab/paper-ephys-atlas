@@ -1,6 +1,9 @@
 ---
+name: ea-load-merfish-dataframes
 description: Load the MERFISH single-cell atlas using iblatlas. Use when the user asks to load MERFISH, single-cell atlas data, or cell-type data.
+allowed-tools: [Read]
 ---
+name: ea-load-merfish-dataframes
 
 # Load MERFISH single-cell atlas
 

@@ -1,7 +1,9 @@
 ---
+name: ea-load-encoding-volumes
 description: Download and load the brainwide ephys atlas encoding volume (4-D volumetric representation of electrophysiological features at 25 µm CCF resolution). Use when the user asks to load encoding volumes, the ephys atlas volume, brainwide features as a volume, or brainwide_ephys_atlas_25um.
 allowed-tools: [Read]
 ---
+name: ea-load-encoding-volumes
 
 # Load the Brainwide Ephys Atlas Encoding Volume
 
