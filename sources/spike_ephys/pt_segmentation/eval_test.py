@@ -101,6 +101,11 @@ def main():
                 self.use_soft_labels = use_soft_labels
                 self.merfish_level = None
                 self.merfish_pca = None
+                # Latent lookups unused here; match RealProbeDataset defaults so
+                # the inherited __getitem__ takes the raw-waveform path.
+                self.lat_map = None
+                self.wvf_lat_all = None
+                self.acg_lat_all = None
                 self.multichan_wvf = False
                 self.br = _br
                 self.ba = None

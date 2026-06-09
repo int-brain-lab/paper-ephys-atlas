@@ -182,6 +182,11 @@ def main():
             self.return_bregma = return_bregma
             self.use_soft_labels = False
             self.ba = None
+            # Latent lookups unused here; match RealProbeDataset defaults so
+            # the inherited __getitem__ takes the raw-waveform path.
+            self.lat_map = None
+            self.wvf_lat_all = None
+            self.acg_lat_all = None
             from iblatlas.regions import BrainRegions
             self.br = BrainRegions()
 
