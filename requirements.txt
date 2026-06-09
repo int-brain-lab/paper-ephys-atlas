@@ -14,3 +14,13 @@ pyyaml
 
 h5py
 spikeinterface
+
+# spike_ephys model package
+torch
+optuna
+imbalanced-learn
+seaborn
+daft
+anytree
+scikit-image
+spikeglx

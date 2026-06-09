@@ -1,0 +1,24 @@
+# base data directory
+data_dir: /path/to/data
+
+# base results directory
+results_dir: /path/to/results
+
+# whether to oversample the minotrities in the training set
+oversample: True
+
+# identify which oversampler to use
+oversampler: random
+
+# which mapping to use
+mapping: Cosmos
+
+# feature list
+features:
+  - 'raw_ap' # ap rms
+  - 'raw_lf' # lf pds features
+  - 'raw_lf_csd' # lf csd features
+  - 'localisation' # alpha_mean, alpha_std, spike_count
+  - 'waveforms' # waveform features for the templates
+  - 'micro-manipulator' # target location of the probe
+

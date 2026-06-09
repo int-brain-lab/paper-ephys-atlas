@@ -7,6 +7,12 @@ To get the features dataframe needed to train models, see [the loading example](
 
 To get a naive example of decoding model out of ephys features, see [a raw ephys decoder](sources/decoding/raw_ephys_decodes_regions.py)
 
+## Models (`spike_ephys`)
+
+The [`sources/spike_ephys/`](sources/spike_ephys) package holds the model code: MERFISH GMM encoders (`gmm/`), the Point Transformer region segmenter (`pt_segmentation/`), XGBoost/NN region classifiers (`classifier/`), greedy parcellation (`parcellation/`), and the inverse probe localizer / CRF (`localizer/`). It builds on the local `ephys_atlas` package (`anatomy`, `features`, `data`).
+
+Only the code is version-controlled. Trained weights and large run artifacts (`.pth`, `.pkl`, checkpoints) are not committed — they live outside the repo (e.g. under the data directory) and must be supplied locally to run inference.
+
 
 ## Configuration instructions
 The configuration file is located in `config-ephys-atlas.yaml`.

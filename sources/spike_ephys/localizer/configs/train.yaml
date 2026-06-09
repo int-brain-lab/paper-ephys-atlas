@@ -1,0 +1,5 @@
+# whether to cross validate the data
+cross_validate: True
+
+# number of folds to use for cross validation
+n_folds: 5
