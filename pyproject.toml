@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paper-ephys-atlas"
+version = "0.0.0"
+description = "paper-ephys-atlas code"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "IBL"}]
+dependencies = [
+    "dartsort @ git+https://github.com/cwindolf/dartsort@iblsorter",
+    "dredge @ git+https://github.com/evarol/dredge@v0.2.2",
+    "h5py",
+    "hdbscan",
+    "iblatlas >= 0.3.0",
+    "ibllib",
+    "ibl-neuropixel",
+    "linear_operator",
+    "pandera",
+    "pydantic",
+    "pyyaml",
+    "spikeinterface",
+    "viewephys",
+    "xgboost",
+]
+
+[project.urls]
+Homepage = "https://github.com/int-brain-lab/paper-ephys-atlas"
+Issues = "https://github.com/int-brain-lab/paper-ephys-atlas/issues"
+
+[tool.setuptools.packages.find]
+where = ["sources"]
