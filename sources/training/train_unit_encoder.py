@@ -13,8 +13,8 @@ Pipeline (three stages, matching the manifest's ``artifacts`` roles):
                         (== the GMM trainer)     unconditional_gmm...joblib   [stage 2]
                                                  point_transformer_gmm.pt
 
-Stage 1 (:func:`ephysatlas.unit_level_encoder.train.train_autoencoder`) learns the per-unit
-waveform+ACG phenotype. Stage 2 (:func:`ephysatlas.unit_level_encoder.train.fit_and_evaluate`,
+Stage 1 (:func:`ephys_atlas.unit_level_encoder.train.train_autoencoder`) learns the per-unit
+waveform+ACG phenotype. Stage 2 (:func:`ephys_atlas.unit_level_encoder.train.fit_and_evaluate`,
 which calls ``fit_point_transformer_gmm``) fits the Gaussian mixture over those latents. Both
 trainers are used unchanged; they now write the canonical filenames straight into the model-dir root
 (their ``Config`` defaults point at ``UNIT_AE_FILE`` / ``UNIT_GMM_FILE`` and ``fit_and_evaluate``
@@ -46,6 +46,7 @@ from pathlib import Path
 import numpy as np
 
 from ephysatlas import model_registry
+from ephysatlas.models.release import write_unit_release
 
 logger = logging.getLogger(__name__)
 
@@ -165,60 +166,6 @@ def _build_meta(cfg, vintage: str, project: str) -> dict:
     }
 
 
-# %%
-def write_unit_release(
-    path_model: Path,
-    meta: dict,
-    *,
-    split_manifest: dict = None,
-    method: str = "gmm",
-) -> dict:
-    """Write the manifest (and ``split.json``) for a unit-encoder release, meta-free.
-
-    The two-stage trainers already wrote the four canonical files at ``path_model`` root
-    (``autoencoder.pt``, ``point_transformer_gmm.pt``, ``shared_latent_scaler.joblib``,
-    ``unconditional_gmm_train_only.joblib``): the training output IS the release layout, so this
-    finalize step only records what inference needs -- the manifest as the single source of truth,
-    and the held-out split for provenance. There is no ``meta.yaml`` scaffold and no staging copy.
-
-    Mirrors ``training/train_spatial_encoder.write_spatial_release``: the manifest is written
-    straight from the in-memory ``meta`` dict via :func:`model_registry.write_manifest`, with no
-    ``meta.yaml`` round trip.
-
-    Args:
-        path_model (Path): Model-dir root the trainers wrote into.
-        meta (dict): UPPER_CASE training metadata (see :func:`_build_meta`) that
-            ``_blocks_unit_encoding`` reads.
-        split_manifest (dict, optional): ``{"train_pids", "validation_pids", "test_pids"}``,
-            written as ``split.json`` when given so held-out status is checkable against the
-            channel model (``_release.check_split_agreement``).
-        method (str, optional): Semantic label recorded in the manifest. Defaults to ``"gmm"``,
-            matching the published ``ea-encoder-unit``.
-
-    Returns:
-        dict: The manifest that was written.
-    """
-    path_model = Path(path_model)
-    path_model.mkdir(parents=True, exist_ok=True)
-
-    # split.json records the held-out insertions themselves (not just a hash), so held-out status
-    # is checkable and _release.check_split_agreement can compare against the channel model.
-    if split_manifest is not None:
-        path_model.joinpath(model_registry.MODEL_SPLIT_FILE).write_text(
-            json.dumps(split_manifest, indent=2) + "\n"
-        )
-
-    # The manifest is the single source of truth every loader reads, written straight from the
-    # values in hand -- no meta.yaml round trip. write_manifest scans the root for the checkpoints
-    # actually present, so only the stages that ran are recorded.
-    index = model_registry.write_manifest(
-        path_model, meta, task=model_registry.TASK_UNIT_ENCODING, method=method
-    )
-    logger.info(f"packaged unit encoder -> {path_model} (task={index.get('task')})")
-    return index
-
-
-# %%
 def train_unit_encoder(
     data_dir: Path,
     out_dir: Path,
@@ -252,7 +199,7 @@ def train_unit_encoder(
     """
     from ephysatlas.unit_level_encoder.config import Config
     from ephysatlas.unit_level_encoder.data import prepare_data
-    from ephysatlas.unit_level_encoder.train import fit_and_evaluate, train_autoencoder
+    from ephys_atlas.unit_level_encoder.train import fit_and_evaluate, train_autoencoder
 
     data_dir = Path(data_dir)
     out_dir = Path(out_dir)

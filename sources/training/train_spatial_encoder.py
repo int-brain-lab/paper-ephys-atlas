@@ -27,6 +27,7 @@ import torch
 from one.api import ONE
 
 from ephysatlas import model_registry
+from ephysatlas.models.release import write_spatial_release
 from ephysatlas.spatial_encoder.model import (
     NeighborInpaintingModel,
     ProbeConfidenceTrainConfig,
@@ -58,110 +59,6 @@ def build_neighbor_handles(train_loader) -> dict:
         "bank_pid": collate.bank_pid,
         "nn_bank": collate.nn,
     }
-
-
-def write_spatial_release(
-    path_model,
-    base_model,
-    meta: dict,
-    bank_xyz,
-    bank_feat,
-    bank_pid,
-    *,
-    conf_model=None,
-    split_info: dict = None,
-    method: str = "transformer",
-) -> dict:
-    """Write the full publish-ready spatial-encoder layout into ``path_model``.
-
-    The training output **is** the release layout: canonical filenames at the model-dir root, the
-    neighbour bank the model needs at inference, and the manifest as the single source of truth --
-    no ``meta.yaml``, no ``encoding_models/`` subdirectory. Context volumes
-    (``agea_vol_pca.npy`` / ``merfish_vol_pca.npy``) are assumed to be at the root already: the
-    trainer's ``ContextAtlasManager`` writes them there.
-
-    The neighbour bank is the **exact one the model trained against** -- the train-split channels,
-    with features clipped to the train percentiles and standardised by the model's ``e_mean``/
-    ``e_std`` (all done in ``build_channels_plus_emptyvoxels_with_neighbors``). It is written straight
-    from those in-memory arrays, so the shipped bank is consistent with the weights rather than
-    re-read raw from disk (which would skip the clipping and the alpha outlier treatment).
-
-    Ordering matters: the bank is written **before** ``write_manifest`` so a single manifest write
-    records it -- there is no publish-time two-pass rebuild.
-
-    Args:
-        path_model (Path): Model-dir root to write into.
-        base_model: The trained ``NeighborInpaintingModel``.
-        meta (dict): UPPER_CASE training metadata the manifest is built from (``FEATURES`` plus the
-            architecture / neighbourhood / context keys ``_blocks_spatial_encoding`` reads).
-        bank_xyz (np.ndarray): ``[n_bank, 3]`` positions (metres) of the training bank channels.
-        bank_feat (np.ndarray): ``[n_bank, n_features]`` **already-standardised** features of those
-            channels (the collate's ``bank_feat``, standardised with the model's ``e_mean``/``e_std``).
-        bank_pid (array-like): ``[n_bank]`` insertion id (pid string) per bank channel.
-        conf_model (optional): The trained probe-confidence model, saved when given.
-        split_info (dict, optional): Train/val/test split, written as ``split.json`` when given.
-        method (str, optional): Semantic label recorded in the manifest. Defaults to
-            ``"transformer"``, matching the published ``ea-encoder-channel``.
-
-    Returns:
-        dict: The manifest that was written.
-    """
-    path_model = Path(path_model)
-    path_model.mkdir(parents=True, exist_ok=True)
-    features = list(meta["FEATURES"])
-
-    # 1. Canonical weights at the root (not encoding_models/, no _{vintage} suffix). The wrapped
-    #    form carries the constructor args so the loader can rebuild the module; the normalisation
-    #    buffers (e_mean/e_std/ctx_mean/ctx_std) ride inside the state dict.
-    architecture = dict(
-        f_ctx=int(meta["F_CTX"]),
-        f_ephys=len(features),
-        f_out=len(features),
-        d_model=int(meta["D_MODEL"]),
-        nhead=int(meta["NHEAD"]),
-        depth=int(meta["DEPTH"]),
-        drop=float(meta["DROP"]),
-    )
-    torch.save(
-        {"model_state": base_model.state_dict(), "architecture": architecture},
-        path_model.joinpath(model_registry.ENCODER_WEIGHTS_FILE),
-    )
-    if conf_model is not None:
-        torch.save(
-            {"model_state": conf_model.state_dict()},
-            path_model.joinpath(model_registry.ENCODER_CONFIDENCE_FILE),
-        )
-
-    # 2. Publish the split itself (which insertions were held out), not just its hash, for
-    #    provenance. split_info is already plain ints and pid strings, so it serialises directly.
-    if split_info is not None:
-        path_model.joinpath(model_registry.MODEL_SPLIT_FILE).write_text(
-            json.dumps(split_info, indent=2)
-        )
-
-    # 3. The neighbour bank the model needs at inference (it predicts from nearby channels' recorded
-    #    features): the in-memory training bank, written verbatim. bank_feat is already standardised,
-    #    so nothing is recomputed here -- this is exactly what the model drew neighbours from. Written
-    #    before the manifest so write_manifest records it in one pass.
-    if len(bank_xyz) != len(bank_feat) or len(bank_xyz) != len(bank_pid):
-        raise ValueError(
-            f"bank arrays misaligned: xyz={len(bank_xyz)}, feat={len(bank_feat)}, "
-            f"pid={len(bank_pid)} -- a bank recorded from mismatched inputs cannot be trusted"
-        )
-    np.savez_compressed(
-        path_model.joinpath(model_registry.ENCODER_BANK_FILE),
-        xyz=np.asarray(bank_xyz, dtype=np.float32),
-        feat=np.asarray(bank_feat, dtype=np.float32),
-        pid=np.asarray(bank_pid).astype(str),
-    )
-
-    # 4. The manifest: the single source of truth every loader reads, written straight from the
-    #    values in hand -- no meta.yaml round trip.
-    return model_registry.write_manifest(
-        path_model, meta, task=model_registry.TASK_SPATIAL_ENCODING, method=method
-    )
-
-
 @dataclass
 class RunConfig:
     """Configuration for a from-scratch spatial-encoder training run."""
