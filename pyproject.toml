@@ -16,7 +16,9 @@ dependencies = [
     "h5py",
     "hdbscan",
     "iblatlas >= 0.3.0",
-    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@hf_models",
+    # Public inference API. Interim pin to the stack/3-unit PR branch (the full public surface);
+    # repoint to @main once the ibleatools public-API stack is merged.
+    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@stack/3-unit",
     "ibllib",
     "ibl-neuropixel",
     "linear_operator",
