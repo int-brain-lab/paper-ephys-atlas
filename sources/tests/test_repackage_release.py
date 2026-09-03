@@ -135,7 +135,7 @@ def test_unit_meta_drives_write_manifest(tmp_path):
     assert index["data_source"]["requires_one"] is True
 
 
-# ---- context_dir: the wrapper property that removes the two-locations hack -------------------
+# ---- context_dir: the wrapper property that keeps context volumes in one place -------------
 # SpatialEncoder.context_dir derives the context-volume directory from the manifest, so context
 # lives in exactly one place and both the wrapper's predict() and the figure bodies find it.
 # (Importing SpatialEncoder pulls no torch -- torch is imported inside its methods -- so this is

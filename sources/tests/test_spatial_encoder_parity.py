@@ -2,7 +2,7 @@
 
 The question these answer is the one that matters for the migration: does
 ``SpatialEncoder.predict`` compute the *same numbers* as the training-time pipeline it replaces?
-Rather than assert against hard-coded values, each test runs **his** code path and **mine** over
+Rather than assert against hard-coded values, each test runs the **reference** code path and the **published** wrapper over
 identical inputs and the identical model instance, and compares.
 
 Feeding both paths the same weights is what makes the comparison independent of which checkpoint
@@ -49,7 +49,7 @@ def setUpModule():
 
 @unittest.skipUnless(HAVE_DATA, f"needs {W26} and the PCA volumes in {SE_SOURCE}")
 class TestSpatialEncoderParity(unittest.TestCase):
-    """His pipeline vs mine, on his vintage."""
+    """The reference pipeline vs the published wrapper, over identical inputs."""
 
     # Enough insertions that some are genuinely near each other: arbitrary probes in a mouse
     # brain are mostly further apart than the 600 µm neighbourhood radius.
@@ -123,7 +123,7 @@ class TestSpatialEncoderParity(unittest.TestCase):
         )
         model.eval()
         torch.save(model.state_dict(), cls.path_model.joinpath("spatial_encoder.pt"))
-        # The manifest is written straight from the in-memory meta dict (no meta.yaml scaffold),
+        # The manifest is written straight from the in-memory meta dict,
         # exactly as training/train_spatial_encoder.py does.
         meta = {
             "VINTAGE": "2026_W26", "FEATURES": cls.features,
@@ -147,35 +147,35 @@ class TestSpatialEncoderParity(unittest.TestCase):
 
     # -- A: context ------------------------------------------------------------------------
 
-    def test_context_matches_his_recorded_channel_path(self):
-        """My per-channel context equals what his dataset construction produces."""
+    def test_context_matches_reference_recorded_channel_path(self):
+        """The wrapper's per-channel context equals what the reference dataset construction produces."""
         from ephysatlas.spatial_encoder.utils import mirror_xyz_to_left
 
         encoder = self._encoder()
         xyz = self.df_query.loc[:, ["x", "y", "z"]].to_numpy(dtype=np.float32)
 
-        # His recorded-channel path, transcribed from
+        # Reference recorded-channel path, transcribed from
         # build_channels_plus_emptyvoxels_with_neighbors.
         manager = encoder._context_manager()
         pack = manager.sample_context_numpy_m(mirror_xyz_to_left(xyz.copy()), mode="clip")
-        his_raw = np.concatenate([pack["cell_pc"], pack["gene_pc"]], axis=1).astype(np.float32)
+        ref_raw = np.concatenate([pack["cell_pc"], pack["gene_pc"]], axis=1).astype(np.float32)
         ctx_mean = encoder.model.ctx_mean.detach().cpu().numpy()
         ctx_std = encoder.model.ctx_std.detach().cpu().numpy()
-        his = his_raw.copy()
-        valid = his_raw.sum(axis=1) != 0
-        his[valid] = (his_raw[valid] - ctx_mean) / ctx_std
+        ref = ref_raw.copy()
+        valid = ref_raw.sum(axis=1) != 0
+        ref[valid] = (ref_raw[valid] - ctx_mean) / ctx_std
 
-        mine = encoder._standardised_context(xyz)
-        np.testing.assert_array_equal(mine, his)
+        pub = encoder._standardised_context(xyz)
+        np.testing.assert_array_equal(pub, ref)
         # Guard the test itself: all-zero context would make the comparison vacuous.
-        self.assertTrue(np.any(mine != 0))
+        self.assertTrue(np.any(pub != 0))
 
     def test_out_of_atlas_context_is_left_at_zero_not_standardised(self):
-        """His ``_stdz_ctx`` only touches non-zero rows; mine must do the same."""
+        """The reference ``_stdz_ctx`` only touches non-zero rows; the wrapper must do the same."""
         encoder = self._encoder()
         xyz = np.zeros((3, 3), dtype=np.float32)  # origin: outside any labelled voxel
-        mine = encoder._standardised_context(xyz)
-        zero_rows = [i for i in range(3) if not np.any(mine[i])]
+        pub = encoder._standardised_context(xyz)
+        zero_rows = [i for i in range(3) if not np.any(pub[i])]
         self.assertEqual(
             len(zero_rows), 3,
             msg="a zero-context row was standardised into a large negative vector",
@@ -183,8 +183,8 @@ class TestSpatialEncoderParity(unittest.TestCase):
 
     # -- B: neighbours and the forward pass -------------------------------------------------
 
-    def test_neighbours_and_predictions_match_his_collate(self):
-        """With no subsetting, my neighbour tensors and predictions equal his exactly."""
+    def test_neighbours_and_predictions_match_reference_collate(self):
+        """With no subsetting, the wrapper's neighbour tensors and predictions equal the reference exactly."""
         from ephysatlas.spatial_encoder.utils import ChannelNN, NeighborCollate
 
         encoder = self._encoder()
@@ -196,7 +196,7 @@ class TestSpatialEncoderParity(unittest.TestCase):
         ctx = encoder._standardised_context(xyz)
         bank = encoder._neighbor_bank()
 
-        # --- his path: the real NeighborCollate over the same bank ---
+        # --- reference path: the real NeighborCollate over the same bank ---
         # Its pid exclusion compares integers, so map both sides through one index space.
         pid_order = {p: i for i, p in enumerate(sorted(set(bank["pid"].tolist()) | set(pids.tolist())))}
         collate = NeighborCollate(
@@ -220,33 +220,33 @@ class TestSpatialEncoderParity(unittest.TestCase):
             )
             for i in range(xyz.shape[0])
         ]
-        his_ctx, his_p_q, his_e_n, his_p_n, his_mask, _, _, _ = collate(items)
+        ref_ctx, ref_p_q, ref_e_n, ref_p_n, ref_mask, _, _, _ = collate(items)
 
-        # --- mine ---
-        mine_e_n, mine_p_n, mine_mask = encoder._neighbours(xyz, pids)
+        # --- published wrapper ---
+        pub_e_n, pub_p_n, pub_mask = encoder._neighbours(xyz, pids)
 
         # The regime must actually be the no-subsetting one, or this proves nothing.
         self.assertLess(
-            int(his_mask.sum(dim=1).max()), self.M_MAX,
+            int(ref_mask.sum(dim=1).max()), self.M_MAX,
             msg="neighbourhood hit M_MAX; raise M_MAX so no random subsetting occurs",
         )
-        self.assertGreater(int(his_mask.sum()), 0, msg="no neighbours found at all")
+        self.assertGreater(int(ref_mask.sum()), 0, msg="no neighbours found at all")
 
-        np.testing.assert_array_equal(mine_mask, his_mask.numpy())
-        np.testing.assert_array_equal(mine_p_n, his_p_n.numpy())
-        np.testing.assert_array_equal(mine_e_n, his_e_n.numpy())
+        np.testing.assert_array_equal(pub_mask, ref_mask.numpy())
+        np.testing.assert_array_equal(pub_p_n, ref_p_n.numpy())
+        np.testing.assert_array_equal(pub_e_n, ref_e_n.numpy())
 
         # --- and therefore identical predictions, from the same model instance ---
         with torch.no_grad():
-            _, his_mu = model(his_ctx, his_p_q, his_e_n, his_p_n, his_mask)
-        his_pred = (his_mu.float() * model.e_std + model.e_mean).numpy()
-        mine_pred = encoder.predict(self.df_query).to_numpy()
-        np.testing.assert_allclose(mine_pred, his_pred, rtol=0, atol=0)
+            _, ref_mu = model(ref_ctx, ref_p_q, ref_e_n, ref_p_n, ref_mask)
+        ref_pred = (ref_mu.float() * model.e_std + model.e_mean).numpy()
+        pub_pred = encoder.predict(self.df_query).to_numpy()
+        np.testing.assert_allclose(pub_pred, ref_pred, rtol=0, atol=0)
 
     # -- C: determinism ---------------------------------------------------------------------
 
     def test_predictions_do_not_depend_on_global_rng_state(self):
-        """His collate drew a random neighbour subset; a published predict() must not."""
+        """The reference collate drew a random neighbour subset; a published predict() must not."""
         encoder = self._encoder()
         np.random.seed(1)
         first = encoder.predict(self.df_query).to_numpy()

@@ -255,7 +255,7 @@ class TestResolveIndex(unittest.TestCase):
         self.assertEqual(index["task"], model_registry.TASK_SPATIAL_ENCODING)
 
     def test_meta_yaml_only_is_rejected(self):
-        # A legacy meta.yaml-only directory is no longer publishable: publish requires a manifest,
+        # A legacy meta.yaml-only directory is not publishable: publish requires a manifest,
         # which the training/ scripts (or the repackage tool) must have written.
         import yaml
 

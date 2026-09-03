@@ -1,10 +1,10 @@
-"""Loader shims that let the paper-figure scripts run on *this* branch's published models.
+"""Loader shims that let the paper-figure scripts run on the published models.
 
-The figures were written against the coworker's release registry
+The figures were written against the original release registry
 (``ephysatlas.spatial_encoder.model_registry.resolve_release`` for the channel model,
 ``figure_unit_common.load_released_unit_model`` for the unit model). These two functions are
 drop-in replacements that return the *same* variables, but sourced through
-:func:`ephysatlas.load_pretrained` -- so a figure body stays byte-for-byte his, and re-running it
+:func:`ephysatlas.load_pretrained` -- so a figure body stays byte-for-byte unchanged, and re-running it
 against a newly published model reproduces the same figure with updated numbers.
 
 This is model access, not style: nothing here touches how a figure looks.
@@ -101,7 +101,7 @@ def check_split_agreement(splits, names=None, on_mismatch="raise"):
 def _unit_split_manifest(pids, test_frac=0.2, val_frac=0.2, seed=0):
     """A deterministic train/val/test split over whole probes.
 
-    His unit code splits on the spatial encoder's authoritative ``split.json``
+    The original unit code splits on the spatial encoder's authoritative ``split.json``
     (``{train_pids, validation_pids, test_pids}``). A weights-only unit release ships no split, so
     for figure reproduction we derive a stable one from the atlas PIDs -- enough for the figures,
     which only need a valid held-out set to build the voxel-neighbourhood loaders.
@@ -120,11 +120,11 @@ def _unit_split_manifest(pids, test_frac=0.2, val_frac=0.2, seed=0):
 
 
 def unit_release(repo_id, vintage=None, *, token=None, device="cpu", cache_dir=None):
-    """Reconstruct his ``load_released_unit_model`` tuple from a published unit encoder.
+    """Reconstruct the original ``load_released_unit_model`` tuple from a published unit encoder.
 
     Returns:
         tuple: ``(cfg, data, model_ae, model_gmm, scaler, standardized, datasets, loaders)`` --
-        the same shape his figures unpack, minus the trailing ``artifacts`` they ignore.
+        the same shape the figures unpack, minus the trailing ``artifacts`` they ignore.
     """
     from ephysatlas import load_pretrained
     from ephysatlas.unit_level_encoder.data import prepare_data
@@ -148,9 +148,10 @@ def unit_release(repo_id, vintage=None, *, token=None, device="cpu", cache_dir=N
     return cfg, data, enc.model_ae, enc.model_gmm, enc.scaler, standardized, datasets, loaders
 
 
-# -- pure atlas helpers, copied verbatim from his figure_unit_common ------------------------
-# (figure_unit_common itself is not vendored: it imports the unit hf_io publisher, whose
-# spatial_encoder.model_registry import does not exist on this branch. These helpers are pure.)
+# -- pure atlas helpers, copied verbatim from the original figure_unit_common ---------------
+# (copied rather than imported: figure_unit_common pulls in the unit hf_io publisher, whose
+# spatial_encoder.model_registry dependency is not part of the published package. These
+# helpers are pure, so copying them is safe.)
 
 
 def cosmos_ids_for_xyz(brain_atlas, xyz_m):
@@ -173,7 +174,7 @@ def region_id(brain_atlas, acronym: str) -> int:
 
 
 def channel_release(repo_id, vintage=None, *, device="cpu"):
-    """Reconstruct the variables his channel figures read off ``resolve_release``.
+    """Reconstruct the variables the original channel figures read off ``resolve_release``.
 
     Returns:
         SimpleNamespace: with ``dir`` (local model directory), ``context_dir`` (where the context

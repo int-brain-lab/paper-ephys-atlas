@@ -1,4 +1,4 @@
-"""Repackage a coworker's *combined* Ephys Atlas release into this branch's per-family format.
+"""Repackage the upstream *combined* Ephys Atlas release into the per-family format.
 
 The paper-figure scripts load their models through :func:`ephysatlas.load_pretrained`, which
 expects a per-family repository carrying an ``ephysatlas_model.json`` manifest. The published
@@ -8,7 +8,7 @@ release ``AlonSaguy/ephys-atlas-models`` (tag ``2026_W26``) predates that format
 manifest).
 
 This tool bridges the two. It downloads the combined release and emits two **local** directories,
-one per family, each in this branch's format:
+one per family, each in the per-family format:
 
     <out-root>/ea-encoder-channel/   # spatial encoder (figure1/2/5, supp_fig4/5)
     <out-root>/ea-encoder-unit/      # unit-level encoder (figure3, supp_fig2)
@@ -235,7 +235,7 @@ def _finalize(out_dir: Path, meta: dict, method: str) -> dict:
 
 
 def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
-    """Emit the channel spatial-encoder directory in this branch's format.
+    """Emit the channel spatial-encoder directory in the per-family format.
 
     Copies the weights, confidence model and context volumes to the directory root (where the
     wrappers expect bare filenames), reconstructs the metadata dict from the release config, and
@@ -256,7 +256,7 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
     confidence = src.joinpath("models/channel/confidence_model.pt")
     if confidence.exists():
         _copy_into(confidence, out, model_registry.ENCODER_CONFIDENCE_FILE)
-    # Context volumes live at the model-dir root (this branch's format, consistent with the
+    # Context volumes live at the model-dir root (the per-family format, consistent with the
     # training/publish pipeline). Both the wrapper's predict() and the figures find them via the
     # manifest -- SpatialEncoder.context_dir -- so no `context/` subdir copy is needed.
     for name in model_registry.ENCODER_CONTEXT_FILES:
@@ -271,7 +271,7 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
 
 
 def stage_unit(src: Path, out_root: Path, vintage: str) -> Path:
-    """Emit the unit-level encoder directory in this branch's format.
+    """Emit the unit-level encoder directory in the per-family format.
 
     Copies the autoencoder, GMM, scaler and unconditional-GMM baseline to the directory root,
     reconstructs the metadata dict from the release's unit config, and finalizes.
