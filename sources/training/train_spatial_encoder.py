@@ -16,18 +16,13 @@ under ``training/`` rather than in the installed package.
 """
 
 import argparse
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
-
-from one.api import ONE
-
-from ephysatlas import model_registry
-from ephysatlas.models.release import write_spatial_release
+from ephys_atlas.release import write_spatial_release
 from ephysatlas.spatial_encoder.model import (
     NeighborInpaintingModel,
     ProbeConfidenceTrainConfig,
@@ -38,13 +33,14 @@ from ephysatlas.spatial_encoder.model import (
     train_probe_confidence_model,
 )
 from ephysatlas.spatial_encoder.utils import (
+    FEATURE_LIST,
     AtlasPCAConfig,
     ContextAtlasManager,
-    FEATURE_LIST,
     LoadInsertionData,
     build_channels_plus_emptyvoxels_with_neighbors,
     get_device,
 )
+from one.api import ONE
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s: %(message)s")
 _logger = logging.getLogger("train_spatial_encoder")

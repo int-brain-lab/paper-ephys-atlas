@@ -20,11 +20,11 @@ trainers are used unchanged; they now write the canonical filenames straight int
 (their ``Config`` defaults point at ``UNIT_AE_FILE`` / ``UNIT_GMM_FILE`` and ``fit_and_evaluate``
 writes the GMM stage at the root), so this orchestrator only feeds them and writes the manifest.
 
-Inputs come from :mod:`ephysatlas.unit_level_encoder.prepare_latest_cells_encoder_data`, which
+Inputs come from :mod:`ephys_atlas.unit_level_encoder.prepare_latest_cells_encoder_data`, which
 writes ``waveforms.npy``, ``acgs.npy``, ``ctx.npy``, ``xyz.npy`` and ``pids.npy`` into a directory.
 So the "update features or volumes, then retrain" loop is:
 
-    1. python -m ephysatlas.unit_level_encoder.prepare_latest_cells_encoder_data --out-dir <arrays>
+    1. python -m ephys_atlas.unit_level_encoder.prepare_latest_cells_encoder_data --out-dir <arrays>
     2. python training/train_unit_encoder.py --data-dir <arrays> --out-dir <model_dir> --vintage 2026_W40
     3. python scripts/publish_model_to_hf.py --model-dir <model_dir> --features <arrays> --method unit [...]
 
@@ -44,9 +44,7 @@ import logging
 from pathlib import Path
 
 import numpy as np
-
-from ephysatlas import model_registry
-from ephysatlas.models.release import write_unit_release
+from ephys_atlas.release import write_unit_release
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +85,7 @@ def load_prepared_arrays(data_dir: Path) -> dict:
         if not path.exists():
             raise FileNotFoundError(
                 f"{data_dir} is missing {name}. Run "
-                f"`python -m ephysatlas.unit_level_encoder.prepare_latest_cells_encoder_data "
+                f"`python -m ephys_atlas.unit_level_encoder.prepare_latest_cells_encoder_data "
                 f"--out-dir {data_dir}` first."
             )
         # Only pids is object-typed (UUID strings); loading the rest with allow_pickle would
@@ -152,7 +150,7 @@ def _build_meta(cfg, vintage: str, project: str) -> dict:
 
     This is the ``meta`` dict ``_blocks_unit_encoding`` consumes -- built in memory and handed to
     :func:`write_unit_release`, never written to a ``meta.yaml`` on disk. ``MODEL_CLASS`` is the
-    bare class name because that is what ``model_registry.MODEL_CLASS_TASKS`` keys on for this
+    bare class name because that is what ``model_packaging.MODEL_CLASS_TASKS`` keys on for this
     family. Mirrors ``scripts/repackage_release_from_hf.build_unit_meta`` so a from-scratch run and
     a repackaged legacy release produce the same manifest.
     """
@@ -197,9 +195,9 @@ def train_unit_encoder(
     Returns:
         Path: ``out_dir``, now a canonical, manifest-recorded model directory.
     """
+    from ephys_atlas.unit_level_encoder.train import fit_and_evaluate, train_autoencoder
     from ephysatlas.unit_level_encoder.config import Config
     from ephysatlas.unit_level_encoder.data import prepare_data
-    from ephys_atlas.unit_level_encoder.train import fit_and_evaluate, train_autoencoder
 
     data_dir = Path(data_dir)
     out_dir = Path(out_dir)

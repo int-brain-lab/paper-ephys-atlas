@@ -36,10 +36,9 @@ from pathlib import Path
 
 import numpy as np
 import sklearn.metrics
+from ephys_atlas import model_packaging, release
 from iblutil.numerical import hash_uuids, ismember
 from xgboost import XGBClassifier
-
-from ephysatlas import model_registry, regionclassifier
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +180,7 @@ def train_region_classifier(
         )
         # Folds are saved to one shared "tmp"-identified directory so they can be moved under
         # folds/ in a single rename below; save_model writes model.ubj only (no meta.yaml).
-        path_model_fold = regionclassifier.save_model(
+        path_model_fold = release.save_model(
             models_dir, classifier, meta, subfolder=f"FOLD{i:02}", identifier="tmp"
         )
 
@@ -214,13 +213,13 @@ def train_region_classifier(
             hash_testing=None,
         ),
     )
-    path_model = regionclassifier.save_model(models_dir, classifier, meta)
+    path_model = release.save_model(models_dir, classifier, meta)
     logger.info(f"global model accuracy (pooled out-of-fold): {global_accuracy:.4f}")
     df_predictions.to_parquet(path_model.joinpath("predictions.pqt"))
 
     # Publish the split itself (which insertions were held out), not just a hash: written from the
     # shuffled all_pids/ifold, in shuffled order, since hash_uuids is order-sensitive.
-    model_registry.write_split(path_model, all_pids, ifold, random_seed=seed, n_folds=n_folds)
+    model_packaging.write_split(path_model, all_pids, ifold, random_seed=seed, n_folds=n_folds)
 
     # Stage the folds under folds/ (one rename of the shared tmp directory), then write the manifest
     # -- which lists the folds and stamps their model_class from the global save above.
@@ -230,7 +229,7 @@ def train_region_classifier(
 
     # The manifest is the single source of truth every loader reads, written straight from the
     # in-memory meta (which save_model has stamped with MODEL_CLASS) -- no meta.yaml round trip.
-    index = model_registry.write_manifest(path_model, meta, method="xgboost")
+    index = model_packaging.write_manifest(path_model, meta, method="xgboost")
     logger.info(f"wrote publish-ready model at {path_model} (task={index.get('task')})")
     return path_model
 
@@ -251,11 +250,10 @@ def load_region_features(data_dir: Path, project: str, vintage: str):
     Returns:
         pd.DataFrame: The feature table indexed by ``(pid, channel)``, low-quality insertions removed.
     """
-    from one.api import ONE
-
     import ephysatlas.anatomy
     import ephysatlas.data
     from ephysatlas.fixtures import misaligned_pids
+    from one.api import ONE
 
     data_dir = Path(data_dir)
     path_features = data_dir.joinpath(project, vintage, "agg_full")
