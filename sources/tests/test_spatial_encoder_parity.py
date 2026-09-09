@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from ephys_atlas import model_packaging
 
 W26 = Path.home().joinpath("ea_active", "2026_W26", "agg_full")
 SE_SOURCE = Path.home().joinpath("Downloads", "SE_model")
@@ -62,13 +63,11 @@ class TestSpatialEncoderParity(unittest.TestCase):
     def setUpClass(cls):
         import torch
         import yaml
-
-        import ephysatlas.model_registry as model_registry
         from ephysatlas.models.encoder_inpainting import build_neighbor_bank
         from ephysatlas.spatial_encoder.model import NeighborInpaintingModel
 
         cls.torch = torch
-        cls.model_registry = model_registry
+        cls.model_packaging = model_packaging
 
         meta = yaml.safe_load(SE_SOURCE.joinpath("meta.yaml").read_text())
         cls.features = [str(f) for f in meta["FEATURES"]]
@@ -131,10 +130,10 @@ class TestSpatialEncoderParity(unittest.TestCase):
             "D_MODEL": 32, "NHEAD": 4, "DEPTH": 2, "DROP": 0.0,
             "M_MAX": cls.M_MAX, "RADIUS_UM": cls.RADIUS_UM,
         }
-        cls.index = model_registry.write_manifest(cls.path_model, meta, method="inpainting")
+        cls.index = model_packaging.write_manifest(cls.path_model, meta, method="inpainting")
         build_neighbor_bank(cls.path_model, cls.df_bank, cls.index)
         # Rewrite so artifacts.neighbor_bank is recorded now the bank exists.
-        cls.index = model_registry.write_manifest(cls.path_model, meta, method="inpainting")
+        cls.index = model_packaging.write_manifest(cls.path_model, meta, method="inpainting")
 
     @classmethod
     def tearDownClass(cls):

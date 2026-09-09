@@ -7,7 +7,7 @@ encoder path. The registry functions these build on (``write_manifest`` etc.) ar
 here alongside the training scripts.
 
 ``_make_model_dir`` mirrors the fixture in ``ibleatools`` -- a tiny synthetic xgboost model saved
-through the public ``regionclassifier.save_model`` + ``model_registry`` API -- duplicated here so
+through the public ``release.save_model`` + ``model_registry`` API -- duplicated here so
 this file stands alone.
 """
 
@@ -18,10 +18,9 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from ephys_atlas import model_packaging, release
+from ephysatlas import model_registry
 from xgboost import XGBClassifier
-
-import ephysatlas.model_registry as model_registry
-import ephysatlas.regionclassifier as regionclassifier
 
 # Real Cosmos region ids, so the acronym lookup resolves.
 CLASSES = [315, 549, 997]  # Isocortex, TH, root
@@ -57,14 +56,14 @@ def _make_model_dir(path_models: Path, n_folds: int = 2) -> Path:
     # ensemble and the global model genuinely different estimators, as in production. save_model
     # stamps MODEL_CLASS onto the dict it is handed, so keep that dict to feed write_manifest.
     global_meta = dict(meta_template)
-    path_model = regionclassifier.save_model(
+    path_model = release.save_model(
         path_models, _fit(), global_meta, identifier="test"
     )
     block = len(y) // n_folds
     for i in range(n_folds):
         keep = np.ones(len(y), bool)
         keep[i * block : (i + 1) * block] = False
-        regionclassifier.save_model(
+        release.save_model(
             path_models,
             _fit(keep),
             dict(meta_template),
@@ -78,10 +77,10 @@ def _make_model_dir(path_models: Path, n_folds: int = 2) -> Path:
     for i in range(n_folds):
         shutil.move(str(path_model.joinpath(f"FOLD{i:02d}")), str(folds.joinpath(f"FOLD{i:02d}")))
     # The training script writes the manifest directly from the in-memory meta; no meta.yaml.
-    model_registry.write_manifest(path_model, global_meta)
+    model_packaging.write_manifest(path_model, global_meta)
     # Every published model ships checksums.json, and the load path now requires it; write them so
     # the fixture is a faithful, loadable release.
-    model_registry.write_checksums(path_model)
+    model_packaging.write_checksums(path_model)
     return path_model
 
 
@@ -120,7 +119,7 @@ def _make_encoder_dir(path_models: Path) -> Path:
         M_MAX=64,
         ALLOW_SAME_PROBE=False,
     )
-    model_registry.write_manifest(path_model, meta, method="inpainting")
+    model_packaging.write_manifest(path_model, meta, method="inpainting")
     return path_model
 
 
@@ -252,7 +251,7 @@ class TestResolveIndex(unittest.TestCase):
         path_model = _make_encoder_dir(self.tmp)
         self.assertFalse(path_model.joinpath("meta.yaml").exists())
         index = self.script._resolve_index(path_model, method="transformer")
-        self.assertEqual(index["task"], model_registry.TASK_SPATIAL_ENCODING)
+        self.assertEqual(index["task"], model_packaging.TASK_SPATIAL_ENCODING)
 
     def test_meta_yaml_only_is_rejected(self):
         # A legacy meta.yaml-only directory is not publishable: publish requires a manifest,
@@ -321,7 +320,7 @@ class TestEncoderPublishPackaging(unittest.TestCase):
 
         script = (
             "import sys; from pathlib import Path; import pandas as pd; "
-            "import ephysatlas.model_registry as mr; "
+            "import ephys_atlas.model_packaging as mr; "
             "from ephysatlas.models.encoder_inpainting import build_neighbor_bank; "
             "pm=Path(sys.argv[1]); w26=Path(sys.argv[2]); "
             "meta=__import__('yaml').safe_load(pm.joinpath('meta.yaml').read_text()); "
@@ -377,7 +376,7 @@ class TestEncoderPublishPackaging(unittest.TestCase):
         self.assertTrue(bank.exists())
         self.assertEqual(bank.stat().st_mtime_ns, bank_mtime)
         idx = model_registry.read_manifest(self.path_model)
-        self.assertEqual(idx["task"], model_registry.TASK_SPATIAL_ENCODING)
+        self.assertEqual(idx["task"], model_packaging.TASK_SPATIAL_ENCODING)
         self.assertEqual(idx["artifacts"]["neighbor_bank"], "neighbor_bank.npz")
         # The encoder card, not the classifier's.
         card = self.path_model.joinpath("README.md").read_text()

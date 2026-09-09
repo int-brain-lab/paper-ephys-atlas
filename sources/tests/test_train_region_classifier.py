@@ -18,8 +18,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
-import ephysatlas.model_registry as model_registry
+from ephys_atlas import model_packaging
+from ephysatlas import model_registry
 
 # Real Cosmos ids (so the manifest's acronym lookup resolves) and a few feature-column names.
 CLASSES = [315, 549, 997]  # Isocortex, TH, root
@@ -69,7 +69,7 @@ class TestTrainRegionClassifier(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_emits_a_loadable_canonical_meta_free_release(self):
-        import ephysatlas.regionclassifier as regionclassifier
+        from ephysatlas import regionclassifier
 
         path_model = self.trainer.train_region_classifier(
             self.df,
@@ -93,16 +93,16 @@ class TestTrainRegionClassifier(unittest.TestCase):
             self.assertFalse(fold.joinpath("meta.yaml").exists())
 
         # The split and predictions were published.
-        self.assertTrue(path_model.joinpath(model_registry.MODEL_SPLIT_FILE).exists())
+        self.assertTrue(path_model.joinpath(model_packaging.MODEL_SPLIT_FILE).exists())
         self.assertTrue(path_model.joinpath("predictions.pqt").exists())
 
         # The manifest is the single source of truth: right task, lists the folds, and validates.
         index = model_registry.read_manifest(path_model)
-        self.assertEqual(index["task"], model_registry.TASK_REGION_CLASSIFICATION)
+        self.assertEqual(index["task"], model_packaging.TASK_REGION_CLASSIFICATION)
         self.assertEqual(index["method"], "xgboost")
         self.assertEqual(index["artifacts"]["folds"], ["FOLD00", "FOLD01", "FOLD02"])
         self.assertEqual(index["config"]["classes"], CLASSES)
-        self.assertTrue(model_registry.validate_artifacts(path_model, index))
+        self.assertTrue(model_packaging.validate_artifacts(path_model, index))
 
         # The directory loads through the public wrapper and predicts over all folds.
         out = regionclassifier.RegionClassifier(path_model).predict(

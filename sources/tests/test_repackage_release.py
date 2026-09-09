@@ -5,7 +5,7 @@ that can silently go wrong without touching the network:
 
 1. the pure metadata synthesis maps the release config onto the keys the manifest builder
    reads, and
-2. that synthesized metadata dict actually drives ``model_registry.write_manifest`` to a
+2. that synthesized metadata dict actually drives ``model_packaging.write_manifest`` to a
    correct, per-family manifest (dummy artifact files stand in for the real weights, since the
    builder only scans for their presence).
 """
@@ -14,8 +14,8 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-
-import ephysatlas.model_registry as model_registry
+from ephys_atlas import model_packaging
+from ephysatlas import model_registry
 
 
 def _load_script():
@@ -49,7 +49,7 @@ def test_build_channel_meta_maps_release_config():
     meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26")
     # The class name is what MODEL_CLASS_TASKS keys the spatial-encoding task on.
     assert meta["MODEL_CLASS"] == "NeighborInpaintingModel"
-    assert model_registry.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_registry.TASK_SPATIAL_ENCODING
+    assert model_packaging.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_packaging.TASK_SPATIAL_ENCODING
     assert meta["VINTAGE"] == "2026_W26"
     assert meta["FEATURES"] == FEATURES
     assert meta["D_MODEL"] == 128 and meta["NHEAD"] == 8 and meta["DEPTH"] == 2
@@ -62,7 +62,7 @@ def test_build_channel_meta_maps_release_config():
 def test_build_unit_meta_maps_release_config():
     meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
     assert meta["MODEL_CLASS"] == "MultimodalAutoencoder"
-    assert model_registry.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_registry.TASK_UNIT_ENCODING
+    assert model_packaging.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_packaging.TASK_UNIT_ENCODING
     assert meta["VINTAGE"] == "2026_W26"
     assert meta["LATENT_DIM"] == 32
     assert meta["GMM_COMPONENTS"] == 16
@@ -89,16 +89,16 @@ def test_channel_meta_drives_write_manifest(tmp_path):
     for name in (
         model_registry.ENCODER_WEIGHTS_FILE,
         model_registry.ENCODER_CONFIDENCE_FILE,
-        model_registry.MODEL_SPLIT_FILE,
+        model_packaging.MODEL_SPLIT_FILE,
         *model_registry.ENCODER_CONTEXT_FILES,
     ):
         _touch(tmp_path.joinpath(name))
     # repackage hands its synthesized meta dict straight to write_manifest (no meta.yaml on disk).
     meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26")
 
-    index = model_registry.write_manifest(tmp_path, meta, method="transformer")
+    index = model_packaging.write_manifest(tmp_path, meta, method="transformer")
 
-    assert index["task"] == model_registry.TASK_SPATIAL_ENCODING
+    assert index["task"] == model_packaging.TASK_SPATIAL_ENCODING
     assert index["model_class"] == "NeighborInpaintingModel"
     assert index["vintage"] == "2026_W26"
     # This family's ordered feature list is the OUTPUT, not the input.
@@ -119,14 +119,14 @@ def test_unit_meta_drives_write_manifest(tmp_path):
         model_registry.UNIT_GMM_FILE,
         model_registry.UNIT_SCALER_FILE,
         model_registry.UNIT_UNCOND_GMM_FILE,
-        model_registry.MODEL_SPLIT_FILE,
+        model_packaging.MODEL_SPLIT_FILE,
     ):
         _touch(tmp_path.joinpath(name))
     meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
 
-    index = model_registry.write_manifest(tmp_path, meta, method="gmm")
+    index = model_packaging.write_manifest(tmp_path, meta, method="gmm")
 
-    assert index["task"] == model_registry.TASK_UNIT_ENCODING
+    assert index["task"] == model_packaging.TASK_UNIT_ENCODING
     assert index["model_class"] == "MultimodalAutoencoder"
     assert index["outputs"]["kind"] == "latent"
     assert index["outputs"]["latent_dim"] == 32

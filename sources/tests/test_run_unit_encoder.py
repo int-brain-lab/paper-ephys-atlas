@@ -26,6 +26,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from ephys_atlas import model_packaging
 
 
 def setUpModule():
@@ -150,9 +151,9 @@ class TestRunUnitEncoder(unittest.TestCase):
         # 2. The scaffold is gone and a valid unit-encoding manifest is the single source of truth.
         self.assertFalse(model_dir.joinpath("meta.yaml").exists())
         index = model_registry.read_manifest(model_dir)
-        self.assertEqual(index["task"], model_registry.TASK_UNIT_ENCODING)
+        self.assertEqual(index["task"], model_packaging.TASK_UNIT_ENCODING)
         self.assertEqual(index["outputs"]["kind"], "latent")
-        self.assertTrue(model_registry.validate_artifacts(model_dir, index))
+        self.assertTrue(model_packaging.validate_artifacts(model_dir, index))
 
         # 3. The directory actually loads and encodes through the serving wrapper.
         enc = UnitEncoder(model_dir, device="cpu")

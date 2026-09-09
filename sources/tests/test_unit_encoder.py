@@ -17,6 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
+from ephys_atlas import model_packaging
 
 
 def setUpModule():
@@ -39,11 +40,10 @@ class TestUnitEncoderWrapper(unittest.TestCase):
     def setUpClass(cls):
         import joblib
         import torch
-        from sklearn.preprocessing import StandardScaler
-
         from ephysatlas.unit_level_encoder.config import Config
         from ephysatlas.unit_level_encoder.gmm_models import PointTransformerGMM
         from ephysatlas.unit_level_encoder.model import MultimodalAutoencoder
+        from sklearn.preprocessing import StandardScaler
 
         torch.manual_seed(0)
         cls.tmp = Path(tempfile.mkdtemp())
@@ -168,11 +168,10 @@ class TestUnitPublishPackaging(unittest.TestCase):
     def setUp(self):
         import joblib
         import torch
-        from sklearn.preprocessing import StandardScaler
-
         from ephysatlas.unit_level_encoder.config import Config
         from ephysatlas.unit_level_encoder.gmm_models import PointTransformerGMM
         from ephysatlas.unit_level_encoder.model import MultimodalAutoencoder
+        from sklearn.preprocessing import StandardScaler
 
         self.repo_root = Path(__file__).resolve().parents[1]
         self.tmp = Path(tempfile.mkdtemp())
@@ -208,9 +207,8 @@ class TestUnitPublishPackaging(unittest.TestCase):
         joblib.dump({"placeholder": True}, self.stage.joinpath("unconditional_gmm_train_only.joblib"))
         # The trainer writes the manifest directly (no meta.yaml); publish reads it as-is. Mirror
         # that here so this exercises the real publish path.
-        import ephysatlas.model_registry as model_registry
 
-        model_registry.write_manifest(
+        model_packaging.write_manifest(
             self.stage,
             {
                 "VINTAGE": "2026_W26",
@@ -219,7 +217,7 @@ class TestUnitPublishPackaging(unittest.TestCase):
                 "GMM_COMPONENTS": self.N_COMPONENTS,
                 "PROJECT": "ibl_neuropixel_brainwide_01",
             },
-            task=model_registry.TASK_UNIT_ENCODING,
+            task=model_packaging.TASK_UNIT_ENCODING,
             method="gmm",
         )
 
@@ -257,12 +255,12 @@ class TestUnitPublishPackaging(unittest.TestCase):
     def test_packaging_ships_weights_only_and_selftests(self):
         import json
 
-        import ephysatlas.model_registry as model_registry
+        from ephysatlas import model_registry
 
         result = self._run()
         self.assertEqual(result.returncode, 0, msg=result.stderr[-3000:])
         idx = json.loads(self.stage.joinpath("ephysatlas_model.json").read_text())
-        self.assertEqual(idx["task"], model_registry.TASK_UNIT_ENCODING)
+        self.assertEqual(idx["task"], model_packaging.TASK_UNIT_ENCODING)
         self.assertEqual(idx["outputs"]["kind"], "latent")
         self.assertTrue(idx["data_source"]["requires_one"])
         # The recorded dataset must NOT be an artifact -- weights only.
