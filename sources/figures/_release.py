@@ -49,7 +49,7 @@ def check_split_agreement(splits, names=None, on_mismatch="raise"):
         passed silently.
 
     Args:
-        splits: iterable of split dicts (from ``model_registry.read_split`` or ``release.split``);
+        splits: iterable of split dicts (from ``model_packaging.read_split`` or ``release.split``);
             None entries are allowed (a model that ships no split).
         names: optional labels, for readable messages.
         on_mismatch: ``"raise"`` (default) or ``"warn"``.
@@ -128,7 +128,10 @@ def unit_release(repo_id, vintage=None, *, token=None, device="cpu", cache_dir=N
     """
     from ephysatlas import load_pretrained
     from ephysatlas.unit_level_encoder.data import prepare_data
-    from ephysatlas.unit_level_encoder.gmm_models import make_loaders, make_neighborhood_datasets
+    from ephysatlas.unit_level_encoder.gmm_models import (
+        make_loaders,
+        make_neighborhood_datasets,
+    )
 
     enc = load_pretrained(repo_id, revision=vintage, device=device)
     cfg = enc.cfg
@@ -182,8 +185,8 @@ def channel_release(repo_id, vintage=None, *, device="cpu"):
         (standardisation buffers), ``model`` (raw torch encoder), ``wrapper`` (the
         :class:`SpatialEncoder`) and ``predict`` (its ``predict`` method).
     """
+    from ephys_atlas import model_packaging
     from ephysatlas import load_pretrained
-    from ephysatlas import model_registry
 
     wrapper = load_pretrained(repo_id, revision=vintage, device=device)
     return SimpleNamespace(
@@ -191,7 +194,7 @@ def channel_release(repo_id, vintage=None, *, device="cpu"):
         context_dir=wrapper.context_dir,
         features=list(wrapper.outputs.get("columns") or []),
         config=wrapper.config,
-        split=model_registry.read_split(wrapper.path_model),
+        split=model_packaging.read_split(wrapper.path_model),
         stats=wrapper.preprocessing_stats(),
         model=wrapper.model,
         wrapper=wrapper,

@@ -13,8 +13,9 @@ import ephysatlas.anatomy
 import ephysatlas.data
 import ephysatlas.features  # voltage_features_set(); do not rely on ephysatlas.data importing it
 import ephysatlas.fixtures
-import ephysatlas.model_registry  # write_split(); do not rely on regionclassifier importing it
-import ephysatlas.regionclassifier
+import ephys_atlas.model_packaging  # write_split()/write_manifest(); moved out of ephysatlas
+import ephys_atlas.release  # save_model(); moved out of regionclassifier
+import ephysatlas.regionclassifier  # viterbi()
 
 PROJECT = 'ea_active'
 VINTAGE = '2025_W39'
@@ -148,7 +149,7 @@ for i in range(n_folds):
         ),
     )
     # here we will use the confusion matrix as an emission matrix P(observation|state) = P(prediction|class)
-    path_model_fold = ephysatlas.regionclassifier.save_model(path_models, classifier, meta, subfolder=f"FOLD{i:02}", identifier='tmp')
+    path_model_fold = ephys_atlas.release.save_model(path_models, classifier, meta, subfolder=f"FOLD{i:02}", identifier='tmp')
 
 
 accuracy = sklearn.metrics.accuracy_score(df_features[TRAIN_LABEL].values, df_predictions['prediction'].values.astype(int))
@@ -170,7 +171,7 @@ meta = dict(
 )
 
 
-path_model = ephysatlas.regionclassifier.save_model(path_models, classifier, meta)
+path_model = ephys_atlas.release.save_model(path_models, classifier, meta)
 print(f"Global Accuracy: {accuracy}")
 print(f"Model saved to {path_model}")
 df_predictions.to_parquet(path_model / 'predictions.pqt')
@@ -180,7 +181,7 @@ df_predictions.to_parquet(path_model / 'predictions.pqt')
 # so a reader cannot verify held-out status, only trust it. Written from `all_pids` and `ifold`
 # rather than the loop's leftover variables, and in the shuffled order, because hash_uuids is
 # order-sensitive and re-sorting would make meta.yaml's hashes unreproducible from this file.
-ephysatlas.model_registry.write_split(
+ephys_atlas.model_packaging.write_split(
     path_model, all_pids, ifold, random_seed=rs, n_folds=n_folds
 )
 
@@ -192,7 +193,7 @@ shutil.move(path_model_fold.parent, path_model.joinpath('folds'))
 # truth every loader reads. Called after the folds are staged under folds/ (so it lists them)
 # and after save_model has stamped meta["MODEL_CLASS"] on the global save above. No meta.yaml
 # round trip: the fold directories carry only model.ubj, and the manifest supplies the rest.
-ephysatlas.model_registry.write_manifest(path_model, meta, method="xgboost")
+ephys_atlas.model_packaging.write_manifest(path_model, meta, method="xgboost")
 
 # lid_basket_sense
 # fold 0: 384215 channels training set 0.2008120453391981
