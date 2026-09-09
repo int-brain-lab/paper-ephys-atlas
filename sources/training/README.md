@@ -66,8 +66,8 @@ Required: `--vintage`. Output defaults to `<data-dir>/<vintage>_encoder` (overri
 Two steps: first build the per-cell input arrays, then train from them.
 
 ```bash
-# a. prepare the arrays (waveforms / acgs / ctx / xyz / pids) — runs from the installed package
-python -m ephysatlas.unit_level_encoder.prepare_latest_cells_encoder_data \
+# a. prepare the arrays (waveforms / acgs / ctx / xyz / pids) — lives in this repo (needs ONE/S3)
+python -m ephys_atlas.unit_level_encoder.prepare_latest_cells_encoder_data \
     --out-dir ~/unit_arrays
 
 # b. train from those arrays
@@ -99,5 +99,5 @@ HF_TOKEN=... python sources/scripts/publish_model_to_hf.py \
     --method <label> --repo-id int-brain-lab/<repo> --revision 2026_W26 --upload
 ```
 
-Uploads are private by default; use `--make-public` afterwards to open the repo up once it has been
+Uploads always go to a **private** repo; make it public in the Hugging Face web UI once it has been
 reviewed on the Hub. See `sources/scripts/publish_model_to_hf.py --help` for the full interface.
