@@ -15,7 +15,7 @@ one per family, each in the per-family format:
 
 For each family it reconstructs a training-style metadata dict from the release's own
 ``config.json``/``features.json`` and hands it straight to the *real*
-:func:`ephysatlas.model_registry.write_manifest` -- so the synthesized
+:func:`ephys_atlas.model_packaging.write_manifest` -- so the synthesized
 ``ephysatlas_model.json`` is correct by construction, identical in shape to what the training
 pipeline writes, and the output is meta-free (no ``meta.yaml`` scaffold). Checksums are written
 last.
@@ -47,7 +47,8 @@ import shutil
 import sys
 from pathlib import Path
 
-import ephysatlas.model_registry as model_registry
+from ephys_atlas import model_packaging
+from ephysatlas import model_registry
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s: %(message)s")
 _logger = logging.getLogger("repackage_release_from_hf")
@@ -74,7 +75,7 @@ def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
     """Reconstruct the metadata dict a spatial-encoder publish would have carried.
 
     Maps the release's ``config.json`` onto the ``UPPER_CASE`` keys
-    :func:`model_registry.write_manifest` / :func:`_blocks_spatial_encoding` read. The
+    :func:`model_packaging.write_manifest` / :func:`_blocks_spatial_encoding` read. The
     architecture hints are advisory: the loader re-derives ``f_ctx``/``f_ephys`` from the
     checkpoint's normalisation buffers, so a wrong hint here cannot corrupt a load.
 
@@ -210,7 +211,7 @@ def download_release(revision: str, dst: Path, source_repo: str, with_data: bool
 def _finalize(out_dir: Path, meta: dict, method: str) -> dict:
     """Write the manifest, validate artifacts, and checksum -- in that order.
 
-    The reconstructed ``meta`` dict is handed straight to :func:`model_registry.write_manifest`, the
+    The reconstructed ``meta`` dict is handed straight to :func:`model_packaging.write_manifest`, the
     same assembler a from-scratch publish uses -- so the repackaged output is a meta-free release
     (the manifest is the single source of truth), identical in shape to a training-script output. No
     ``meta.yaml`` is written to disk.
@@ -225,10 +226,10 @@ def _finalize(out_dir: Path, meta: dict, method: str) -> dict:
     """
     # write_manifest scans the artifacts on disk and writes the manifest from the in-memory meta
     # dict -- no meta.yaml round trip, so the output carries only the manifest.
-    index = model_registry.write_manifest(out_dir, meta, method=method)
-    model_registry.validate_artifacts(out_dir, index)
+    index = model_packaging.write_manifest(out_dir, meta, method=method)
+    model_packaging.validate_artifacts(out_dir, index)
     # Checksums last, so they cover the manifest too.
-    model_registry.write_checksums(out_dir)
+    model_packaging.write_checksums(out_dir)
     model_registry.verify_checksums(out_dir, missing_ok=False)
     _logger.info(f"packaged {out_dir.name}: task={index.get('task')} model_class={index.get('model_class')}")
     return index
@@ -261,7 +262,7 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
     # manifest -- SpatialEncoder.context_dir -- so no `context/` subdir copy is needed.
     for name in model_registry.ENCODER_CONTEXT_FILES:
         _copy_into(src.joinpath("context", name), out, name)
-    _copy_into(src.joinpath("split.json"), out, model_registry.MODEL_SPLIT_FILE)
+    _copy_into(src.joinpath("split.json"), out, model_packaging.MODEL_SPLIT_FILE)
 
     config = _read_json(src.joinpath("config.json"))
     features = _read_json(src.joinpath("features.json"))["features"]
@@ -296,9 +297,9 @@ def stage_unit(src: Path, out_root: Path, vintage: str) -> Path:
         if source.exists():
             _copy_into(source, out, name)
     # Prefer the unit-specific split (probe-level); fall back to the repo-root split.
-    unit_split = src.joinpath("models/unit", model_registry.MODEL_SPLIT_FILE)
+    unit_split = src.joinpath("models/unit", model_packaging.MODEL_SPLIT_FILE)
     _copy_into(unit_split if unit_split.exists() else src.joinpath("split.json"),
-               out, model_registry.MODEL_SPLIT_FILE)
+               out, model_packaging.MODEL_SPLIT_FILE)
 
     unit_config = _read_json(src.joinpath("models/unit/config.json"))
     data_manifest = src.joinpath("models/unit/data_manifest.json")

@@ -1,6 +1,6 @@
 """Package a trained region-classifier directory for the Hugging Face Hub.
 
-Takes a local model directory produced by :func:`ephysatlas.regionclassifier.save_model`
+Takes a local model directory produced by :func:`ephys_atlas.release.save_model`
 and makes it self-describing and self-testing:
 
 1. ``ephysatlas_model.json`` -- the manifest (row identity, features, classes + acronyms,
@@ -12,7 +12,7 @@ and makes it self-describing and self-testing:
 
 Packaging is always safe to run. Uploading is opt-in and requires ``--upload`` plus a
 write-scoped token in ``HF_TOKEN``; without both, this script only writes local files.
-Uploads are **private by default** and `predictions.pqt` is never published.
+Uploads are **always private** -- make the repo public in the Hub UI once reviewed. `predictions.pqt` is never published.
 
 Usage::
 
@@ -24,9 +24,7 @@ Usage::
         --features <agg_full dir> --method xgboost \\
         --repo-id int-brain-lab/ea-decoder-channel-xgboost --revision 2026_W32 --upload
 
-    # 3. review on the Hub, then open it up
-    HF_TOKEN=... python scripts/publish_model_to_hf.py \\
-        --repo-id int-brain-lab/ea-decoder-channel-xgboost --make-public
+The repo is created private; make it public in the Hugging Face web UI once reviewed.
 """
 
 import argparse
@@ -36,11 +34,11 @@ import os
 import sys
 from pathlib import Path
 
-import numpy as np
-
 import ephysatlas.anatomy
 import ephysatlas.data
-import ephysatlas.model_registry as model_registry
+import numpy as np
+from ephys_atlas import model_packaging
+from ephysatlas import model_registry
 
 # RegionClassifier (and, for the encoder, SpatialEncoder) are imported lazily inside the
 # functions that use them. RegionClassifier pulls xgboost and SpatialEncoder pulls torch; on
@@ -402,7 +400,6 @@ def build_encoder_example(
         Path: The ``example/`` directory.
     """
     import pandas as pd
-
     from ephysatlas.models.encoder_inpainting import SpatialEncoder
 
     chans = pd.read_parquet(Path(path_features).joinpath("channels.pqt"))
@@ -517,11 +514,11 @@ def _render_unit_card(index: dict, repo_id: str, revision: str) -> str:
 
 
 # The card renderer a task gets. A new family registers here rather than growing an if/elif,
-# mirroring model_registry.TASK_BUILDERS.
+# mirroring model_packaging.TASK_BUILDERS.
 CARD_RENDERERS = {
-    model_registry.TASK_REGION_CLASSIFICATION: _render_classifier_card,
-    model_registry.TASK_SPATIAL_ENCODING: _render_encoder_card,
-    model_registry.TASK_UNIT_ENCODING: _render_unit_card,
+    model_packaging.TASK_REGION_CLASSIFICATION: _render_classifier_card,
+    model_packaging.TASK_SPATIAL_ENCODING: _render_encoder_card,
+    model_packaging.TASK_UNIT_ENCODING: _render_unit_card,
 }
 
 
@@ -555,11 +552,11 @@ def _default_repo_id(task: str) -> str:
     placeholder rather than a wrong default.
     """
     names = {
-        model_registry.TASK_REGION_CLASSIFICATION: "ea-decoder-channel-xgboost",
-        model_registry.TASK_SPATIAL_ENCODING: "ea-encoder-channel",
-        model_registry.TASK_UNIT_ENCODING: "ea-encoder-unit",
+        model_packaging.TASK_REGION_CLASSIFICATION: "ea-decoder-channel-xgboost",
+        model_packaging.TASK_SPATIAL_ENCODING: "ea-encoder-channel",
+        model_packaging.TASK_UNIT_ENCODING: "ea-encoder-unit",
     }
-    return f"{model_registry.DEFAULT_HF_ORG}/{names.get(task, 'ea-model')}"
+    return f"{model_packaging.DEFAULT_HF_ORG}/{names.get(task, 'ea-model')}"
 
 
 def _write_example_and_selftest(path_model: Path, index: dict, path_features: Path, n_channels: int):
@@ -572,17 +569,17 @@ def _write_example_and_selftest(path_model: Path, index: dict, path_features: Pa
         NotImplementedError: For a task with no packaging path here.
     """
     task = index.get("task")
-    if task == model_registry.TASK_REGION_CLASSIFICATION:
+    if task == model_packaging.TASK_REGION_CLASSIFICATION:
         from ephysatlas.regionclassifier import RegionClassifier
 
         build_example(path_model, path_features, n_channels)
         RegionClassifier(path_model).selftest()
-    elif task == model_registry.TASK_SPATIAL_ENCODING:
+    elif task == model_packaging.TASK_SPATIAL_ENCODING:
         from ephysatlas.models.encoder_inpainting import SpatialEncoder
 
         build_encoder_example(path_model, index, path_features, n_channels)
         SpatialEncoder(path_model, index=index).selftest()
-    elif task == model_registry.TASK_UNIT_ENCODING:
+    elif task == model_packaging.TASK_UNIT_ENCODING:
         from ephysatlas.models.unit_encoder import UnitEncoder
 
         build_unit_example(path_model, index, path_features, n_channels)
@@ -648,30 +645,7 @@ def main(argv=None):
         action="store_true",
         help="actually push to the hub (requires HF_TOKEN with write scope)",
     )
-    parser.add_argument(
-        "--public",
-        action="store_true",
-        help="create the repository public immediately. Default is private, so the contents "
-        "can be reviewed on the Hub first; use --make-public afterwards to open it up.",
-    )
-    parser.add_argument(
-        "--make-public",
-        action="store_true",
-        help="flip an existing repository to public and exit. Does not upload anything.",
-    )
     args = parser.parse_args(argv)
-
-    # --make-public is a standalone step: no packaging, no upload, no model directory needed.
-    if args.make_public:
-        token = os.environ.get("HF_TOKEN")
-        if not token or not args.repo_id:
-            _logger.error("--make-public needs both HF_TOKEN and --repo-id")
-            return 1
-        model_registry.HFModelSource(
-            repo_id=args.repo_id, token=token
-        ).set_visibility(private=False)
-        _logger.info(f"https://huggingface.co/{args.repo_id}")
-        return 0
 
     if args.model_dir is None:
         parser.error("--model-dir is required")
@@ -687,7 +661,7 @@ def main(argv=None):
 
     # Fail here rather than shipping a repository that looks complete and only breaks when a
     # stranger loads it.
-    model_registry.validate_artifacts(path_model, index)
+    model_packaging.validate_artifacts(path_model, index)
     # Without a repo id the card still renders; the quickstart carries a visible placeholder
     # rather than a wrong default, since there is no single repo across model families.
     write_card(path_model, index, args.repo_id or _default_repo_id(task), args.revision)
@@ -698,7 +672,7 @@ def main(argv=None):
 
     # Last, so the digests cover the manifest, the card, the licence and the golden example.
     # Anything written after this point would ship unverified.
-    model_registry.write_checksums(path_model)
+    model_packaging.write_checksums(path_model)
     model_registry.verify_checksums(path_model, missing_ok=False)
 
     _logger.info(f"packaged model at {path_model}")
@@ -720,12 +694,12 @@ def main(argv=None):
     # Never upload a release that already fails locally: a corrupt publish is far more
     # expensive to withdraw than to prevent, since a pushed tag is meant to be immutable.
     model_registry.verify_checksums(path_model, missing_ok=False)
-    source = model_registry.HFModelSource(repo_id=args.repo_id, token=token)
-    source.upload(
-        path_model,
+    model_packaging.upload_model(
+        repo_id=args.repo_id,
+        path_model=path_model,
         revision=args.revision,
         message=f"Publish {path_model.name}",
-        private=not args.public,
+        token=token,
     )
     _logger.info(f"https://huggingface.co/{args.repo_id}")
     if args.revision:
