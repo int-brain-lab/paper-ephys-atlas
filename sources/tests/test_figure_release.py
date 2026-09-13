@@ -64,5 +64,56 @@ class TestSplitAgreement(unittest.TestCase):
             self.assertTrue(check_split_agreement([a, b]))
 
 
+class TestSpatialSplitIsComparable(unittest.TestCase):
+    """A published spatial split must reach this guard as data it can actually compare.
+
+    The guard is only useful if every family's ``split.json`` exposes a held-out set it can see.
+    The spatial writer used to emit the training loader's ``p_te_names``, which
+    ``_held_out_pids`` does not recognise -- so a channel-vs-unit comparison fell into the
+    "cannot be verified" branch and passed with a warning, which is precisely how a real
+    mismatch would have gone unnoticed. ``ephys_atlas.release._normalised_split`` is what closes
+    that, so it is checked here against the guard rather than only at the writer.
+
+    Imported from ``ephys_atlas.release``, whose module scope is torch-free (``write_spatial_release``
+    imports torch lazily), so this file stays runnable in the same process as the xgboost tests.
+    """
+
+    def setUp(self):
+        from ephys_atlas.release import _normalised_split
+
+        self.normalise = _normalised_split
+        # The same three insertions, as the two trainers would each record them.
+        self.spatial = self.normalise(
+            dict(p_tr_names=["a"], p_va_names=["b"], p_te_names=["c"])
+        )
+        self.unit = {
+            "train_pids": ["a"],
+            "validation_pids": ["b"],
+            "test_pids": ["c"],
+        }
+
+    def test_matching_spatial_and_unit_splits_are_confirmed_not_merely_unverifiable(self):
+        with self.assertNoLogs(level=logging.WARNING):
+            self.assertTrue(
+                check_split_agreement([self.spatial, self.unit], names=["channel", "unit"])
+            )
+
+    def test_a_real_disagreement_is_now_detected(self):
+        divergent = {"train_pids": ["a", "c"], "validation_pids": ["b"], "test_pids": ["z"]}
+        with self.assertRaises(ValueError) as ctx:
+            check_split_agreement(
+                [self.spatial, divergent], names=["channel", "unit"]
+            )
+        self.assertIn("DIFFERENT held-out insertions", str(ctx.exception))
+
+    def test_the_digest_is_stable_across_key_order_and_pid_order(self):
+        # check_split_agreement's fast path is digest equality, so the digest must not depend on
+        # which shape the caller happened to hand over.
+        already_normalised = self.normalise(
+            {"validation_pids": ["b"], "test_pids": ["c"], "train_pids": ["a"]}
+        )
+        self.assertEqual(already_normalised["split_sha256"], self.spatial["split_sha256"])
+
+
 if __name__ == "__main__":
     unittest.main()

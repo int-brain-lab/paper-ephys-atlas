@@ -5,7 +5,8 @@ and makes it self-describing and self-testing:
 
 1. ``ephysatlas_model.json`` -- the manifest (row identity, features, classes + acronyms,
    fold layout, what ``predict`` returns, training-time environment).
-2. ``README.md`` -- Hugging Face model card with YAML frontmatter.
+2. ``README.md`` -- Hugging Face model card with YAML frontmatter, rendered from
+   ``model_cards/<task>.md`` beside this script.
 3. ``LICENSE`` -- CC-BY-4.0 notice.
 4. ``example/features_sample.parquet`` + ``example/expected_predictions.parquet`` -- a small
    real sample and its golden output, so ``RegionClassifier.selftest()`` can detect drift.
@@ -57,283 +58,13 @@ provided you give appropriate credit.
 Full licence text: https://creativecommons.org/licenses/by/4.0/legalcode
 """
 
-CARD_TEMPLATE = """---
-license: cc-by-4.0
-library_name: xgboost
-tags:
-  - neuroscience
-  - electrophysiology
-  - neuropixels
-  - brain-region-classification
-  - international-brain-lab
----
-
-# Ephys Atlas region classifier ({vintage}, {region_map})
-
-Predicts the **brain region of each Neuropixels recording channel** from electrophysiological
-features alone -- no histology required. Trained by the
-[International Brain Laboratory](https://www.internationalbrainlab.com/) on the Ephys Atlas
-feature release `{vintage}`.
-
-> **What you can and cannot do without IBL access.** The *model* runs for anyone. Computing
-> the *input features* from raw Neuropixels data needs `ibllib` / `ibl-neuropixel`, and the
-> raw data itself is IBL-hosted. To try the model immediately, use the bundled sample under
-> `example/` -- no account, no raw data, no S3.
-
-## Quickstart
-
-```python
-import pandas as pd
-from ephysatlas import load_pretrained
-
-model = load_pretrained("{repo_id}", revision="{revision}")
-df = pd.read_parquet("example/features_sample.parquet")   # or your own features
-out = model.predict(df)
-print(out[["predicted_acronym", "prediction_probability", "fold_agreement"]].head())
-```
-
-`load_pretrained` is the entry point for every ephysatlas model, whatever its family — it reads
-`ephysatlas_model.json` and returns the right wrapper. Use it rather than importing a concrete
-class, so your code keeps working as the package evolves.
-
-`predict` returns one row per input channel, indexed identically to the input:
-`predicted_acronym`, its Allen `predicted_atlas_id`, the fold-averaged
-`prediction_probability`, a `fold_agreement` column (fraction of the {n_folds} folds voting
-for the winner -- the natural uncertainty signal), and a `p_<acronym>` column per class.
-
-The prediction columns are namespaced so that `df.join(out)` works: the feature table already
-carries histology-derived `acronym` / `atlas_id` columns, and predictions must not shadow them.
-
-### Which weights are used
-
-By default `predict` **averages the {n_folds} fold models**; the single all-data `model.ubj` at
-the repo root is not used. Pass `estimator="global"` to use it instead — one fifth of the
-inference cost, but `fold_agreement` then comes back as NaN, since no folds were consulted. The
-two modes disagree on a small fraction of channels, so pick one per analysis.
-
-## Inputs
-
-- **{n_features} features**, listed in `ephysatlas_model.json` under `inputs.features`. Every
-  one must be present; `predict` raises and names anything missing.
-- Indexed by `(pid, channel)`, one row per recording channel.
-- **Must be the denoised aggregated features of vintage `{vintage}`** -- that is, the
-  `raw_ephys_features_denoised.pqt` table produced by the Ephys Atlas aggregation pipeline,
-  as loaded by `ephysatlas.data.read_features_from_disk`. Units are baked into that table by
-  the pipeline (RMS features in dB, `spike_count` in log2), so feeding raw features, or
-  features from a vintage whose units differ, produces confident nonsense. Run
-  `model.selftest()` to confirm your install reproduces the shipped output before trusting it.
-
-## Performance
-
-Pooled out-of-fold accuracy: **{accuracy:.4f}** over {n_classes} {region_map} regions,
-{training_size} insertions. Splits are by insertion (`pid`), so no channel from a test
-insertion appears in training. See `confusion_matrix.png`.
-
-Note this figure scores each channel with the one fold that held it out, whereas the default
-`estimator="ensemble"` averages all {n_folds} folds. On genuinely unseen data the ensemble is
-typically the marginally better estimator, so treat the number as slightly conservative.
-
-## Limitations
-
-- Trained on IBL Neuropixels 1.0 recordings in mouse. Transfer to NP2, other species or
-  other rigs is untested.
-- Coverage follows IBL brain-wide-map targeting; rare regions are under-represented.
-- `{region_map}` is a coarse parcellation. Predictions are per-channel and spatially
-  unregularised -- neighbouring channels can disagree.
-- Known-misaligned insertions were excluded from training.
-
-## Reproducibility
-
-**Pin the revision.** `revision="{revision}"` is an immutable tag. Omitting `revision` resolves
-to `main`, which tracks whichever model is currently recommended and *will* change when a new
-feature vintage is published — fine for a first look, not for anything you publish or re-run.
-
-`ephysatlas_model.json` records the training-time `environment` (xgboost, scikit-learn, numpy,
-ephysatlas, python) and `random_seed`. Verify your install reproduces the shipped output:
-
-```python
-model.selftest()
-```
-
-Note `scikit-learn<1.9` is required (1.9 broke `OneToOneFeatureMixin.get_feature_names_out`,
-which the feature transformer relies on).
-
-## Citation
-
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`,
-feature vintage `{vintage}`.
-"""
-
-
-CARD_TEMPLATE_ENCODER = """---
-license: cc-by-4.0
-library_name: pytorch
-tags:
-  - neuroscience
-  - electrophysiology
-  - neuropixels
-  - spatial-encoding
-  - international-brain-lab
----
-
-# Ephys Atlas spatial encoder ({vintage})
-
-Predicts the **electrophysiological feature vector expected at a channel's position** -- from
-that position plus anatomical context and the recorded features of nearby channels on other
-insertions. Trained by the
-[International Brain Laboratory](https://www.internationalbrainlab.com/) on the Ephys Atlas
-feature release `{vintage}`.
-
-> **The input is a position, not features.** This is the inverse of the region classifier: that
-> model takes features and returns a region; this one takes a channel's `x, y, z` (Allen frame,
-> metres) and returns the {n_features} ephys features it would expect there. Feeding it the
-> feature columns instead of coordinates is the most common mistake -- `predict` raises and names
-> the coordinates it needs.
-
-## What ships in this repo, and why all of it is needed
-
-A published encoder is not the weights alone. `predict` cannot run without every one of:
-
-- `{weights}` -- the trained network.
-- the context PCA volumes (`agea_vol_pca.npy`, `merfish_vol_pca.npy`) -- the anatomical context
-  it samples at each position.
-- `neighbor_bank.npz` -- the **neighbour bank**: the position, standardised feature vector and
-  insertion id of every training channel. At inference the model gathers the nearest recorded
-  channels from this bank and attends to them, so the bank *is* part of the model, the way the
-  stored points are part of a k-nearest-neighbours model. It cannot be reconstructed from the
-  weights, which is why it is shipped here rather than recomputed on your machine.
-
-> **First run downloads the Allen volume.** Building the context sampler constructs an
-> `AllenAtlas`, which fetches the Allen CCF volume from `download.alleninstitute.org` (public, no
-> account, a few hundred MB) the first time it runs on a machine, then caches it.
-
-## Quickstart
-
-```python
-import pandas as pd
-from ephysatlas import load_pretrained
-
-model = load_pretrained("{repo_id}", revision="{revision}")
-df = pd.read_parquet("example/features_sample.parquet")   # channel positions (x, y, z)
-out = model.predict(df)                                    # one pred_<feature> column each
-print(out.head())
-```
-
-`load_pretrained` is the entry point for every ephysatlas model, whatever its family -- it reads
-`ephysatlas_model.json` and returns the right wrapper. Use it rather than importing a concrete
-class, so your code keeps working as the package evolves.
-
-`predict` returns one row per input channel, indexed identically to the input, with a
-`pred_<feature>` column per entry in `outputs.columns`. The `pred_` prefix keeps `df.join(out)`
-from colliding with the ground-truth feature columns of the same names.
-
-## Inputs
-
-- Indexed by `(pid, channel)`, one row per recording channel.
-- The coordinate columns `x, y, z` named in `ephysatlas_model.json` under `inputs.columns`, in
-  the Allen atlas frame, **in metres**. The feature columns are *not* read -- they are the output.
-
-## Neighbourhood selection
-
-For each query position the model attends to recorded channels within **{radius_um} µm**, taking
-the **nearest {m_max}** (`selection: nearest`). This is deterministic: two calls on the same
-input return identical predictions.
-
-> Training used a *random* subset of the in-radius neighbours; this published `predict` takes the
-> nearest instead. The two agree exactly whenever a position has at most {m_max} neighbours in
-> radius, and differ only in dense regions where the training-time subset would itself have varied
-> run to run. Deterministic output is the right contract for a published model.
-
-## Limitations
-
-- Trained on IBL Neuropixels 1.0 recordings in mouse. Transfer to NP2, other species or other
-  rigs is untested.
-- Coverage follows IBL brain-wide-map targeting; predictions far from any recorded channel fall
-  back on anatomical context alone and are correspondingly weaker.
-
-## Reproducibility
-
-**Pin the revision.** `revision="{revision}"` is an immutable tag. Omitting `revision` resolves to
-`main`, which tracks whichever model is currently recommended and *will* change when a new feature
-vintage is published -- fine for a first look, not for anything you publish or re-run.
-
-`ephysatlas_model.json` records the training-time `environment` and `random_seed`. Verify your
-install reproduces the shipped output:
-
-```python
-model.selftest()
-```
-
-## Citation
-
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`,
-feature vintage `{vintage}`.
-"""
-
-
-CARD_TEMPLATE_UNIT = """---
-license: cc-by-4.0
-library_name: pytorch
-tags:
-  - neuroscience
-  - electrophysiology
-  - neuropixels
-  - unit-level-encoder
-  - international-brain-lab
----
-
-# Ephys Atlas unit-level encoder ({vintage})
-
-A **per-unit** (per spike-sorted neuron) model, in two stages: a multimodal autoencoder embeds a
-unit's multi-channel **waveform** and its **autocorrelogram** into a {latent_dim}-d latent -- its
-phenotype -- and a Point-Transformer Gaussian mixture over those latents whose components read as
-**putative cell types**. Trained by the
-[International Brain Laboratory](https://www.internationalbrainlab.com/) on release `{vintage}`.
-
-> **This model encodes; it does not `predict(df)`.** Its input is a unit's waveform + ACG arrays
-> and its output is a point in a learned latent space, not a table of named predictions. So the
-> interface is `encode` (and `reconstruct` / `components` / `assign`), not the `predict(df)` the
-> region classifier and spatial encoder expose.
-
-> **Requires an IBL/ONE account for atlas-wide use.** Unlike the other families, the recorded unit
-> dataset is **not** shipped here -- it is pulled from IBL S3 via ONE at first use and cached
-> locally. Encoding your *own* units needs only the weights below; reproducing the atlas-wide
-> latents (`.latents()`) triggers the S3 fetch.
-
-## Quickstart
-
-```python
-import numpy as np
-from ephysatlas import load_pretrained
-
-model = load_pretrained("{repo_id}", revision="{revision}")
-z = model.encode(waveform, acg)          # [n_units, {latent_dim}] latent phenotype
-rec = model.reconstruct(waveform, acg)   # waveform + ACG reconstruction
-means, log_var = model.components()      # GMM putative cell types
-```
-
-`load_pretrained` is the entry point for every ephysatlas model -- it reads
-`ephysatlas_model.json` and returns the right wrapper.
-
-## What ships here
-
-- `{ae}` -- the multimodal autoencoder.
-- `{gmm}` -- the Point-Transformer GMM.
-- the latent `StandardScaler`, and the unconditional GMM baseline.
-
-The recorded per-unit dataset (waveforms, ACGs, positions) is **not** here: it is fetched from S3
-via ONE, keeping this repository weights-only.
-
-## Reproducibility
-
-**Pin the revision.** `revision="{revision}"` is an immutable tag. Verify your install reproduces
-the shipped output with `model.selftest()` (encode-only -- no S3, no account).
-
-## Citation
-
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`, vintage
-`{vintage}`.
-"""
+# The three card templates live beside this script as one Markdown file per task, named for the
+# task string verbatim. Keeping them as Markdown rather than Python string literals means the
+# published prose can be read and diffed as the document it is. Resolved from ``__file__``, never
+# the CWD: the tests import this module by path (importlib, with no package, so
+# ``importlib.resources`` cannot work) and also run it as a subprocess from ``sources/``, so a
+# CWD-relative path would resolve to two different places.
+_CARD_DIR = Path(__file__).resolve().parent.joinpath("model_cards")
 
 
 def build_example(path_model: Path, path_features: Path, n_channels: int, seed: int = 0):
@@ -458,11 +189,41 @@ def build_unit_example(path_model: Path, index: dict, arrays_dir: Path, n_units:
     return example
 
 
-def _render_classifier_card(index: dict, repo_id: str, revision: str) -> str:
-    """Fill CARD_TEMPLATE from a region-classifier manifest."""
+def _render_card(task: str, values: dict) -> str:
+    """Fill the Markdown template for one task with the values its renderer collected.
+
+    The only place that knows the template-file convention (``model_cards/<task>.md``), so no
+    renderer spells out a path.
+
+    Args:
+        task (str): Task discriminator, which is also the template's filename stem.
+        values (dict): Placeholder values, from that task's ``_values_*`` function.
+
+    Returns:
+        str: The rendered model card.
+
+    Raises:
+        FileNotFoundError: If the template file is absent. This is the failure mode of a
+            *registered* renderer whose template is missing, and is deliberately distinct from an
+            unregistered task -- :func:`write_card` raises NotImplementedError for that.
+        KeyError: If the template names a placeholder the renderer did not supply. Letting it
+            escape is the point: the alternative is publishing a card with a literal
+            ``{n_folds}`` in it.
+    """
+    template = _CARD_DIR.joinpath(f"{task}.md")
+    if not template.exists():
+        raise FileNotFoundError(
+            f"no card template for task {task!r} at {template}. Every task in CARD_RENDERERS "
+            f"needs a Markdown template beside the script, named for the task."
+        )
+    return template.read_text().format(**values)
+
+
+def _values_classifier_card(index: dict, repo_id: str, revision: str) -> dict:
+    """Placeholder values for the region-classification card, read off its manifest."""
     training = index.get("training") or {}
     config = index["config"]
-    return CARD_TEMPLATE.format(
+    return dict(
         vintage=index["vintage"],
         region_map=config["region_map"],
         repo_id=repo_id,
@@ -476,8 +237,8 @@ def _render_classifier_card(index: dict, repo_id: str, revision: str) -> str:
     )
 
 
-def _render_encoder_card(index: dict, repo_id: str, revision: str) -> str:
-    """Fill CARD_TEMPLATE_ENCODER from a spatial-encoder manifest.
+def _values_encoder_card(index: dict, repo_id: str, revision: str) -> dict:
+    """Placeholder values for the spatial-encoding card, read off its manifest.
 
     Reads the ordered feature list from ``outputs`` (not ``inputs``: this family predicts
     features *from* position) and the neighbourhood settings from ``config``.
@@ -486,7 +247,7 @@ def _render_encoder_card(index: dict, repo_id: str, revision: str) -> str:
     outputs = index.get("outputs") or {}
     artifacts = index.get("artifacts") or {}
     neighbourhood = config.get("neighbourhood") or {}
-    return CARD_TEMPLATE_ENCODER.format(
+    return dict(
         vintage=index["vintage"],
         repo_id=repo_id,
         revision=revision or "main",
@@ -498,11 +259,11 @@ def _render_encoder_card(index: dict, repo_id: str, revision: str) -> str:
     )
 
 
-def _render_unit_card(index: dict, repo_id: str, revision: str) -> str:
-    """Fill CARD_TEMPLATE_UNIT from a unit-encoder manifest."""
+def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
+    """Placeholder values for the unit-encoding card, read off its manifest."""
     outputs = index.get("outputs") or {}
     artifacts = index.get("artifacts") or {}
-    return CARD_TEMPLATE_UNIT.format(
+    return dict(
         vintage=index["vintage"],
         repo_id=repo_id,
         revision=revision or "main",
@@ -513,17 +274,20 @@ def _render_unit_card(index: dict, repo_id: str, revision: str) -> str:
     )
 
 
-# The card renderer a task gets. A new family registers here rather than growing an if/elif,
-# mirroring model_packaging.TASK_BUILDERS.
+# The values function a task gets; its prose is model_cards/<task>.md. A new family registers
+# here rather than growing an if/elif, mirroring model_packaging.TASK_BUILDERS.
 CARD_RENDERERS = {
-    model_packaging.TASK_REGION_CLASSIFICATION: _render_classifier_card,
-    model_packaging.TASK_SPATIAL_ENCODING: _render_encoder_card,
-    model_packaging.TASK_UNIT_ENCODING: _render_unit_card,
+    model_packaging.TASK_REGION_CLASSIFICATION: _values_classifier_card,
+    model_packaging.TASK_SPATIAL_ENCODING: _values_encoder_card,
+    model_packaging.TASK_UNIT_ENCODING: _values_unit_card,
 }
 
 
 def write_card(path_model: Path, index: dict, repo_id: str, revision: str):
     """Render README.md and LICENSE into the model directory, per the manifest's task.
+
+    The prose comes from ``model_cards/<task>.md``; this resolves the task's values function and
+    hands its output to :func:`_render_card`.
 
     Raises:
         NotImplementedError: For a task with no registered card renderer. A card makes concrete,
@@ -531,6 +295,7 @@ def write_card(path_model: Path, index: dict, repo_id: str, revision: str):
             count, the encoder card the neighbour bank and the position->features inversion -- so
             a new family must supply its own template rather than borrow another's and misdescribe
             itself.
+        FileNotFoundError: If the task is registered but its template file is missing.
     """
     task = index.get("task")
     renderer = CARD_RENDERERS.get(task)
@@ -540,7 +305,8 @@ def write_card(path_model: Path, index: dict, repo_id: str, revision: str):
             f"add a renderer for {task!r} to CARD_RENDERERS before publishing it. "
             f"Known: {sorted(CARD_RENDERERS)}."
         )
-    path_model.joinpath("README.md").write_text(renderer(index, repo_id, revision))
+    card = _render_card(task, renderer(index, repo_id, revision))
+    path_model.joinpath("README.md").write_text(card)
     path_model.joinpath("LICENSE").write_text(LICENSE_TEXT)
     _logger.info("wrote README.md and LICENSE")
 
@@ -670,8 +436,10 @@ def main(argv=None):
     else:
         _logger.warning("--features not given: no example/ or golden file written")
 
-    # Last, so the digests cover the manifest, the card, the licence and the golden example.
-    # Anything written after this point would ship unverified.
+    # Last, so the digests cover the manifest, split.json and the golden example. Anything
+    # written after this point would ship unverified. The card and the licence are deliberately
+    # *not* covered (DEFAULT_CHECKSUM_IGNORE): a repository owner editing README.md through the
+    # Hub UI must not break load_pretrained for every user until checksums are regenerated.
     model_packaging.write_checksums(path_model)
     model_registry.verify_checksums(path_model, missing_ok=False)
 

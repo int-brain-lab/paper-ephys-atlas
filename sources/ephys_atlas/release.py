@@ -23,6 +23,41 @@ from ephys_atlas import model_packaging
 logger = logging.getLogger(__name__)
 
 
+def _normalised_split(split_info: dict) -> dict:
+    """Project a spatial-encoder split onto the published ``split.json`` contract.
+
+    The trainer hands over the dict ``build_channels_plus_emptyvoxels_with_neighbors`` returns for
+    its own bookkeeping: ``p_tr_names``/``p_va_names``/``p_te_names`` (pid strings) alongside
+    ``p_tr_ids``/``p_va_ids``/``p_te_ids`` (integer probe indices local to that one run). Neither
+    consumer of a split understands those keys -- ``figures/_release._held_out_pids`` looks for
+    ``test_pids`` and ``ephysatlas.unit_level_encoder.data.split_probes_from_manifest`` for all
+    three -- so normalising here, once, is what keeps a published spatial split usable. The
+    run-local indices are dropped: they identify nothing a reader can resolve.
+
+    Callers already holding the normalised keys (a published split, or the repackage path) pass
+    straight through.
+
+    Args:
+        split_info (dict): Either the loader's ``p_*_names`` shape or the published
+            ``train_pids``/``validation_pids``/``test_pids`` shape.
+
+    Returns:
+        dict: ``split_unit``, the three pid lists, and the canonical ``split_sha256`` that
+        ``check_split_agreement`` compares on its fast path.
+    """
+    keys = (
+        ("train_pids", "p_tr_names"),
+        ("validation_pids", "p_va_names"),
+        ("test_pids", "p_te_names"),
+    )
+    payload = {"split_unit": "probe_insertion_pid"}
+    for published, internal in keys:
+        values = split_info.get(published, split_info.get(internal, []))
+        payload[published] = [str(pid) for pid in values]
+    payload["split_sha256"] = model_packaging.split_digest(payload)
+    return payload
+
+
 def write_spatial_release(
     path_model,
     base_model,
@@ -58,6 +93,9 @@ def write_spatial_release(
         bank_pid (array-like): ``[n_bank]`` insertion id (pid string) per bank channel.
         conf_model (optional): The trained probe-confidence model, saved when given.
         split_info (dict, optional): Train/val/test split, written as ``split.json`` when given.
+            Accepted in either the training loader's ``p_*_names`` shape or the published
+            ``train_pids``/``validation_pids``/``test_pids`` shape; see
+            :func:`_normalised_split`, which both are projected onto.
         method (str, optional): Semantic label recorded in the manifest. Defaults to
             ``"transformer"``, matching the published ``ea-encoder-channel``.
 
@@ -92,10 +130,10 @@ def write_spatial_release(
             path_model.joinpath(model_registry.ENCODER_CONFIDENCE_FILE),
         )
 
-    # 2. The split (which insertions were held out) for provenance -- plain ints/pid strings.
+    # 2. The split (which insertions were held out), normalised to the published contract.
     if split_info is not None:
         path_model.joinpath(model_packaging.MODEL_SPLIT_FILE).write_text(
-            json.dumps(split_info, indent=2)
+            json.dumps(_normalised_split(split_info), indent=2) + "\n"
         )
 
     # 3. The neighbour bank the model predicts from, written verbatim from the already-standardised

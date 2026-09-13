@@ -4,8 +4,8 @@ The output directory this writes **is** the release layout: the canonical filena
 root, the neighbour bank the model needs to run, and the manifest (``ephysatlas_model.json``) as
 the single source of truth. There is no ``meta.yaml`` scaffold, no ``encoding_models/``
 subdirectory, and no vintage suffix -- so the directory loads through ``load_pretrained`` unchanged
-and is ready for ``scripts/publish_model_to_hf.py`` (which only adds the card, the golden example
-and checksums).
+and is ready for ``scripts/publish_model_to_hf.py`` (which adds the card, the golden example and
+checksums, and drops the ``run/`` scratch checkpoints written below).
 
 Reproducibility target: ``python training/train_spatial_encoder.py --vintage <W>`` downloads that
 vintage's ``ea_active`` feature tables from S3 (via ``LoadInsertionData`` -> ``download_tables``),
@@ -186,8 +186,11 @@ def main(argv=None):
     ).to(device)
 
     opt = torch.optim.AdamW(base_model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
-    # A rolling "best" checkpoint is early-stopping bookkeeping, not a release file -- keep it in a
-    # scratch/run dir so it never lands in the model output.
+    # A rolling "best" checkpoint is early-stopping bookkeeping, not a release file. It stays in a
+    # run/ subdirectory, which is kept out of the published release by the "run/*" entry in
+    # model_packaging.DEFAULT_UPLOAD_IGNORE -- so it is neither uploaded nor checksummed. Note the
+    # directory *is* inside the model dir, so that exclusion is what keeps it unpublished; it was
+    # shipped in ea-encoder-channel@2026_W32 before the pattern existed.
     run_dir = path_model.joinpath("run")
     run_dir.mkdir(exist_ok=True)
     base_ckpt = run_dir.joinpath("base_model_best.pt")

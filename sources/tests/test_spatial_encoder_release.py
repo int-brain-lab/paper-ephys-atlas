@@ -143,8 +143,27 @@ class TestSpatialReleaseLayout(unittest.TestCase):
         # Everything the manifest names is present on disk.
         self.assertTrue(model_packaging.validate_artifacts(self.path_model, on_disk))
 
-    def test_split_written_when_provided(self):
-        split_info = dict(p_tr_names=["pidA"], p_va_names=["pidB"], p_te_names=[])
+    def test_split_written_in_the_published_contract_not_the_loader_shape(self):
+        """``split.json`` must carry ``train_pids``/``validation_pids``/``test_pids``.
+
+        The trainer hands over the data loader's own ``split_info``, whose keys are
+        ``p_tr_names``/``p_va_names``/``p_te_names`` plus integer probe indices local to that one
+        run. Publishing that verbatim breaks both consumers of a split:
+        ``figures/_release._held_out_pids`` looks for ``test_pids`` and returns None without it,
+        so ``check_split_agreement`` silently degrades to warn-and-pass; and
+        ``split_probes_from_manifest`` reads the same three keys, so passing this file to
+        ``train_unit_encoder.py --split-json`` (the documented workflow) raises "contains no test
+        PIDs". ``ea-encoder-channel@2026_W26`` already publishes the normalised shape, so this is
+        the settled contract.
+        """
+        split_info = dict(
+            p_tr_ids=[0],
+            p_va_ids=[1],
+            p_te_ids=[2],
+            p_tr_names=["pidA"],
+            p_va_names=["pidB"],
+            p_te_names=["pidC"],
+        )
         write_spatial_release(
             self.path_model,
             self.model,
@@ -155,7 +174,31 @@ class TestSpatialReleaseLayout(unittest.TestCase):
             split_info=split_info,
         )
         got = json.loads(self.path_model.joinpath("split.json").read_text())
-        self.assertEqual(got["p_tr_names"], ["pidA"])
+        self.assertEqual(got["train_pids"], ["pidA"])
+        self.assertEqual(got["validation_pids"], ["pidB"])
+        self.assertEqual(got["test_pids"], ["pidC"])
+        self.assertEqual(got["split_unit"], "probe_insertion_pid")
+        # The digest is what lets check_split_agreement take its "identical splits" fast path.
+        self.assertEqual(len(got["split_sha256"]), 64)
+        # The run-local probe indices are bookkeeping, not something a reader can act on.
+        self.assertNotIn("p_tr_ids", got)
+
+    def test_split_accepts_the_already_normalised_shape(self):
+        # The repackage path and any caller holding a published split hands over the normalised
+        # keys directly; that must pass through rather than be treated as an empty split.
+        write_spatial_release(
+            self.path_model,
+            self.model,
+            self.meta,
+            self.bank_xyz,
+            self.bank_feat,
+            self.bank_pid,
+            split_info=dict(
+                train_pids=["pidA"], validation_pids=["pidB"], test_pids=["pidC"]
+            ),
+        )
+        got = json.loads(self.path_model.joinpath("split.json").read_text())
+        self.assertEqual(got["test_pids"], ["pidC"])
 
 
 @unittest.skipUnless(

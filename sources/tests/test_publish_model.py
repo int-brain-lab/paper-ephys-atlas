@@ -123,6 +123,29 @@ def _make_encoder_dir(path_models: Path) -> Path:
     return path_model
 
 
+def _make_unit_dir(path_models: Path) -> Path:
+    """Write a minimal unit-encoder directory (manifest only) from an in-memory meta dict.
+
+    Manifest-only, like ``_make_encoder_dir``: the unit card renders purely from manifest
+    fields, so this covers the third family's card without importing torch (which cannot share
+    a process with the xgboost this file imports).
+    """
+    path_model = path_models.joinpath("2026_W26_unit")
+    path_model.mkdir(parents=True)
+    meta = dict(
+        RANDOM_SEED=0,
+        VINTAGE="2026_W26",
+        MODEL_CLASS="MultimodalAutoencoder",
+        LATENT_DIM=32,
+        GMM_COMPONENTS=16,
+        PROJECT="ibl_neuropixel_brainwide_01",
+    )
+    model_packaging.write_manifest(
+        path_model, meta, task=model_packaging.TASK_UNIT_ENCODING, method="gmm"
+    )
+    return path_model
+
+
 class TestPublishScriptPackaging(unittest.TestCase):
     """The packaging path of ``scripts/publish_model_to_hf.py``, which no test invoked.
 
@@ -228,6 +251,73 @@ class TestEncoderCard(unittest.TestCase):
             path_clf, idx, "int-brain-lab/ea-decoder-channel-xgboost", "2026_W32"
         )
         self.assertIn("predicted_acronym", path_clf.joinpath("README.md").read_text())
+
+
+class TestCardTemplates(unittest.TestCase):
+    """The card prose lives in ``scripts/model_cards/<task>.md``, one file per task.
+
+    Splitting the templates out of the script introduced two failure modes that did not exist
+    while they were string literals: a renderer registered with no template file beside it, and
+    a template naming a placeholder its renderer does not supply. Both would otherwise surface
+    only when someone published -- the second as a card containing a literal ``{n_folds}``.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.script = _load_publish_script()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_every_registered_task_has_a_template_file(self):
+        missing = [
+            task
+            for task in self.script.CARD_RENDERERS
+            if not self.script._CARD_DIR.joinpath(f"{task}.md").exists()
+        ]
+        self.assertEqual(missing, [], f"registered with no template: {missing}")
+
+    def test_every_family_card_renders_from_its_template(self):
+        # Renders all three so a template placeholder with no matching value raises KeyError
+        # here rather than shipping a card with the braces still in it. Each family is built
+        # manifest-only, so no torch is imported.
+        for build, repo in (
+            (_make_model_dir, "int-brain-lab/ea-decoder-channel-xgboost"),
+            (_make_encoder_dir, "int-brain-lab/ea-encoder-channel"),
+            (_make_unit_dir, "int-brain-lab/ea-encoder-unit"),
+        ):
+            with self.subTest(builder=build.__name__):
+                path_model = build(self.tmp)
+                index = model_registry.read_manifest(path_model)
+                self.script.write_card(path_model, index, repo, index["vintage"])
+                card = path_model.joinpath("README.md").read_text()
+                # The YAML frontmatter the Hub reads for licence and tags.
+                self.assertTrue(card.startswith("---\n"), card[:40])
+                self.assertIn("license: cc-by-4.0", card)
+                self.assertIn(index["vintage"], card)
+                shutil.rmtree(path_model)
+
+    def test_an_unregistered_task_raises_not_implemented(self):
+        # A card states family-specific claims, so a new family must supply its own rather than
+        # silently borrow another's and misdescribe itself.
+        with self.assertRaises(NotImplementedError) as ctx:
+            self.script.write_card(self.tmp, {"task": "brand-new-task"}, "org/repo", "main")
+        self.assertIn("brand-new-task", str(ctx.exception))
+
+    def test_a_registered_task_whose_template_is_absent_raises(self):
+        # Distinct from the unregistered case above: the renderer exists, the Markdown does not.
+        task = model_packaging.TASK_SPATIAL_ENCODING
+        values = self.script.CARD_RENDERERS[task](
+            model_registry.read_manifest(_make_encoder_dir(self.tmp)), "org/repo", "main"
+        )
+        original = self.script._CARD_DIR
+        self.script._CARD_DIR = self.tmp.joinpath("no_templates_here")
+        try:
+            with self.assertRaises(FileNotFoundError) as ctx:
+                self.script._render_card(task, values)
+        finally:
+            self.script._CARD_DIR = original
+        self.assertIn(f"{task}.md", str(ctx.exception))
 
 
 class TestResolveIndex(unittest.TestCase):

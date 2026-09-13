@@ -53,8 +53,13 @@ logger = logging.getLogger(__name__)
 DEFAULT_HF_ORG = "int-brain-lab"
 # Files kept locally but never published. `predictions.pqt` is tens of MB of out-of-fold
 # predictions over real IBL insertions -- useful for reproducibility work in-house, not part
-# of what a user needs to run the model.
-DEFAULT_UPLOAD_IGNORE = ("predictions.pqt", ".DS_Store", "*.tmp")
+# of what a user needs to run the model. `run/*` is the training scripts' scratch: the spatial
+# trainer writes its rolling early-stopping checkpoints to `run/` *inside* the model directory,
+# and those carry optimizer state, so they are larger than the released weights and of no use to
+# a caller. Because DEFAULT_CHECKSUM_IGNORE extends this tuple, adding a pattern here excludes it
+# from the digests as well as the upload -- which is required, not incidental: hashing a file the
+# upload drops makes every download fail verification.
+DEFAULT_UPLOAD_IGNORE = ("predictions.pqt", ".DS_Store", "*.tmp", "run/*")
 # The cross-validation split, published so that "was this scored on held-out probes?" is a
 # checkable fact rather than a matter of trusting two scripts seeded their RNG identically.
 MODEL_SPLIT_FILE = "split.json"
@@ -608,14 +613,34 @@ def write_split(
         "pids": pids,
         "folds": folds,
     }
-    # Canonical JSON (sorted keys, no whitespace) so the same split always digests identically.
-    payload["split_sha256"] = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    payload["split_sha256"] = split_digest(payload)
     out = path_model.joinpath(MODEL_SPLIT_FILE)
     out.write_text(json.dumps(payload, indent=2) + "\n")
     logger.info(f"wrote {out} for {len(pids)} insertions over {n_folds} folds")
     return out
+
+
+def split_digest(payload: dict) -> str:
+    """Digest a split payload so that the same split always hashes identically.
+
+    Canonical JSON -- sorted keys, no whitespace -- so two runs that held out the same
+    insertions agree on the digest regardless of key order or formatting. This is what
+    ``figures/_release.check_split_agreement`` compares on its fast path, so the k-fold writer
+    here and the per-family writers in :mod:`ephys_atlas.release` must compute it the same way;
+    hence one function rather than the expression repeated at each site.
+
+    Note this is a paper-internal digest over an in-memory payload, unrelated to the per-file
+    ``checksums.json`` digests (:func:`write_checksums`), which hash files and are sha1.
+
+    Args:
+        payload (dict): The split payload, *before* its own ``split_sha256`` key is added.
+
+    Returns:
+        str: 64-character hex sha256.
+    """
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def read_split(path_model: Path):

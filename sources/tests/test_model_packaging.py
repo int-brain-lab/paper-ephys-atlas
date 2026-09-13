@@ -368,6 +368,18 @@ class TestChecksumsWrite(unittest.TestCase):
         for name in ("predictions.pqt", ".DS_Store", "scratch.tmp"):
             self.assertNotIn(name, paths)
 
+    def test_the_trainers_run_directory_is_not_hashed(self):
+        # train_spatial_encoder.py writes its rolling early-stopping checkpoints to run/ inside
+        # the model dir. They are optimizer state, useless to a caller, and were being both
+        # hashed and uploaded -- 14.3 MB against a 4.6 MB model in ea-encoder-channel@2026_W32.
+        run = self.path_model.joinpath("run")
+        run.mkdir()
+        run.joinpath("base_model_best.pt").write_bytes(b"optimizer state")
+        run.joinpath("probe_confidence_best.pt").write_bytes(b"more state")
+        model_packaging.write_checksums(self.path_model)
+        _, paths = self._entries()
+        self.assertEqual([p for p in paths if p.startswith("run/")], [])
+
     def test_the_golden_example_is_covered(self):
         # The example is load-bearing -- selftest compares against it -- so it must land inside
         # the digest set. (The model card is deliberately not covered; see above.)
@@ -621,6 +633,11 @@ class TestUpload(unittest.TestCase):
     def test_predictions_are_never_uploaded(self):
         ignore = self._run("2026_W32")[2][3]
         self.assertIn("predictions.pqt", ignore)
+
+    def test_the_trainers_run_directory_is_never_uploaded(self):
+        # The spatial trainer's early-stopping checkpoints. Kept locally as a training artefact,
+        # never published: they are optimizer state a caller has no use for.
+        self.assertIn("run/*", self._run("2026_W32")[2][3])
 
     def test_no_revision_skips_tagging(self):
         self.assertEqual([c[0] for c in self._run(None)][-1], "upload_folder")
