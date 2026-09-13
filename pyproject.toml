@@ -7,7 +7,9 @@ name = "paper-ephys-atlas"
 version = "0.0.0"
 description = "paper-ephys-atlas code"
 readme = "README.md"
-requires-python = ">=3.10"
+# Matches ibleatools, which requires >=3.11 (and this repo's own venv is 3.11). Declaring
+# >=3.10 made a fresh `uv` resolve unsatisfiable once the ibleatools pin was added.
+requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
@@ -16,6 +18,11 @@ dependencies = [
     "h5py",
     "hdbscan",
     "iblatlas >= 0.3.0",
+    # Public inference API. Interim pin to the TOP of the ibleatools 3-PR stack, which is the
+    # only branch carrying the full public surface (region + spatial + unit). The stack is
+    # inference-api-1-region -> -2-spatial -> -3-unit; the lower two lack the encoder wrappers
+    # paper imports. Repoint to @main once the stack is merged.
+    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@inference-api-3-unit",
     "ibllib",
     "ibl-neuropixel",
     "linear_operator",

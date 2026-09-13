@@ -3,7 +3,7 @@ Config for NCSA Delta cluster.
 Usage: copy over config.py or set EPHYS_ATLAS_CONFIG=delta before importing.
 """
 
-_DATA = "/projects/bdeu/hyu12/data/ephys-atlas"
+_DATA = "/home/pranavrai/Work/int-brain-lab/projects/Hans_model/data/ea_active/agg_full"
 _PROJ = "/projects/bdeu/hyu12/Han/ephys-atlas"
 
 _SOFT = "/projects/bdeu/hyu12/data/soft_boundaries"
