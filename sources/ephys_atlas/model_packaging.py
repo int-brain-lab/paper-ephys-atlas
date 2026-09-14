@@ -79,6 +79,11 @@ DEFAULT_CHECKSUM_IGNORE = DEFAULT_UPLOAD_IGNORE + (
 TASK_REGION_CLASSIFICATION = "region-classification"
 TASK_SPATIAL_ENCODING = "spatial-encoding"
 TASK_UNIT_ENCODING = "unit-encoding"
+# Same prediction as TASK_REGION_CLASSIFICATION -- a region per channel -- but a different model
+# and a different contract: a transformer reading the whole probe at once, published as an
+# ensemble of per-seed weights. It gets its own task so the card cannot claim the XGBoost
+# model's folds and accuracy, and so it publishes to its own repository.
+TASK_CHANNEL_TRANSFORMER = "region-classification-transformer"
 
 # Which task a model belongs to, keyed on the MODEL_CLASS recorded in the manifest. Used by
 # write_manifest to infer the task when a caller does not pass one explicitly (the region trainer
@@ -91,6 +96,10 @@ MODEL_CLASS_TASKS = {
     # model_class, so the autoencoder -- the entry checkpoint -- is the dispatch key; UnitEncoder
     # loads the PT-GMM and scaler beside it.
     "MultimodalAutoencoder": TASK_UNIT_ENCODING,
+    # The channel transformer writes its own manifest in
+    # scripts/train_and_package_probe_transformer.py rather than going through write_manifest, so
+    # this entry is for completeness and for anyone inferring the task from a model_class.
+    "ProbeTransformer": TASK_CHANNEL_TRANSFORMER,
 }
 
 

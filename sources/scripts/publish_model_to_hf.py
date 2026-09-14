@@ -189,6 +189,67 @@ def build_unit_example(path_model: Path, index: dict, arrays_dir: Path, n_units:
     return example
 
 
+def build_transformer_example(
+    path_model: Path, index: dict, path_features: Path, n_channels: int, seed: int = 0
+):
+    """Write a small real feature sample plus its golden predictions, for the channel transformer.
+
+    Samples **whole probes**, not channels scattered across insertions the way the region
+    classifier's example does. This model attends across an entire probe at once, so what it
+    predicts for one channel depends on which other channels share its ``pid``: a sample of loose
+    channels would be a handful of nonsense probes, and its golden output would pin nothing worth
+    pinning.
+
+    Args:
+        path_model (Path): Model directory to write ``example/`` into.
+        index (dict): Parsed manifest, read for the feature list and the position column.
+        path_features (Path): An ``agg_full`` features directory to sample from.
+        n_channels (int): Approximate channel budget; whole probes are taken until it is met.
+        seed (int, optional): Probe-selection seed, so the sample is reproducible.
+
+    Returns:
+        Path: The ``example/`` directory.
+    """
+    from ephysatlas.models.probe_transformer import ProbeTransformerClassifier
+
+    feature_names = list(index["inputs"]["features"])
+    position_column = index["inputs"].get("position_column", "axial_um")
+    brain_atlas = ephysatlas.anatomy.ClassifierAtlas()
+    df = ephysatlas.data.read_features_from_disk(
+        path_features, brain_atlas=brain_atlas, strict=False
+    )
+    missing = [c for c in feature_names + [position_column] if c not in df.columns]
+    if missing:
+        raise ValueError(f"features directory lacks columns the model needs: {missing}")
+
+    # Whole probes, chosen deterministically, until the channel budget is met.
+    rng = np.random.default_rng(seed)
+    pids = df.index.get_level_values(0).unique().to_numpy()
+    rng.shuffle(pids)
+    take, total = [], 0
+    for pid in pids:
+        if total >= n_channels:
+            break
+        take.append(pid)
+        total += int((df.index.get_level_values(0) == pid).sum())
+    sample = df.loc[
+        df.index.get_level_values(0).isin(take), feature_names + [position_column]
+    ]
+
+    example = path_model.joinpath("example")
+    example.mkdir(parents=True, exist_ok=True)
+    sample.to_parquet(example.joinpath("features_sample.parquet"))
+
+    # Golden output, from the very model being published. Pinned to the ensemble, because that is
+    # the estimator selftest() re-runs.
+    predictions = ProbeTransformerClassifier(path_model, index=index).predict(
+        sample, estimator="ensemble"
+    )
+    predictions.to_parquet(example.joinpath("expected_predictions.parquet"))
+    _logger.info(f"wrote example/ with {len(sample)} channels from {len(take)} probe(s)")
+    return example
+
+
 def _render_card(task: str, values: dict) -> str:
     """Fill the Markdown template for one task with the values its renderer collected.
 
@@ -274,12 +335,35 @@ def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
     )
 
 
+def _values_transformer_card(index: dict, repo_id: str, revision: str) -> dict:
+    """Placeholder values for the channel-transformer card, read off its manifest.
+
+    Reports the seed count rather than a fold count: this family's ensemble is one model per
+    random seed, trained on the same split, not per-fold models trained on different splits.
+    """
+    config = index["config"]
+    inputs = index["inputs"]
+    artifacts = index.get("artifacts") or {}
+    return dict(
+        vintage=index["vintage"],
+        region_map=config["region_map"],
+        repo_id=repo_id,
+        revision=revision or "main",
+        n_seeds=len(artifacts.get("seeds") or []),
+        n_features=len(inputs["features"]),
+        n_classes=len(config["classes"]),
+        position_column=inputs.get("position_column", "axial_um"),
+        model_id=index["model_id"],
+    )
+
+
 # The values function a task gets; its prose is model_cards/<task>.md. A new family registers
 # here rather than growing an if/elif, mirroring model_packaging.TASK_BUILDERS.
 CARD_RENDERERS = {
     model_packaging.TASK_REGION_CLASSIFICATION: _values_classifier_card,
     model_packaging.TASK_SPATIAL_ENCODING: _values_encoder_card,
     model_packaging.TASK_UNIT_ENCODING: _values_unit_card,
+    model_packaging.TASK_CHANNEL_TRANSFORMER: _values_transformer_card,
 }
 
 
@@ -321,6 +405,7 @@ def _default_repo_id(task: str) -> str:
         model_packaging.TASK_REGION_CLASSIFICATION: "ea-decoder-channel-xgboost",
         model_packaging.TASK_SPATIAL_ENCODING: "ea-encoder-channel",
         model_packaging.TASK_UNIT_ENCODING: "ea-encoder-unit",
+        model_packaging.TASK_CHANNEL_TRANSFORMER: "ea-decoder-channel-transformer",
     }
     return f"{model_packaging.DEFAULT_HF_ORG}/{names.get(task, 'ea-model')}"
 
@@ -350,6 +435,11 @@ def _write_example_and_selftest(path_model: Path, index: dict, path_features: Pa
 
         build_unit_example(path_model, index, path_features, n_channels)
         UnitEncoder(path_model, index=index).selftest()
+    elif task == model_packaging.TASK_CHANNEL_TRANSFORMER:
+        from ephysatlas.models.probe_transformer import ProbeTransformerClassifier
+
+        build_transformer_example(path_model, index, path_features, n_channels)
+        ProbeTransformerClassifier(path_model, index=index).selftest()
     else:
         raise NotImplementedError(
             f"no packaging path for task {task!r}; add one before publishing this family."

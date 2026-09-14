@@ -23,4 +23,3 @@ seaborn
 daft
 anytree
 scikit-image
-spikeglx
