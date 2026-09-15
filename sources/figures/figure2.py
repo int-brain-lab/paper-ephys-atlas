@@ -2044,6 +2044,7 @@ def main():
     model = release[
         "model"
     ]
+    model = model.to(cfg.device)   # wrapper loads on CPU; .predict() is the only path that moves it
 
     # ------------------------------------------------------------------
     # Take data/preprocessing identifiers from the release itself.

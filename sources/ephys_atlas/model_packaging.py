@@ -459,13 +459,22 @@ def write_checksums(
     return out
 
 
-def _artifact_paths(path_model: Path, role: str, value) -> list:
+# Roles a seed ensemble stores once per seed rather than once at the model root, i.e. the ones
+# ProbeTransformerClassifier._load_seed joins onto each `artifacts.seeds` directory.
+_SEED_LOCAL_ROLES = ("weights", "scaler")
+
+
+def _artifact_paths(path_model: Path, role: str, value, artifacts: dict = None) -> list:
     """Resolve one ``artifacts`` entry to the paths it names.
 
     Args:
         path_model (Path): Model directory the manifest belongs to.
         role (str): The artifacts key, used only for error messages.
         value: A path string, or a list of names.
+        artifacts (dict, optional): The whole ``artifacts`` block, so an entry can be resolved
+            in the light of its siblings. Only ``seeds`` is consulted: it marks the layout as a
+            seed ensemble, in which ``weights`` and ``scaler`` are per-seed basenames rather
+            than model-relative paths.
 
     Returns:
         list[Path]: Absolute paths the entry refers to.
@@ -474,7 +483,17 @@ def _artifact_paths(path_model: Path, role: str, value) -> list:
         TypeError: On any other shape, so a future nested layout fails loudly here rather than
             passing validation silently.
     """
+    seeds = (artifacts or {}).get("seeds") or []
     if isinstance(value, str):
+        if seeds and role in _SEED_LOCAL_ROLES:
+            # A seed ensemble ships one copy of these per seed and none at the root: the
+            # manifest stores "best_model.pt" while the file is SEED00/best_model.pt.
+            # ProbeTransformerClassifier._load_seed joins them onto each seed directory, and
+            # this must agree with it -- resolving them against the root instead rejects a
+            # release the loader reads perfectly well. Checking them inside every seed also
+            # covers the `seeds` entries themselves: a seed that lost its weights, or that is
+            # a plain file rather than a directory, fails here.
+            return [path_model.joinpath(seed, value) for seed in seeds]
         # rstrip("/") so a directory entry such as "atlas_pca/" resolves.
         return [path_model.joinpath(value.rstrip("/"))]
     if isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
@@ -528,7 +547,7 @@ def validate_artifacts(path_model: Path, index: dict = None) -> bool:
 
     missing = []
     for role, value in artifacts.items():
-        for target in _artifact_paths(path_model, role, value):
+        for target in _artifact_paths(path_model, role, value, artifacts):
             if not target.exists():
                 missing.append(f"{role} -> {target.relative_to(path_model).as_posix()}")
     if missing:

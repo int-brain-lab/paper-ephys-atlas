@@ -13,25 +13,11 @@ requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
-    "dartsort @ git+https://github.com/cwindolf/dartsort@iblsorter",
-    "dredge @ git+https://github.com/evarol/dredge@v0.2.2",
-    "h5py",
-    "hdbscan",
-    "iblatlas >= 0.3.0",
     # Public inference API. Interim pin to the TOP of the ibleatools 3-PR stack, which is the
     # only branch carrying the full public surface (region + spatial + unit). The stack is
     # inference-api-1-region -> -2-spatial -> -3-unit; the lower two lack the encoder wrappers
     # paper imports. Repoint to @main once the stack is merged.
-    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@inference-api-3-unit",
-    "ibllib",
-    "ibl-neuropixel",
-    "linear_operator",
-    "pandera",
-    "pydantic",
-    "pyyaml",
-    "spikeinterface",
-    "viewephys",
-    "xgboost",
+    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@inference-api-4-probetxf",
 ]
 
 [project.urls]

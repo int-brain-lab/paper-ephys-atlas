@@ -650,3 +650,73 @@ class TestUpload(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _make_seed_ensemble_dir(path_models: Path, n_seeds: int = 2) -> Path:
+    """Build a channel-transformer-shaped release: weights and scaler once per seed.
+
+    ``validate_artifacts`` only ever asks whether a path exists, so the weights here are
+    placeholder bytes rather than real checkpoints -- keeping the fixture fast and focused on
+    the layout, which is the thing under test. The manifest mirrors what
+    ``scripts/train_and_package_probe_transformer.py`` writes: ``weights`` and ``scaler`` are
+    per-seed *basenames*, and ``seeds`` lists the directories they live in.
+    """
+    path_model = path_models.joinpath("ea-decoder-channel-transformer")
+    seeds = [f"SEED{i:02d}" for i in range(n_seeds)]
+    for seed in seeds:
+        seed_dir = path_model.joinpath(seed)
+        seed_dir.mkdir(parents=True)
+        seed_dir.joinpath("best_model.pt").write_bytes(b"not a real checkpoint")
+        seed_dir.joinpath("feature_scaler.npz").write_bytes(b"not a real scaler")
+    index = {
+        "task": "region-classification-transformer",
+        "model_class": "ProbeTransformer",
+        "artifacts": {
+            "weights": "best_model.pt",
+            "scaler": "feature_scaler.npz",
+            "seeds": seeds,
+        },
+    }
+    path_model.joinpath(model_registry.MODEL_MANIFEST_FILE).write_text(json.dumps(index))
+    return path_model
+
+
+class TestValidateArtifactsSeedEnsemble(unittest.TestCase):
+    """A seed ensemble stores weights per seed, so its manifest entries are per-seed basenames.
+
+    ``ProbeTransformerClassifier._load_seed`` joins ``artifacts.weights`` onto each
+    ``artifacts.seeds`` directory; validation has to resolve them the same way or it rejects a
+    release the loader reads perfectly well.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.path_model = _make_seed_ensemble_dir(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_per_seed_weights_and_scaler_resolve_under_each_seed(self):
+        # The failure this reproduces: weights resolved against the model root, where a seed
+        # ensemble deliberately keeps no copy.
+        self.assertFalse(self.path_model.joinpath("best_model.pt").exists())
+        self.assertTrue(self.path_model.joinpath("SEED00", "best_model.pt").is_file())
+        self.assertTrue(model_packaging.validate_artifacts(self.path_model))
+
+    def test_a_seed_missing_its_weights_does_not_pass(self):
+        self.path_model.joinpath("SEED01", "best_model.pt").unlink()
+        with self.assertRaises(FileNotFoundError) as ctx:
+            model_packaging.validate_artifacts(self.path_model)
+        self.assertIn("SEED01", str(ctx.exception))
+
+    def test_a_seed_missing_its_scaler_does_not_pass(self):
+        self.path_model.joinpath("SEED00", "feature_scaler.npz").unlink()
+        with self.assertRaises(FileNotFoundError) as ctx:
+            model_packaging.validate_artifacts(self.path_model)
+        self.assertIn("SEED00", str(ctx.exception))
+
+    def test_a_seed_replaced_by_a_plain_file_does_not_pass(self):
+        shutil.rmtree(self.path_model.joinpath("SEED01"))
+        self.path_model.joinpath("SEED01").write_text("not a directory")
+        with self.assertRaises(FileNotFoundError):
+            model_packaging.validate_artifacts(self.path_model)
