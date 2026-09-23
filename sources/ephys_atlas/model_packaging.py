@@ -801,6 +801,7 @@ def upload_model(
     message: str = "",
     token: str = None,
     ignore_patterns=DEFAULT_UPLOAD_IGNORE,
+    replace: bool = False,
 ):
     """Upload a local model directory to the Hugging Face Hub, privately. Requires a write token.
 
@@ -821,6 +822,11 @@ def upload_model(
         token (str, optional): Write-scoped access token.
         ignore_patterns (Iterable[str], optional): Glob patterns kept out of the upload.
             Defaults to :data:`DEFAULT_UPLOAD_IGNORE`.
+        replace (bool, optional): Make ``main`` mirror ``path_model`` exactly, deleting in the same
+            commit every remote file the new release does not contain (the Hub never deletes
+            ``.gitattributes``). Without it, files of the previous release that the new one no
+            longer ships -- e.g. an old ``meta.yaml`` or training checkpoints -- stay on ``main``
+            and end up inside the new vintage tag.
 
     Returns:
         The value returned by ``HfApi.upload_folder``.
@@ -840,6 +846,7 @@ def upload_model(
         folder_path=str(path_model),
         commit_message=message or f"Publish {path_model.name}",
         ignore_patterns=ignore_patterns,
+        delete_patterns="*" if replace else None,
     )
     logger.info(f"uploaded {path_model.name} to {repo_id}@main")
 

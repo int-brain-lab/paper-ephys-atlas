@@ -720,3 +720,27 @@ class TestValidateArtifactsSeedEnsemble(unittest.TestCase):
         self.path_model.joinpath("SEED01").write_text("not a directory")
         with self.assertRaises(FileNotFoundError):
             model_packaging.validate_artifacts(self.path_model)
+
+
+class TestUploadModel(unittest.TestCase):
+    """upload_model's Hub calls, against a mocked HfApi (no network, no token)."""
+
+    def _upload(self, **kwargs):
+        from unittest import mock
+
+        with mock.patch("huggingface_hub.HfApi") as api_class:
+            model_packaging.upload_model(
+                "org/repo", Path(tempfile.mkdtemp()), revision="2026_W39", **kwargs
+            )
+        return api_class.return_value
+
+    def test_replace_mirrors_the_release_on_main(self):
+        # A new release must not inherit files the previous one shipped and it does not.
+        api = self._upload(replace=True)
+        self.assertEqual(api.upload_folder.call_args.kwargs["delete_patterns"], "*")
+        api.create_tag.assert_called_once()
+
+    def test_default_upload_deletes_nothing(self):
+        api = self._upload()
+        self.assertIsNone(api.upload_folder.call_args.kwargs["delete_patterns"])
+

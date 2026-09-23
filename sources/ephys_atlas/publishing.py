@@ -554,7 +554,11 @@ def publish_model(
     token: str = None,
     message: str = None,
 ):
-    """Upload a packaged model directory to the Hugging Face Hub (private), tagged ``revision``.
+    """Upload a packaged model directory to the Hugging Face Hub, tagged ``revision``.
+
+    A new repository is created private; an existing one keeps its visibility. ``main`` is made to
+    mirror the release exactly -- files of a previous release that this one does not ship are
+    deleted in the same commit -- so the vintage tag holds this release and nothing else.
 
     Refuses to upload a directory that does not verify locally: a corrupt publish is far more
     expensive to withdraw than to prevent, since a pushed tag is meant to be immutable.
@@ -574,6 +578,7 @@ def publish_model(
         revision=revision,
         message=message or f"Publish {path_model.name}",
         token=token or os.environ.get("HF_TOKEN"),
+        replace=True,
     )
     _logger.info(f"https://huggingface.co/{repo_id}" + (f" (tag {revision})" if revision else ""))
     return commit
