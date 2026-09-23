@@ -17,7 +17,7 @@ not shown, matching the figure's 11 classes. Nothing is retrained for the figure
 
 Usage (detached, survives an SSH drop):
 
-    setsid nohup .venv/bin/python -u sources/figures/figure4.py --panels c \\
+    setsid nohup .venv/bin/python -u scripts/figures/figure4.py --panels c \\
         > fig4.log 2>&1 < /dev/null &
 """
 

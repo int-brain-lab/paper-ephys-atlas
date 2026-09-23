@@ -13,10 +13,6 @@ import pandas as pd
 from typing import Optional
 from iblatlas.atlas import AllenAtlas
 from iblatlas.plots import plot_points_on_slice
-from ibl_alignment_gui.loaders.histology_loader import (
-    download_histology_data,
-    NrrdSliceLoader,
-)
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
@@ -33,13 +29,16 @@ from ephysatlas.spatial_encoder.model import (
     NeighborInpaintingModel,
     ProbeSequenceConfidenceTransformer,
 )
-# Loader swapped to this branch's publishing system (examples/figures/_release.py); the figure
-# body below is unchanged.
-from _release import channel_release
+from ephysatlas.spatial_encoder.model_registry import (
+    DEFAULT_REGISTRY_ROOT,
+    EphysAtlasReleaseRegistry,
+    RegistryError,
+    split_manifest_to_builder_format,
+)
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
-TARGET_PID = "5a4740a3-8e93-495d-b6cf-83dccba01d7a"
+TARGET_PID = "2c7b7191-cb21-4f4e-ac8f-3345803337f7"
 
 def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
     return np.concatenate([cell_pc, gene_pc], axis=1).astype(np.float32)
@@ -567,7 +566,7 @@ def align(
         open_begin=True,
     )
 
-    min_overlap_channels = int(0.75 * int(kp_mask.sum()))
+    min_overlap_channels = int(0.9 * int(kp_mask.sum()))
     if (j_end - j_start + 1) < min_overlap_channels:
         print(f'Trace too short - resorting to rigid optimization')
         j_start, j_end, path = rigid_assignment(recorded_opt, pred_std_opt)
@@ -722,32 +721,11 @@ def _plot_scalar_stripe(
     ax.set_yticks([])
 
     for s in ax.spines.values():
-        s.set_visible(False)
+        s.set_visible(True)
+        s.set_color("black")
+        s.set_linewidth(0.4)
 
     return im
-
-def _plot_region_stripe(ax, xyz_m, brain_atlas, title, mapping="Cosmos", width=16):
-    xyz_m = np.asarray(xyz_m, dtype=np.float32)
-
-    idx = brain_atlas.bc.xyz2i(xyz_m, mode="clip")
-    inds = brain_atlas._lookup_inds(idx)
-    rids = brain_atlas._get_mapping(mapping=mapping)[brain_atlas.label.flat[inds]]
-    rids = np.asarray(rids).astype(int).reshape(-1)
-
-    rgb = np.asarray(brain_atlas.regions.rgb[rids], dtype=float)
-    if rgb.max() > 1:
-        rgb = rgb / 255.0
-
-    img = np.repeat(rgb[:, None, :3], width, axis=1)
-    img[rids == 0] = 0
-
-    ax.imshow(img, aspect="auto", interpolation="nearest")
-    ax.set_title(title, pad=2, fontsize=5.5)
-    ax.set_xticks([])
-    ax.set_yticks([])
-
-    for s in ax.spines.values():
-        s.set_visible(False)
 
 
 def extend_xyz_samples_to_brain(
@@ -1031,7 +1009,7 @@ def plot_auto_alignment_figure(
     acc_suspicious=None,
 ):
     """
-    Main Figure 6.
+    Main Figure 5.
 
     Panel a is a compact overview cartoon:
       histological trace -> predicted RMS LF -> recorded RMS LF
@@ -1625,7 +1603,9 @@ def _plot_region_id_stripe(ax, rids, brain_atlas, title, width=16):
     ax.set_yticks([])
 
     for s in ax.spines.values():
-        s.set_visible(False)
+        s.set_visible(True)
+        s.set_color("black")
+        s.set_linewidth(0.4)
 
 
 def _plot_panel_e_histograms(
@@ -1725,7 +1705,7 @@ def compute_single_alignment_metrics(
     mapping: str = "Cosmos",
 ):
     """
-    Compute Figure 6 evaluation quantities directly from the alignment that was
+    Compute Figure 5 evaluation quantities directly from the alignment that was
     just performed for TARGET_PID.
 
     No CSV or precomputed alignment result is read.
@@ -1842,7 +1822,7 @@ def compute_single_alignment_metrics(
         if low.any():
             acc_suspicious = float(np.mean(region_correct[low]))
 
-    print("\n[Figure 6 single-alignment evaluation]")
+    print("\n[Figure 5 single-alignment evaluation]")
     print(f"PID: {debug['pid']}")
     print(f"Valid channels: {int(valid.sum())}/{len(valid)}")
     print(f"Cosmos accuracy: {cosmos_acc:.3f}")
@@ -1997,7 +1977,7 @@ def evaluate_heldout_test_set_alignments(
 ):
     """
     Run the complete automatic alignment independently for every held-out test
-    probe and aggregate the per-probe metrics used in Figure 6 panel c.
+    probe and aggregate the per-probe metrics used in Figure 5 panel c.
 
     Importantly, this does NOT reuse any previously saved alignment results.
     Every PID is aligned from its recorded electrophysiological features against
@@ -2032,10 +2012,10 @@ def evaluate_heldout_test_set_alignments(
     failed = []
 
     n_total = len(test_pids)
-    print(f"\n[Figure 6] aligning {n_total} held-out test probes...")
+    print(f"\n[Figure 5] aligning {n_total} held-out test probes...")
 
     for i, pid in enumerate(test_pids, start=1):
-        print(f"[Figure 6 test alignment] {i}/{n_total} PID={pid}")
+        print(f"[Figure 5 test alignment] {i}/{n_total} PID={pid}")
 
         try:
             debug = prepare_auto_alignment_debug_for_pid(
@@ -2102,7 +2082,7 @@ def evaluate_heldout_test_set_alignments(
 
         except Exception as exc:
             failed.append({"pid": pid, "error": repr(exc)})
-            print(f"[Figure 6] WARNING: alignment failed for PID={pid}: {exc}")
+            print(f"[Figure 5] WARNING: alignment failed for PID={pid}: {exc}")
             if fail_fast:
                 raise
 
@@ -2116,7 +2096,7 @@ def evaluate_heldout_test_set_alignments(
     acc_good = np.asarray(acc_good, dtype=float)
     acc_suspicious = np.asarray(acc_suspicious, dtype=float)
 
-    print("\n[Figure 6 held-out alignment summary]")
+    print("\n[Figure 5 held-out alignment summary]")
     print(f"Requested test probes: {n_total}")
     print(f"Successful alignments: {len(per_probe)}")
     print(f"Failed alignments: {len(failed)}")
@@ -2159,7 +2139,7 @@ def evaluate_heldout_test_set_alignments(
 def _apply_release_config_to_cfg(cfg, release_config: dict) -> None:
     """
     Make the released model authoritative for context, neighborhood, and data
-    identifiers. This prevents Figure 6 from silently using settings that differ
+    identifiers. This prevents Figure 5 from silently using settings that differ
     from the uploaded model.
     """
     data_cfg = release_config.get("data", {})
@@ -2169,7 +2149,7 @@ def _apply_release_config_to_cfg(cfg, release_config: dict) -> None:
 
     saved_vintage = str(data_cfg.get("vintage", cfg.vintage))
     if saved_vintage != str(cfg.vintage):
-        raise RuntimeError(
+        raise RegistryError(
             f"Requested vintage={cfg.vintage!r}, but release config contains "
             f"vintage={saved_vintage!r}."
         )
@@ -2188,7 +2168,7 @@ def resolve_alignment_release(
     device: torch.device,
 ):
     """
-    Resolve Figure 6's released channel models.
+    Resolve Figure 5's released channel models.
 
     Resolution order:
       1. local Ephys Atlas model registry
@@ -2197,20 +2177,28 @@ def resolve_alignment_release(
     Returns the release artifacts needed to reconstruct the exact preprocessing,
     data split, context PCA volumes, interpolation model, and confidence model.
     """
-    # Loader swapped to this branch's publishing system (examples/figures/_release.py). It returns
-    # the same artifacts his registry did; the body below is unchanged, except that the weights now
-    # sit at the release-dir root rather than under models/channel.
-    rel = channel_release(cfg.hf_repo_id, cfg.vintage, device=str(device))
-    release_dir = rel.dir
-    release_config = rel.config
-    release_features = rel.features
-    split_manifest = rel.split
-    preprocessing_stats = rel.stats
+    registry = EphysAtlasReleaseRegistry(cfg.registry_root)
+
+    release_dir = registry.resolve_release(
+        cfg.vintage,
+        repo_id=cfg.hf_repo_id,
+        token=cfg.hf_token,
+        require_weights=True,
+    )
+    registry.verify_checksums(cfg.vintage)
+    registry.validate_feature_order(cfg.vintage, FEATURE_LIST)
+
+    release_config = registry.load_config(cfg.vintage)
+    release_features = registry.load_features(cfg.vintage)
+    split_manifest = split_manifest_to_builder_format(
+        registry.load_split(cfg.vintage)
+    )
+    preprocessing_stats = registry.load_channel_preprocessing_stats(cfg.vintage)
 
     _apply_release_config_to_cfg(cfg, release_config)
 
-    base_path = release_dir / "spatial_encoder.pt"
-    conf_path = release_dir / "confidence_model.pt"
+    base_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
+    conf_path = release_dir / "models" / "channel" / "confidence_model.pt"
 
     if not base_path.exists():
         raise FileNotFoundError(f"Released spatial encoder not found: {base_path}")
@@ -2228,12 +2216,12 @@ def resolve_alignment_release(
         weights_only=False,
     )
 
-    print(f"[figure 6] resolved release vintage={cfg.vintage}")
-    print(f"[figure 6] release directory: {release_dir}")
+    print(f"[figure 5] resolved release vintage={cfg.vintage}")
+    print(f"[figure 5] release directory: {release_dir}")
 
     return {
+        "registry": registry,
         "release_dir": release_dir,
-        "context_dir": rel.context_dir,
         "features": release_features,
         "config": release_config,
         "split_manifest": split_manifest,
@@ -2324,8 +2312,8 @@ class RunConfig:
     vintage: str = "2026_W26"
 
     # Released-model registry / Hugging Face interface.
-    registry_root: Optional[Path] = None
-    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
+    registry_root: Path = DEFAULT_REGISTRY_ROOT
+    hf_repo_id: Optional[str] = "AlonSaguy/ephys-atlas-models"
     hf_token: Optional[str] = None
 
     # Context / neighborhood defaults. For a released model these are replaced
@@ -2359,846 +2347,27 @@ def build_neighbor_handles(train_loader) -> dict:
         "nn_bank": collate.nn,
     }
 
-
-# =============================================================================
-# Supplementary Figure 5: misaligned-probe correction example
-# =============================================================================
-
-SUPP5_FEATURE_GROUPS = {
-    "LFP": [
-        "rms_lf",
-        "psd_alpha",
-        "psd_gamma",
-    ],
-    "AP": [
-        "rms_ap",
-        "alpha_mean",
-        "alpha_std",
-    ],
-    "Spike detection": [
-        "repolarisation_slope",
-        "peak_val",
-        "peak_time_secs",
-    ],
-}
-
-SUPP5_DISPLAY_NAMES = {
-    "rms_lf": "RMS LF",
-    "psd_alpha": "PSD alpha",
-    "psd_gamma": "PSD gamma",
-    "rms_ap": "RMS AP",
-    "alpha_mean": "Alpha mean",
-    "alpha_std": "Alpha std",
-    "repolarisation_slope": "Repolarization",
-    "peak_val": "Peak value",
-    "peak_time_secs": "Peak time",
-}
-
-
-def _resolve_lab_name(session: dict) -> str:
-    lab = session.get("lab")
-    if isinstance(lab, dict):
-        name = lab.get("name") or lab.get("nickname")
-        if name:
-            return str(name)
-    if isinstance(lab, str):
-        return lab.rstrip("/").split("/")[-1]
-    raise RuntimeError(f"Could not determine laboratory from session: {lab}")
-
-
-def _densify_xyz_track(
-    xyz_m: np.ndarray,
-    *,
-    spacing_um: float = 25.0,
-) -> np.ndarray:
-    """Resample a 3-D polyline at approximately uniform spacing."""
-    xyz = np.asarray(xyz_m, dtype=np.float64)
-    if xyz.ndim != 2 or xyz.shape[1] != 3:
-        raise ValueError(f"Expected xyz shape (N, 3), got {xyz.shape}")
-    if len(xyz) < 2:
-        return xyz.copy()
-
-    seg = np.linalg.norm(np.diff(xyz, axis=0), axis=1)
-    cumulative = np.r_[0.0, np.cumsum(seg)]
-    total = float(cumulative[-1])
-    if total <= 0:
-        return xyz.copy()
-
-    n = max(2, int(np.ceil(total / (spacing_um * 1e-6))) + 1)
-    d = np.linspace(0.0, total, n)
-    return np.column_stack(
-        [np.interp(d, cumulative, xyz[:, k]) for k in range(3)]
-    ).astype(np.float32)
-
-
-def _robust_normalize_gray(
-    image: np.ndarray,
-    *,
-    low_percentile: float = 1.0,
-    high_percentile: float = 99.8,
-) -> np.ndarray:
-    x = np.asarray(image, dtype=np.float32)
-    good = np.isfinite(x)
-    if not good.any():
-        return np.zeros_like(x, dtype=np.float32)
-
-    vals = x[good]
-    lo = float(np.percentile(vals, low_percentile))
-    hi = float(np.percentile(vals, high_percentile))
-    if not np.isfinite(lo):
-        lo = float(np.nanmin(vals))
-    if not np.isfinite(hi):
-        hi = float(np.nanmax(vals))
-    if hi <= lo:
-        hi = lo + 1.0
-
-    x = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
-    x[~good] = 0.0
-    return x
-
-
-def load_registered_histology_for_pid(
-    *,
-    pid: str,
-    one: ONE,
-    brain_atlas: AllenAtlas,
-):
-    """
-    Resolve the PID to subject/lab, download the registered IBL histology
-    volumes when not already cached, and extract the red-channel plane passing
-    through the manually traced probe trajectory.
-    """
-    insertion = one.alyx.rest("insertions", "read", id=str(pid))
-    if insertion is None:
-        raise RuntimeError(f"Could not retrieve insertion PID={pid}")
-
-    eid = insertion["session"]
-    session = one.alyx.rest("sessions", "read", id=eid)
-
-    subject = str(session["subject"])
-    laboratory = _resolve_lab_name(session)
-    probe_name = str(insertion.get("name", ""))
-
-    ins_json = insertion.get("json") or {}
-    xyz_picks = ins_json.get("xyz_picks")
-    if xyz_picks is None:
-        raise RuntimeError(
-            f"Insertion {pid} has no xyz_picks; a traced histology trajectory is required."
-        )
-
-    # Alyx stores picks in micrometres.
-    xyz_picks_m = np.asarray(xyz_picks, dtype=np.float64) * 1e-6
-    xyz_dense_m = _densify_xyz_track(xyz_picks_m, spacing_um=25.0)
-
-    print(
-        f"[supp fig 5] histology: subject={subject}, lab={laboratory}, "
-        f"probe={probe_name}; {len(xyz_picks_m)} picks -> "
-        f"{len(xyz_dense_m)} dense samples"
-    )
-
-    paths, histology_dir = download_histology_data(
-        subject=subject,
-        laboratory=laboratory,
-    )
-    if paths is None:
-        raise RuntimeError(
-            f"No registered histology found for subject={subject}, lab={laboratory}"
-        )
-
-    histology_dir = Path(histology_dir)
-    loader = NrrdSliceLoader(histology_dir, brain_atlas)
-    slices = loader.get_slices(xyz_dense_m)
-
-    red_info = slices.get("Histology red")
-    if red_info is None:
-        raise RuntimeError(
-            f"No red histology channel was returned. Available slices: {list(slices)}"
-        )
-
-    red = np.asarray(red_info["slice"], dtype=np.float32)
-    red = _robust_normalize_gray(red)
-
-    # Requested visual orientation:
-    #   1. rotate 90 degrees clockwise
-    #   2. flip the displayed y direction
-    #   3. flip left-right
-    red = np.rot90(red, k=-1)
-    red = np.flipud(red)
-    red = np.fliplr(red)
-
-    return {
-        "pid": str(pid),
-        "eid": str(eid),
-        "subject": subject,
-        "laboratory": laboratory,
-        "probe_name": probe_name,
-        "xyz_picks_m": xyz_picks_m.astype(np.float32),
-        "xyz_dense_m": xyz_dense_m,
-        "histology_dir": histology_dir,
-        "red": red,
-        "slices": slices,
-    }
-
-
-def _valid_xyz_mask(xyz) -> np.ndarray:
-    xyz = np.asarray(xyz, dtype=np.float32)
-    valid = np.isfinite(xyz).all(axis=1)
-    valid &= ~np.all(xyz == 0.0, axis=1)
-    return valid
-
-
-def _valid_xyz(xyz) -> np.ndarray:
-    xyz = np.asarray(xyz, dtype=np.float32)
-    return xyz[_valid_xyz_mask(xyz)]
-
-
-def _top_to_bottom_order(xyz_m: np.ndarray) -> np.ndarray:
-    """
-    Return indices that order a probe trajectory from dorsal/top to
-    ventral/bottom in Allen world coordinates.
-
-    For the coronal plots used here the vertical axis is z, so sorting by
-    decreasing z gives top -> bottom.  The same permutation must be applied to
-    any per-channel feature array paired with these xyz coordinates.
-    """
-    xyz = np.asarray(xyz_m, dtype=np.float32)
-    valid = _valid_xyz_mask(xyz)
-
-    idx_valid = np.flatnonzero(valid)
-    idx_invalid = np.flatnonzero(~valid)
-
-    if len(idx_valid) == 0:
-        return np.arange(len(xyz), dtype=int)
-
-    # Stable sort so ties preserve the original channel order.
-    local = np.argsort(-xyz[idx_valid, 2], kind="stable")
-    return np.concatenate([idx_valid[local], idx_invalid]).astype(int)
-
-
-def _order_xyz_top_to_bottom(xyz_m: np.ndarray) -> np.ndarray:
-    xyz = np.asarray(xyz_m, dtype=np.float32)
-    order = _top_to_bottom_order(xyz)
-    return xyz[order]
-
-
-def _slice_coord_um(*xyz_arrays) -> int:
-    vals = []
-    for xyz in xyz_arrays:
-        xyz = _valid_xyz(xyz)
-        if len(xyz):
-            vals.append(xyz[:, 1])
-    if not vals:
-        return 0
-    return int(np.nanmedian(np.concatenate(vals)) * 1e6)
-
-
-def _draw_empty_coronal_slice(
-    ax,
-    *,
-    brain_atlas,
-    coord_um: int,
-):
-    """
-    Draw an empty Allen coronal slice exactly as in the Figure 6 reference:
-    plot_points_on_slice is called with an empty point array and Greys cmap.
-    Trajectory xyz coordinates are then drawn on top with ordinary matplotlib
-    scatter calls.
-    """
-    empty = np.zeros((0, 3), dtype=float)
-
-    plot_points_on_slice(
-        empty,
-        coord=coord_um,
-        slice="coronal",
-        ax=ax,
-        cmap="Greys",
-        brain_atlas=brain_atlas,
-    )
-
-    ax.set_facecolor("white")
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_xlabel("")
-    ax.set_ylabel("")
-    for s in ax.spines.values():
-        s.set_visible(False)
-
-
-def _scatter_xyz_on_coronal(
-    ax,
-    xyz_m,
-    *,
-    color,
-    label: Optional[str] = None,
-    s: float = 7.0,
-    alpha: float = 0.95,
-):
-    """
-    Scatter x/z coordinates on the already-created coronal slice.
-
-    The xyz points are ordered dorsal/top -> ventral/bottom before plotting,
-    but the coordinates themselves are not modified.
-    """
-    xyz = _order_xyz_top_to_bottom(xyz_m)
-    xyz = _valid_xyz(xyz)
-    if len(xyz) == 0:
-        return
-
-    xyz_um = _to_um(xyz)
-
-    ax.scatter(
-        xyz_um[:, 0],
-        xyz_um[:, 2],
-        s=s,
-        color=color,
-        edgecolors="none",
-        alpha=alpha,
-        label=label,
-        zorder=10,
-    )
-
-
-def _plot_points_trajectory(
-    ax,
-    xyz_m,
-    *,
-    brain_atlas,
-    coord_um: int,
-    title: str,
-    color,
-    label: Optional[str] = None,
-):
-    """
-    Empty Allen coronal slice + scatter plot of trajectory xyz coordinates.
-    """
-    xyz = _valid_xyz(xyz_m)
-    if len(xyz) == 0:
-        ax.text(0.5, 0.5, "No valid trajectory", ha="center", va="center")
-        ax.set_title(title)
-        return
-
-    _draw_empty_coronal_slice(
-        ax,
-        brain_atlas=brain_atlas,
-        coord_um=coord_um,
-    )
-
-    _scatter_xyz_on_coronal(
-        ax,
-        xyz,
-        color=color,
-        label=label,
-        s=7.0,
-    )
-
-    ax.set_title(title, pad=3)
-    ax.set_aspect("equal", adjustable="box")
-
-    if label:
-        ax.legend(frameon=False, loc="lower left", fontsize=5.5)
-
-
-def _plot_two_trajectories(
-    ax,
-    xyz_a,
-    xyz_b,
-    *,
-    brain_atlas,
-    coord_um: int,
-    title: str,
-):
-    """
-    Empty Allen coronal slice + two trajectory scatter plots.
-    """
-    _draw_empty_coronal_slice(
-        ax,
-        brain_atlas=brain_atlas,
-        coord_um=coord_um,
-    )
-
-    _scatter_xyz_on_coronal(
-        ax,
-        xyz_a,
-        color="tab:blue",
-        label="True trajectory",
-        s=7.0,
-    )
-    _scatter_xyz_on_coronal(
-        ax,
-        xyz_b,
-        color="tab:orange",
-        label="Planned trajectory",
-        s=7.0,
-    )
-
-    ax.set_title(title, pad=3)
-    ax.set_aspect("equal", adjustable="box")
-    ax.legend(frameon=False, loc="lower left", fontsize=5.5)
-
-
-def _ensure_trace_top_to_bottom(
-    xyz_trace: np.ndarray,
-    *paired_arrays: np.ndarray,
-):
-    """
-    Ensure a full histological trace is displayed dorsal/top -> ventral/bottom.
-
-    ``extend_xyz_samples_to_brain`` preserves the ordering of the original IBL
-    trace.  If that ordering runs bottom -> top, reverse the trace and every
-    paired trace-level array together.  This is a visualization-only operation;
-    the alignment itself is not changed.
-    """
-    xyz = np.asarray(xyz_trace)
-
-    valid = _valid_xyz_mask(xyz)
-    idx = np.flatnonzero(valid)
-
-    if len(idx) < 2:
-        return (xyz,) + tuple(np.asarray(a) for a in paired_arrays)
-
-    first_z = xyz[idx[0], 2]
-    last_z = xyz[idx[-1], 2]
-
-    reverse = first_z < last_z
-
-    if reverse:
-        xyz = xyz[::-1]
-        paired = tuple(np.asarray(a)[::-1] for a in paired_arrays)
-    else:
-        paired = tuple(np.asarray(a) for a in paired_arrays)
-
-    return (xyz,) + paired
-
-
-def _nearest_fill_internal_nans_1d(x):
-    x = np.asarray(x, dtype=float).copy()
-    good = np.isfinite(x)
-    if not good.any():
-        return x
-    idx = np.arange(len(x))
-    first, last = idx[good][0], idx[good][-1]
-    target = (~good) & (idx >= first) & (idx <= last)
-    if not target.any():
-        return x
-
-    good_idx = idx[good]
-    ins = np.searchsorted(good_idx, idx)
-    left = np.clip(ins - 1, 0, len(good_idx) - 1)
-    right = np.clip(ins, 0, len(good_idx) - 1)
-    li, ri = good_idx[left], good_idx[right]
-    nearest = np.where(np.abs(idx - li) <= np.abs(idx - ri), li, ri)
-    x[target] = x[nearest[target]]
-    return x
-
-
-def _unstandardize_array(mu_std: np.ndarray, model) -> np.ndarray:
-    e_mean = model.e_mean.detach().cpu().numpy()
-    e_std = model.e_std.detach().cpu().numpy()
-    return np.asarray(mu_std, dtype=float) * (e_std + 1e-8) + e_mean
-
-
-def _plot_feature_pair(
-    fig,
-    sub_spec,
-    *,
-    recorded_on_trace: np.ndarray,
-    predicted_on_trace: np.ndarray,
-    title: str,
-):
-    """
-    Compare one feature over the FULL histological trace.
-
-    Both stripes have the same number of rows and therefore the same vertical
-    coordinate system. The atlas prediction spans the complete histological
-    trace. The recorded feature is NaN outside its inferred probe position,
-    so it is visibly shorter and shifted to the model-inferred location along
-    the histological trace.
-    """
-    rec = np.asarray(recorded_on_trace, dtype=float).reshape(-1)
-    pred = np.asarray(predicted_on_trace, dtype=float).reshape(-1)
-
-    if len(rec) != len(pred):
-        raise ValueError(
-            f"Trace-length mismatch for {title}: "
-            f"recorded={len(rec)}, predicted={len(pred)}"
-        )
-
-    vals = np.r_[rec[np.isfinite(rec)], pred[np.isfinite(pred)]]
-    vmin, vmax = _safe_limits(vals)
-
-    gs = GridSpecFromSubplotSpec(
-        1,
-        2,
-        subplot_spec=sub_spec,
-        width_ratios=[1, 1],
-        wspace=0.12,
-    )
-    ax_rec = fig.add_subplot(gs[0, 0])
-    ax_pred = fig.add_subplot(gs[0, 1])
-
-    _plot_scalar_stripe(
-        ax_rec,
-        rec,
-        "rec.",
-        vmin=vmin,
-        vmax=vmax,
-        cmap="viridis",
-        nan_color="white",
-    )
-    _plot_scalar_stripe(
-        ax_pred,
-        pred,
-        "pred.",
-        vmin=vmin,
-        vmax=vmax,
-        cmap="viridis",
-        nan_color="white",
-    )
-
-    # Same explicit y-range guarantees positional agreement along the trace.
-    n_trace = len(pred)
-    for ax in (ax_rec, ax_pred):
-        ax.set_ylim(n_trace - 0.5, -0.5)
-        for s in ax.spines.values():
-            s.set_visible(True)
-            s.set_color("black")
-            s.set_linewidth(0.35)
-
-    bb1 = ax_rec.get_position()
-    bb2 = ax_pred.get_position()
-    fig.text(
-        (bb1.x0 + bb2.x1) / 2,
-        max(bb1.y1, bb2.y1) + 0.012,
-        title,
-        ha="center",
-        va="bottom",
-        fontsize=5.5,
-    )
-
-    return ax_rec, ax_pred
-
-
-def plot_supp_figure_5(
-    *,
-    histology,
-    debug,
-    planned_xyz,
-    model,
-    feature_list,
-    brain_atlas,
-    save_path: Optional[Path] = None,
-    dpi: int = 600,
-):
-    """
-    Supplementary Figure 5: example correction of a misaligned probe.
-
-      a. Registered red-channel histology image (grayscale; 2:1 display ratio).
-      b. Manually inferred histological trace as xyz scatter on CCF.
-      c. True channel trajectory and planned trajectory as xyz scatters.
-      d. Ephys-Atlas model-inferred trajectory as xyz scatter.
-      e. Recorded vs atlas-predicted electrophysiological signatures along
-         the full histological trace for three features from each group.
-    """
-    figure_style()
-
-    out = debug["alignment_out"]
-
-    # Per-channel xyz arrays for panels c/d.
-    true_xyz_raw = np.asarray(debug["xyz_histology"], dtype=float)
-    model_xyz_raw = np.asarray(out["est_xyz"], dtype=float)
-
-    # Use the same dorsal->ventral visualization convention for all xyz panels.
-    true_xyz = _order_xyz_top_to_bottom(true_xyz_raw)
-    model_xyz = _order_xyz_top_to_bottom(model_xyz_raw)
-    inferred_xyz = _order_xyz_top_to_bottom(
-        np.asarray(histology["xyz_dense_m"], dtype=float)
-    )
-    planned_xyz = _order_xyz_top_to_bottom(
-        np.asarray(planned_xyz, dtype=float)
-    )
-
-    # ------------------------------------------------------------------
-    # Panel e uses the FULL histological trace.
-    #
-    # mu_std_trace:
-    #   model prediction at every point of the extended histology trace.
-    #
-    # recorded_on_trace_raw:
-    #   recorded channel features scattered onto their model-inferred trace
-    #   locations through j_map_all_i; outside the inferred probe position the
-    #   array is NaN.
-    #
-    # Therefore the recorded stripe is naturally shorter and shifted to the
-    # inferred putative position, while the predicted stripe spans the complete
-    # histological trace.
-    # ------------------------------------------------------------------
-    xyz_trace_raw = np.asarray(out["xyz_samples_ext"], dtype=float)
-
-    pred_trace_raw = _unstandardize_array(
-        out["mu_std_trace"],
-        model,
-    )
-    rec_trace_raw = np.asarray(
-        out["recorded_on_trace_raw"],
-        dtype=float,
-    )
-
-    if not (
-        len(xyz_trace_raw)
-        == len(pred_trace_raw)
-        == len(rec_trace_raw)
-    ):
-        raise RuntimeError(
-            "Full-trace xyz/feature arrays do not have identical lengths: "
-            f"xyz={len(xyz_trace_raw)}, predicted={len(pred_trace_raw)}, "
-            f"recorded={len(rec_trace_raw)}"
-        )
-
-    # Fill only gaps INSIDE the recorded probe's inferred interval.
-    # Leading/trailing NaNs stay NaN and therefore remain white.
-    rec_trace_filled = _nearest_fill_internal_nans_2d(rec_trace_raw)
-
-    # Ensure the trace is displayed top -> bottom and reverse every paired
-    # feature matrix together if necessary.
-    xyz_trace, pred_trace, rec_trace_filled = _ensure_trace_top_to_bottom(
-        xyz_trace_raw,
-        pred_trace_raw,
-        rec_trace_filled,
-    )
-
-    # Validate the nine requested features against the released feature order.
-    selected = [
-        feat
-        for group in SUPP5_FEATURE_GROUPS.values()
-        for feat in group
-    ]
-    feature_list = list(map(str, feature_list))
-    missing = [f for f in selected if f not in feature_list]
-    if missing:
-        raise RuntimeError(
-            "The released model does not contain all requested panel-e features: "
-            f"{missing}. Available features: {feature_list}"
-        )
-
-    feature_to_idx = {name: i for i, name in enumerate(feature_list)}
-
-    print("[supp fig 5] panel-e feature indices:")
-    for group_name, feats in SUPP5_FEATURE_GROUPS.items():
-        print(f"  {group_name}:")
-        for feat in feats:
-            print(f"    {feature_to_idx[feat]:02d} -> {feat}")
-
-    coord_um = _slice_coord_um(
-        inferred_xyz,
-        true_xyz,
-        planned_xyz,
-        model_xyz,
-    )
-
-    fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 7.7)
-
-    outer = fig.add_gridspec(
-        3,
-        2,
-        height_ratios=[1.0, 1.0, 1.25],
-        width_ratios=[1, 1],
-        hspace=0.32,
-        wspace=0.20,
-    )
-
-    # ------------------------------------------------------------------
-    # a. Red histology channel in grayscale; requested 2:1 W:H panel.
-    # ------------------------------------------------------------------
-    ax_a = fig.add_subplot(outer[0, 0])
-    ax_a.imshow(
-        histology["red"],
-        cmap="gray",
-        origin="lower",
-        interpolation="nearest",
-        aspect="auto",
-    )
-    ax_a.set_box_aspect(0.5)
-    ax_a.set_title("Registered red-channel histology", pad=3)
-    ax_a.set_xticks([])
-    ax_a.set_yticks([])
-    for s in ax_a.spines.values():
-        s.set_visible(False)
-    _panel_label(ax_a, "a")
-
-    # Yellow left-pointing arrow near the top of panel a.
-    # Arrowhead ends around 2/3 of the panel width.
-    ax_a.annotate(
-        "",
-        xy=(0.6, 0.88),
-        xytext=(0.7, 0.88),
-        xycoords="axes fraction",
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color="red",
-            lw=2.0,
-            mutation_scale=14,
-        ),
-        zorder=20,
-    )
-
-    ax_a.annotate(
-        "",
-        xy=(0.6, 0.5),
-        xytext=(0.5, 0.4),
-        xycoords="axes fraction",
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color="red",
-            lw=2.0,
-            mutation_scale=14,
-        ),
-        zorder=20,
-    )
-
-    # ------------------------------------------------------------------
-    # b. Manually inferred histological track.
-    # ------------------------------------------------------------------
-    ax_b = fig.add_subplot(outer[0, 1])
-    _plot_points_trajectory(
-        ax_b,
-        inferred_xyz,
-        brain_atlas=brain_atlas,
-        coord_um=coord_um,
-        title="Inferred histological trace",
-        color="tab:red",
-    )
-    _panel_label(ax_b, "b")
-
-    # ------------------------------------------------------------------
-    # c. True vs planned trajectories.
-    # ------------------------------------------------------------------
-    ax_c = fig.add_subplot(outer[1, 0])
-    _plot_two_trajectories(
-        ax_c,
-        true_xyz,
-        planned_xyz,
-        brain_atlas=brain_atlas,
-        coord_um=coord_um,
-        title="True and planned trajectories",
-    )
-    _panel_label(ax_c, "c")
-
-    # ------------------------------------------------------------------
-    # d. Ephys Atlas inferred trajectory.
-    # ------------------------------------------------------------------
-    ax_d = fig.add_subplot(outer[1, 1])
-    _plot_points_trajectory(
-        ax_d,
-        model_xyz,
-        brain_atlas=brain_atlas,
-        coord_um=coord_um,
-        title="Ephys Atlas inferred trajectory",
-        color="tab:green",
-    )
-    _panel_label(ax_d, "d")
-
-    # ------------------------------------------------------------------
-    # e. Nine feature pairs: 3 LFP + 3 AP + 3 spike-detection.
-    # ------------------------------------------------------------------
-    gs_e = GridSpecFromSubplotSpec(
-        1,
-        9,
-        subplot_spec=outer[2, :],
-        wspace=0.45,
-    )
-
-    first_e_ax = None
-    for col, feat in enumerate(selected):
-        idx = feature_to_idx[feat]
-
-        rec = np.asarray(rec_trace_filled[:, idx], dtype=float)
-        pred = np.asarray(pred_trace[:, idx], dtype=float)
-
-        rec[~np.isfinite(rec)] = np.nan
-        pred[~np.isfinite(pred)] = np.nan
-
-        ax_rec, ax_pred = _plot_feature_pair(
-            fig,
-            gs_e[0, col],
-            recorded_on_trace=rec,
-            predicted_on_trace=pred,
-            title=SUPP5_DISPLAY_NAMES.get(feat, feat),
-        )
-        if first_e_ax is None:
-            first_e_ax = ax_rec
-
-    # Group labels above groups of three pairs.
-    for group_i, (group_name, feats) in enumerate(SUPP5_FEATURE_GROUPS.items()):
-        first_col = group_i * 3
-        last_col = first_col + 2
-
-        # Derive group center from the subplots belonging to first/last feature.
-        # Each feature has two tiny axes; find all axes from the figure that overlap
-        # the corresponding GridSpec slot by using slot bounding boxes.
-        bb_first = gs_e[0, first_col].get_position(fig)
-        bb_last = gs_e[0, last_col].get_position(fig)
-        fig.text(
-            (bb_first.x0 + bb_last.x1) / 2,
-            bb_first.y1 + 0.055,
-            group_name,
-            ha="center",
-            va="bottom",
-            fontsize=6.5,
-            fontweight="bold",
-        )
-
-    if first_e_ax is not None:
-        _panel_label(first_e_ax, "e")
-
-    fig.subplots_adjust(
-        left=0.055,
-        right=0.985,
-        top=0.965,
-        bottom=0.055,
-    )
-
-    if save_path is not None:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(
-            save_path,
-            dpi=dpi,
-            bbox_inches="tight",
-            pad_inches=0.02,
-        )
-        print(f"[supp fig 5] saved {save_path.resolve()}")
-
-    return fig
-
-
 def main():
     cfg = RunConfig()
 
-    # Supplementary Figure 5 uses a single, deliberately chosen misalignment
-    # example. Change TARGET_PID at the top of this file for another insertion.
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
 
     device = cfg.device
     print(f"Using device: {device}")
 
-    one = ONE(base_url="https://alyx.internationalbrainlab.org")
-    brain_atlas = AllenAtlas()
-
-    # ------------------------------------------------------------------
-    # 1. Resolve the exact released Ephys Atlas model. The registry uses
-    #    the local cached release when available and otherwise downloads
-    #    the requested Hugging Face revision/tag.
-    # ------------------------------------------------------------------
+    # ==============================================================
+    # Resolve exact released model: local registry first, then HF tag
+    # revision=<vintage>. The release determines the data identifiers,
+    # PCA context, preprocessing statistics, split, and architecture.
+    # ==============================================================
     release = resolve_alignment_release(
         cfg=cfg,
         device=device,
     )
+    release_dir = release["release_dir"]
 
-    # ------------------------------------------------------------------
-    # 2. Load the versioned context atlases saved with that release.
-    # ------------------------------------------------------------------
+    # Context PCA volumes are loaded from the release itself.
     ctx_cfg = AtlasPCAConfig(
         n_cell_pcs=cfg.n_cell_pcs,
         n_gene_pcs=cfg.n_gene_pcs,
@@ -3206,12 +2375,10 @@ def main():
     ctx_manager = ContextAtlasManager(
         ctx_cfg,
         regenerate_context=False,
-        output_dir=release["context_dir"],
+        output_dir=release_dir / "context",
     )
 
-    # ------------------------------------------------------------------
-    # 3. Load the channel-level Ephys Atlas data.
-    # ------------------------------------------------------------------
+    # Use the data identifiers saved with the released model.
     pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
         project=cfg.project,
         agg=cfg.agg,
@@ -3220,11 +2387,7 @@ def main():
     )
     pid_names = [str(x) for x in pid_names]
 
-    # ------------------------------------------------------------------
-    # 4. Reconstruct the exact train-neighbor bank from the frozen release
-    #    split/preprocessing statistics. This prevents information leakage
-    #    from the example probe into its own atlas prediction.
-    # ------------------------------------------------------------------
+    # Rebuild loaders using the frozen release split and preprocessing stats.
     (
         train_loader,
         conf_train_loader,
@@ -3251,37 +2414,24 @@ def main():
         return_preprocessing_stats=True,
     )
 
+    # Build directly from architecture metadata stored in the released
+    # checkpoints; no hard-coded architecture assumptions are needed here.
     base_model, conf_model = construct_released_models(
         release=release,
         device=device,
     )
 
-    # The ephys tensor returned by LoadInsertionData is defined in FEATURE_LIST
-    # order.  The released checkpoint contains its own stored feature order.
-    # Refuse to continue unless they are exactly identical; this prevents a
-    # visually plausible but incorrectly permuted panel-e comparison.
-    release_features = list(map(str, release["features"]))
-    table_features = list(map(str, FEATURE_LIST))
-
-    if release_features != table_features:
+    # Sanity checks against the reconstructed data pipeline.
+    if int(base_model.e_mean.numel()) != int(e_mean.numel()):
         raise RuntimeError(
-            "Feature-order mismatch between the Hugging Face release and "
-            "LoadInsertionData/FEATURE_LIST.\n"
-            f"Release features: {release_features}\n"
-            f"Table features:   {table_features}"
+            "Released model/data feature dimension mismatch: "
+            f"model={base_model.e_mean.numel()}, data={e_mean.numel()}."
         )
-
-    feature_to_idx = {name: i for i, name in enumerate(release_features)}
-    print("[supp fig 5] verified released/table feature order:")
-    for i, name in enumerate(release_features):
-        print(f"  {i:02d}: {name}")
+    if list(release["features"]) != list(FEATURE_LIST):
+        raise RuntimeError("Released feature order does not match FEATURE_LIST.")
 
     handles = build_neighbor_handles(train_loader)
 
-    # ------------------------------------------------------------------
-    # 5. Actually run the Ephys Atlas alignment for TARGET_PID.
-    #    No stored alignment result/CSV is used.
-    # ------------------------------------------------------------------
     debug = prepare_auto_alignment_debug_for_pid(
         pid=TARGET_PID,
         pid_names=pid_names,
@@ -3294,40 +2444,212 @@ def main():
         radius_um=cfg.radius_um,
         m_max=cfg.m_max,
         device=device,
-        brain_atlas=brain_atlas,
+        brain_atlas=AllenAtlas(),
         conf_model=conf_model,
     )
 
-    pidx = int(debug["probe_index"])
-    planned_xyz = np.asarray(
-        probe_planned_positions[pidx],
-        dtype=np.float32,
+    # --------------------------------------------------------------
+    # Panels a/b use TARGET_PID as the example alignment.
+    # Panel c is evaluated on EVERY held-out test PID stored in the
+    # versioned split manifest that came with the Hugging Face release.
+    # --------------------------------------------------------------
+    brain_atlas = AllenAtlas()
+
+    test_pids = _extract_test_pids_from_split_manifest(
+        release["split_manifest"],
+        all_pid_names=pid_names,
+    )
+    print(
+        f"[Figure 5] released held-out test set contains "
+        f"{len(test_pids)} PIDs."
     )
 
-    # ------------------------------------------------------------------
-    # 6. Download/cache the registered subject histology and extract the
-    #    red fluorescence channel along the traced path.
-    # ------------------------------------------------------------------
-    histology = load_registered_histology_for_pid(
-        pid=TARGET_PID,
-        one=one,
+    metrics = evaluate_heldout_test_set_alignments(
+        test_pids=test_pids,
+        pid_names=pid_names,
+        ephys=ephys,
+        probe_positions=probe_positions,
+        model=base_model,
+        ctx_manager=ctx_manager,
+        handles=handles,
+        optimization_features=np.arange(len(release["features"])),
+        radius_um=cfg.radius_um,
+        m_max=cfg.m_max,
+        device=device,
         brain_atlas=brain_atlas,
+        conf_model=conf_model,
+        confidence_threshold=cfg.confidence_threshold,
+        mapping="Cosmos",
+        fail_fast=cfg.fail_fast_test_alignment,
     )
 
-    # ------------------------------------------------------------------
-    # 7. Plot.
-    # ------------------------------------------------------------------
-    plot_supp_figure_5(
-        histology=histology,
+    plot_auto_alignment_figure(
         debug=debug,
-        planned_xyz=planned_xyz,
         model=base_model,
         feature_list=release["features"],
         brain_atlas=brain_atlas,
-        save_path=Path("supp_fig5_misaligned_probe_correction.pdf"),
-        dpi=600,
+        save_path="figure5_auto_alignment.pdf",
+        cosmos_accuracy=metrics["region_acc_cosmos"],
+        alignment_distance_um=metrics["mean_abs_channel_error_um"],
+        acc_good=metrics["acc_good"],
+        acc_suspicious=metrics["acc_suspicious"],
     )
+
     print("all done")
 
 if __name__ == "__main__":
+    import numpy as np
+    import pandas as pd
+    import matplotlib.pyplot as plt
+
+    from one.api import ONE
+    from brainwidemap import bwm_query
+
+    # ------------------------------------------------------------
+    # Configuration
+    # ------------------------------------------------------------
+
+    one = ONE()
+
+    # Use the same BWM freeze/vintage that you regard as the
+    # "final Brain-Wide Map" dataset.
+    BWM_FREEZE = "2023_12_bwm_release"  # <-- change to your actual BWM freeze
+
+    # ------------------------------------------------------------
+    # 1. Get BWM probe insertions
+    # ------------------------------------------------------------
+
+    bwm_df = bwm_query(one=one, freeze=BWM_FREEZE)
+
+    # bwm_query versions differ slightly in column naming
+    if "pid" in bwm_df.columns:
+        pids = bwm_df["pid"].astype(str).unique()
+    else:
+        raise ValueError(
+            f"Cannot find PID column. Columns are: {bwm_df.columns.tolist()}"
+        )
+
+    print(f"BWM probes: {len(pids)}")
+
+
+    # ------------------------------------------------------------
+    # 2. Lightweight function: load only channel XYZ
+    # ------------------------------------------------------------
+
+    def load_channel_xyz(one, pid, revision=None):
+        """
+        Load only channel XYZ for a probe insertion.
+
+        revision=None -> latest/current data
+        revision=<BWM revision> -> frozen BWM data
+
+        Returns
+        -------
+        xyz : (n_channels, 3) ndarray, metres
+        """
+
+        eid, probe = one.pid2eid(pid)
+
+        channels = one.load_object(
+            eid,
+            "channels",
+            collection=f"alf/{probe}",
+            attribute=["mlapdv"],
+            revision=revision,
+        )
+
+        return np.asarray(channels["mlapdv"])
+
+
+    # ------------------------------------------------------------
+    # 3. Compare BWM versus latest
+    # ------------------------------------------------------------
+
+    rows = []
+
+    for i, pid in enumerate(pids):
+
+        print(f"[{i + 1:3d}/{len(pids)}] {pid}")
+
+        try:
+            # Positions frozen with the BWM release
+            xyz_bwm = load_channel_xyz(
+                one,
+                pid,
+                revision=BWM_FREEZE,
+            )
+
+            # Current/latest positions
+            xyz_latest = load_channel_xyz(
+                one,
+                pid,
+                revision=None,
+            )
+
+            if xyz_bwm.shape != xyz_latest.shape:
+                print(
+                    f"  skipping: shapes differ "
+                    f"{xyz_bwm.shape} vs {xyz_latest.shape}"
+                )
+                continue
+
+            # ONE channel coordinates are in metres
+            displacement_um = (
+                    np.linalg.norm(xyz_latest - xyz_bwm, axis=1) * 1e6
+            )
+
+            rows.append(
+                {
+                    "pid": pid,
+                    "median_displacement_um": np.nanmedian(displacement_um),
+                    "mean_displacement_um": np.nanmean(displacement_um),
+                    "max_displacement_um": np.nanmax(displacement_um),
+                }
+            )
+
+        except Exception as exc:
+            print(f"  FAILED: {exc}")
+
+    df = pd.DataFrame(rows)
+
+    print()
+    print(f"Successfully compared {len(df)}/{len(pids)} probes")
+    print(df["median_displacement_um"].describe())
+
+    # ------------------------------------------------------------
+    # 4. Scatter plot
+    # ------------------------------------------------------------
+
+    df = df.sort_values("median_displacement_um").reset_index(drop=True)
+
+    fig, ax = plt.subplots(figsize=(7, 4))
+
+    ax.scatter(
+        np.arange(len(df)),
+        df["median_displacement_um"],
+        s=30,
+        alpha=0.8,
+    )
+
+    ax.axhline(
+        500,
+        linestyle="--",
+        linewidth=1,
+        label="500 µm",
+    )
+
+    ax.axhline(
+        1000,
+        linestyle="--",
+        linewidth=1,
+        label="1 mm",
+    )
+
+    ax.set_xlabel("BWM probe")
+    ax.set_ylabel("BWM → latest alignment displacement (µm)")
+    ax.set_title("Changes in BWM probe localization")
+    ax.legend(frameon=False)
+
+    fig.tight_layout()
+    plt.show()
     main()

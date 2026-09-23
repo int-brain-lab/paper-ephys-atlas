@@ -36,9 +36,12 @@ from ephysatlas.spatial_encoder.utils import (
     region_ids_from_xyz,
 )
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid
-# Loader swapped to this branch's publishing system (examples/figures/_release.py); the figure
-# body below is unchanged.
-from _release import channel_release
+from ephysatlas.spatial_encoder.model_registry import (
+    DEFAULT_REGISTRY_ROOT,
+    EphysAtlasReleaseRegistry,
+    RegistryError,
+    split_manifest_to_builder_format,
+)
 from figure2 import _safe_percentile_limits, _to_um, _panel_label
 
 METHODS = [
@@ -62,16 +65,16 @@ class Config:
     agg: str = "agg_full"
     vintage: str = "2026_W26"
 
-    # Released model: set hf_repo_id to your HF repo (or a local model directory). registry_root
-    # is accepted for call-site compatibility and unused now that loading goes through
-    # load_pretrained.
-    registry_root: Path | None = None
-    hf_repo_id: str | None = "int-brain-lab/ea-encoder-channel"
+    # Hugging Face / local release registry.
+    registry_root: Path = DEFAULT_REGISTRY_ROOT
+    hf_repo_id: str | None = "AlonSaguy/ephys-atlas-models"
     hf_token: str | None = None
 
     # Ablation checkpoints are deliberately NOT stored in the release bundle.
     # They are supplementary-analysis artifacts rather than released models.
-    ablation_checkpoint_root: Path = Path("ablation_checkpoints")
+    ablation_checkpoint_root: Path = (
+        DEFAULT_REGISTRY_ROOT / "ephys-atlas-models" / "ablation_checkpoints"
+    )
 
     n_cell_pcs: int = 50
     n_gene_pcs: int = 50
@@ -385,16 +388,40 @@ def _resolve_verified_release(cfg):
 
     If a stale/corrupted local copy exists, force-refresh it once from HF.
     """
-    # Swapped from his release registry to this branch's load_pretrained (via
-    # examples/figures/_release.channel_release), which verifies checksums on load. Returns the
-    # same artifacts the body consumes; context lives at context_dir (root here, not a subdir).
-    rel = channel_release(cfg.hf_repo_id, cfg.vintage, device=str(cfg.device))
+    registry = EphysAtlasReleaseRegistry(cfg.registry_root)
+
+    release_dir = registry.resolve_release(
+        cfg.vintage,
+        repo_id=cfg.hf_repo_id,
+        token=cfg.hf_token,
+        require_weights=True,
+    )
+
+    try:
+        registry.verify_checksums(cfg.vintage)
+    except RegistryError:
+        if not cfg.hf_repo_id:
+            raise
+        print(
+            f"[registry] local {cfg.vintage} failed checksum verification; "
+            "refreshing from Hugging Face."
+        )
+        release_dir = registry.download_release_from_hf(
+            cfg.vintage,
+            repo_id=cfg.hf_repo_id,
+            token=cfg.hf_token,
+            force=True,
+        )
+        registry.verify_checksums(cfg.vintage)
+
+    registry.validate_feature_order(cfg.vintage, FEATURE_LIST)
+
     return (
-        rel.dir,
-        rel.context_dir,
-        rel.config,
-        rel.split,
-        rel.stats,
+        registry,
+        release_dir,
+        registry.load_config(cfg.vintage),
+        split_manifest_to_builder_format(registry.load_split(cfg.vintage)),
+        registry.load_channel_preprocessing_stats(cfg.vintage),
     )
 
 
@@ -407,7 +434,7 @@ def _apply_release_settings(cfg, release_config):
 
     saved_vintage = str(data_cfg.get("vintage", cfg.vintage))
     if saved_vintage != cfg.vintage:
-        raise RuntimeError(
+        raise RegistryError(
             f"Requested vintage={cfg.vintage}, release contains {saved_vintage}."
         )
 
@@ -426,7 +453,7 @@ def load_released_combined_model(
     device,
 ):
     """Load the exact released MERFISH+AGEA spatial encoder."""
-    ckpt_path = release_dir / "spatial_encoder.pt"
+    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
 
     arch = ckpt.get("architecture", {})
@@ -1020,8 +1047,8 @@ def main():
     # Resolve the canonical combined model release.
     # ================================================================
     (
+        registry,
         release_dir,
-        context_dir,
         release_config,
         split_manifest,
         release_preprocessing_stats,
@@ -1047,7 +1074,7 @@ def main():
             n_gene_pcs=cfg.n_gene_pcs,
         ),
         regenerate_context=False,
-        output_dir=context_dir,
+        output_dir=release_dir / "context",
     )
 
     # The supplementary ablations intentionally average homologous

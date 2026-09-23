@@ -17,9 +17,11 @@ from iblatlas.regions import BrainRegions
 
 import ephysatlas.data
 
-# Loader swapped to this branch's publishing system (examples/figures/_release.py); the figure
-# body below is unchanged.
-from _release import channel_release
+from ephysatlas.spatial_encoder.model import NeighborInpaintingModel
+from ephysatlas.spatial_encoder.model_registry import (
+    DEFAULT_REGISTRY_ROOT,
+    EphysAtlasReleaseRegistry,
+)
 from ephysatlas.spatial_encoder.utils import (
     FEATURE_LIST,
     LoadInsertionData,
@@ -37,7 +39,7 @@ def load_channel_interpolation_model_from_registry(
     vintage: str,
     device: torch.device,
     hf_repo_id: Optional[str],
-    registry_root=None,
+    registry_root: Path = DEFAULT_REGISTRY_ROOT,
     hf_token: Optional[str] = None,
 ):
     """
@@ -54,19 +56,60 @@ def load_channel_interpolation_model_from_registry(
     release_features : list[str]
     release_config : dict
     """
-    # Swapped from his release registry to this branch's load_pretrained (via
-    # examples/figures/_release.channel_release). It returns the constructed encoder with its
-    # normalisation buffers already populated, so the manual checkpoint/architecture handling that
-    # was here is no longer needed; the rest of the figure is unchanged.
-    rel = channel_release(hf_repo_id, vintage, device=str(device))
-    if list(rel.features) != list(FEATURE_LIST):
-        print("[figure 1] warning: release feature order differs from FEATURE_LIST")
-    model = rel.model.to(device)
+    registry = EphysAtlasReleaseRegistry(registry_root)
+
+    release_dir = registry.resolve_release(
+        vintage,
+        repo_id=hf_repo_id,
+        token=hf_token,
+        require_weights=True,
+    )
+    registry.verify_checksums(vintage)
+
+    release_features = registry.load_features(vintage)
+    registry.validate_feature_order(vintage, FEATURE_LIST)
+    release_config = registry.load_config(vintage)
+    stats = registry.load_channel_preprocessing_stats(vintage)
+
+    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
+    ckpt = torch.load(ckpt_path, map_location=device)
+
+    arch = ckpt.get("architecture", {})
+    required_arch = ["f_ctx", "f_ephys", "f_out", "d_model", "nhead", "depth", "drop"]
+    missing = [key for key in required_arch if key not in arch]
+    if missing:
+        raise RuntimeError(
+            f"Released spatial encoder is missing architecture fields: {missing}"
+        )
+
+    def _stat_tensor(name: str) -> torch.Tensor:
+        if name not in stats:
+            raise RuntimeError(
+                f"Release preprocessing/channel_stats.npz is missing {name!r}"
+            )
+        return torch.as_tensor(stats[name], dtype=torch.float32)
+
+    model = NeighborInpaintingModel(
+        f_ctx=int(arch["f_ctx"]),
+        f_ephys=int(arch["f_ephys"]),
+        f_out=int(arch["f_out"]),
+        e_mean=_stat_tensor("e_mean"),
+        e_std=_stat_tensor("e_std"),
+        ctx_mean=_stat_tensor("ctx_mean"),
+        ctx_std=_stat_tensor("ctx_std"),
+        d_model=int(arch["d_model"]),
+        nhead=int(arch["nhead"]),
+        depth=int(arch["depth"]),
+        drop=float(arch["drop"]),
+    ).to(device)
+
+    model.load_state_dict(ckpt["model_state"], strict=True)
+    model.eval()
 
     print(f"[figure 1] loaded channel model vintage={vintage}")
-    print(f"[figure 1] release directory: {rel.dir}")
+    print(f"[figure 1] release directory: {release_dir}")
 
-    return model, rel.dir, rel.features, rel.config
+    return model, release_dir, release_features, release_config
 
 
 
@@ -280,31 +323,29 @@ def prepare_figure1_unit_metadata(
 # -----------------------------------------------------------------------------
 
 PANEL_C_FEATURE_GROUPS = {
-    "LFP features": [
+    "Local field potential features": [
         "rms_lf",
         "psd_alpha",
         "psd_gamma",
     ],
-    "AP features": [
+    "Action potential features": [
         "rms_ap",
         "alpha_mean",
         "alpha_std",
     ],
-    "Spike-detection features": [
-        "repolarisation_slope",
+    "Spike waveform features": [
         "peak_val",
         "peak_time_secs",
     ],
 }
 
 DISPLAY_FEATURE_NAMES = {
-    "rms_lf": "RMS LF",
-    "psd_alpha": "PSD alpha",
-    "psd_gamma": "PSD gamma",
-    "rms_ap": "RMS AP",
-    "alpha_mean": "Alpha mean",
-    "alpha_std": "Alpha std",
-    "repolarisation_slope": "Repolarization slope",
+    "rms_lf": "Root mean square\\nlocal field potential",
+    "psd_alpha": "Alpha-band power\\nspectral density",
+    "psd_gamma": "Gamma-band power\\nspectral density",
+    "rms_ap": "Root mean square\\naction potential",
+    "alpha_mean": "Mean spike\\nmagnitude",
+    "alpha_std": "Spike magnitude\\nSD",
     "peak_val": "Peak value",
     "peak_time_secs": "Peak time",
 }
@@ -514,7 +555,7 @@ def _plot_region_sampling_density(
     max_regions: Optional[int] = None,
 ):
     """
-    Plot sampling density = number of observations / Cosmos-region volume.
+    Plot sampling density = number of observations / brain-region volume.
     """
     if len(counts) == 0:
         ax.text(
@@ -834,7 +875,7 @@ def _plot_probe_feature_panel(
 
     # Put the title clearly above the feature-group labels.
     ax.set_title(
-        f"Z-scored feature profiles along one probe (PID {pid})",
+        "Z-scored feature profiles along one probe",
         fontsize=8,
         y=1.145,
         pad=0,
@@ -982,14 +1023,14 @@ def _draw_panel_d_lfp_rms(ax):
         signal,
         color="black",
         lw=0.75,
-        label="LFP",
+        label="Local field potential",
     )
     ax.plot(
         time_ms,
         rms_trace,
         color="tab:orange",
         lw=1.15,
-        label="RMS LF (50-ms window)",
+        label="Root mean square (50 ms)",
     )
     ax.axhline(
         0,
@@ -998,10 +1039,11 @@ def _draw_panel_d_lfp_rms(ax):
     )
 
     ax.set_title(
-        "LFP signal (2.5 kHz)",
+        "Local field potential signal (2.5 kHz)",
         pad=2,
     )
     ax.set_ylabel("Amplitude [a.u.]")
+    ax.set_xlabel("Time [ms]")
     ax.set_xticks([])
 
     # Add vertical headroom so the legend does not occlude the traces.
@@ -1101,13 +1143,13 @@ def _draw_panel_d_lfp_psd(ax):
         psd,
         color="black",
         lw=0.85,
-        label="LFP PSD",
+        label="Power spectral density",
     )
 
     ax.text(
         10,
         np.interp(10, freq, psd) * 1.18,
-        "PSD alpha",
+        "Alpha-band PSD",
         fontsize=6.3,
         ha="center",
         va="bottom",
@@ -1115,7 +1157,7 @@ def _draw_panel_d_lfp_psd(ax):
     ax.text(
         58,
         np.interp(58, freq, psd) * 1.55,
-        "PSD gamma",
+        "Gamma-band PSD",
         fontsize=6.3,
         ha="center",
         va="bottom",
@@ -1185,14 +1227,14 @@ def _draw_panel_d_ap_rms(ax):
         signal,
         color="black",
         lw=0.55,
-        label="AP",
+        label="Action potential",
     )
     ax.plot(
         time_ms,
         rms_trace,
         color="tab:orange",
         lw=1.05,
-        label="RMS AP (1-ms window)",
+        label="Root mean square (1 ms)",
     )
     ax.axhline(
         0,
@@ -1201,10 +1243,11 @@ def _draw_panel_d_ap_rms(ax):
     )
 
     ax.set_title(
-        "AP signal (30 kHz)",
+        "Action potential signal (30 kHz)",
         pad=2,
     )
     ax.set_ylabel("Amplitude [a.u.]")
+    ax.set_xlabel("Time [ms]")
     ax.set_xticks([])
 
     # Add vertical headroom so the legend does not occlude the traces.
@@ -1236,9 +1279,8 @@ def _draw_panel_d_alpha(ax):
     """
     Bottom-middle: alpha_mean / alpha_std.
 
-    alpha is the per-spike localization brightness. The distribution therefore
-    represents one alpha value per detected/localized spike on the channel.
-    alpha_mean and alpha_std summarize this empirical spike-wise distribution.
+    The plotted quantity is the per-spike localization magnitude. The mean and
+    standard deviation summarize this empirical spike-wise distribution.
     """
     rng = np.random.default_rng(19)
 
@@ -1299,7 +1341,7 @@ def _draw_panel_d_alpha(ax):
     ax.text(
         mean,
         ymax * 1.05,
-        "alpha mean",
+        "Mean spike magnitude",
         fontsize=6.2,
         ha="center",
         va="bottom",
@@ -1325,7 +1367,7 @@ def _draw_panel_d_alpha(ax):
     ax.text(
         mean,
         arrow_y * 0.83,
-        "alpha std",
+        "Spike magnitude SD",
         fontsize=6.2,
         ha="center",
         va="top",
@@ -1335,15 +1377,13 @@ def _draw_panel_d_alpha(ax):
         0,
         ymax * 1.20,
     )
-    ax.set_xlabel(
-        r"Spike-localization brightness $\alpha$"
-    )
+    ax.set_xlabel("Spike magnitude")
     ax.set_ylabel("Density")
     ax.spines[["top", "right"]].set_visible(False)
 
 
 def _draw_panel_d_waveform(ax):
-    """Right: waveform features with explicit peak and slope annotations."""
+    """Right: waveform features with explicit peak-value and peak-time annotations."""
     t = np.linspace(-0.75, 1.25, 260)
 
     waveform = (
@@ -1386,29 +1426,6 @@ def _draw_panel_d_waveform(ax):
     trough_t = float(t[trough_idx])
     peak_t = float(t[peak_idx])
     peak_v = float(waveform[peak_idx])
-
-    # Short local line showing where repolarization slope is measured.
-    t1 = trough_t + 0.24 * (peak_t - trough_t)
-    t2 = trough_t + 0.50 * (peak_t - trough_t)
-    v1 = float(np.interp(t1, t, waveform))
-    v2 = float(np.interp(t2, t, waveform))
-
-    ax.plot(
-        [t1, t2],
-        [v1, v2],
-        color="tab:orange",
-        lw=2.0,
-        zorder=4,
-    )
-    ax.text(
-        t2 + 0.08,
-        0.5 * (v1 + v2) - 0.18,
-        "repolarization\nslope",
-        fontsize=7,
-        ha="left",
-        va="center",
-        color="tab:orange",
-    )
 
     ax.scatter(
         [peak_t],
@@ -1489,7 +1506,7 @@ def _plot_feature_computation_cartoon(
       bottom = distribution of spike-localization brightness alpha
 
     Right:
-      average spike waveform with peak time/value and repolarization slope
+      average spike waveform with peak time and peak value
     """
     outer = GridSpecFromSubplotSpec(
         1,
@@ -1569,10 +1586,10 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
 ):
     """
     Figure 1:
-      a. Recording-channel sampling density per Cosmos region.
-      b. Sorted-neuron sampling density per Cosmos region.
-      c. Z-scored channel-by-feature heatmap for one random non-root probe.
-      d. Cartoon explaining representative LFP, AP, and waveform features.
+      a. Recording-channel sampling density by brain region.
+      b. Sorted-neuron sampling density by brain region.
+      c. Cartoon explaining representative signal and waveform features.
+      d. Z-scored channel-by-feature heatmap for one random non-root probe.
 
     Cosmos root (rid=1) is excluded throughout.
     """
@@ -1660,7 +1677,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     gs = GridSpec(
         3,
         2,
-        height_ratios=[0.82, 0.90, 1.55],
+        height_ratios=[0.82, 1.55, 0.90],
         hspace=0.52,
         wspace=0.18,
         figure=fig,
@@ -1678,7 +1695,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         channel_counts,
         region_volumes_mm3=region_volumes_mm3,
         brain_atlas=brain_atlas,
-        title="Channel sampling density per Cosmos brain region",
+        title="Channel sampling density by brain region",
         ylabel=r"Channels / mm$^3$",
         max_regions=max_regions,
     )
@@ -1688,24 +1705,31 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         unit_counts,
         region_volumes_mm3=region_volumes_mm3,
         brain_atlas=brain_atlas,
-        title="Neuron sampling density per Cosmos brain region",
+        title="Neuron sampling density by brain region",
         ylabel=r"Neurons / mm$^3$",
         max_regions=max_regions,
     )
 
-    panel_c_frame = GridSpecFromSubplotSpec(
+    # Panel c: explain how the representative features are computed.
+    panel_c_axes = _plot_feature_computation_cartoon(
+        fig,
+        gs[1, :],
+    )
+
+    # Panel d: show those features along a representative probe.
+    panel_d_frame = GridSpecFromSubplotSpec(
         3,
         3,
-        subplot_spec=gs[1, :],
+        subplot_spec=gs[2, :],
         width_ratios=[0.10, 0.80, 0.10],
         height_ratios=[0.10, 0.80, 0.10],
         wspace=0.0,
         hspace=0.0,
     )
 
-    panel_c_axes = _plot_probe_feature_panel(
+    panel_d_axes = _plot_probe_feature_panel(
         fig,
-        panel_c_frame[1, 1],
+        panel_d_frame[1, 1],
         pid=random_pid,
         probe_ephys=ephys[random_probe_idx],
         probe_xyz=probe_positions[random_probe_idx],
@@ -1713,11 +1737,6 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         brain_atlas=brain_atlas,
         mapping=mapping,
         mirror_fn=mirror_fn,
-    )
-
-    panel_d_axes = _plot_feature_computation_cartoon(
-        fig,
-        gs[2, :],
     )
 
     _add_panel_label(ax_ch, "a")
@@ -1747,12 +1766,10 @@ class RunConfig:
     agg: str = "agg_full"
     vintage: str = "2026_W26"
 
-    # Released-model interface. Set hf_repo_id to your HF repo (or a local model directory);
-    # registry_root is accepted for call-site compatibility and unused now that loading goes
-    # through load_pretrained.
-    registry_root: Optional[Path] = None
+    # Model registry / Hugging Face.
+    registry_root: Path = DEFAULT_REGISTRY_ROOT
 
-    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
+    hf_repo_id: Optional[str] = "AlonSaguy/ephys-atlas-models"
 
     hf_token: Optional[str] = None
 

@@ -1,3 +1,4 @@
+from one.api import ONE
 from pathlib import Path
 from dataclasses import dataclass
 import torch
@@ -30,10 +31,6 @@ from ephysatlas.spatial_encoder.model import (
     evaluate_r2_per_feature,
     ProbeSequenceConfidenceTransformer,
 )
-
-# Loader swapped to this branch's publishing system (examples/figures/_release.py); this figure had
-# diverged from the shared convention (S3 download_model + raw torch.load), so it is brought in line.
-from _release import channel_release
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
@@ -2097,9 +2094,6 @@ class RunConfig:
     data_dir: Path = Path("../")
     model_base_dir: Path = Path("../")
 
-    # Released model: set to your HF repo id (or a local model directory).
-    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
-
     project: str = "ea_active"
     agg: str = "agg_full"
     vintage: str = "2026_W26"
@@ -2152,15 +2146,18 @@ def main():
     device = cfg.device
     print(f"Using device: {device}")
 
-    # Resolve the released channel + confidence models through load_pretrained.
-    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=str(device))
+    one = ONE()
+
+    if not cfg.train_models:
+        from ephysatlas.regionclassifier import download_model
+        model_path = download_model(cfg.model_base_dir, f"encoding_models/{cfg.vintage}", one=one)
 
     # ------------------------- data/context -------------------------
     ctx_cfg = AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs)
     ctx_manager = ContextAtlasManager(
         ctx_cfg,
         regenerate_context=cfg.train_models,
-        output_dir=release.context_dir,
+        output_dir=cfg.model_base_dir / f"encoding_models/{cfg.vintage}",
     )
 
     pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
@@ -2192,8 +2189,6 @@ def main():
         batch_size_train=cfg.batch_size_train,
         batch_size_eval=cfg.batch_size_eval,
         seed=cfg.seed,
-        split_manifest=release.split,
-        preprocessing_stats=release.stats,
     )
 
     f_ctx = int(ctx_mean.numel())
@@ -2232,16 +2227,28 @@ def main():
         drop=conf_cfg.drop,
     ).to(device)
 
-    # Weights come from the released model directory (root-level files), not the old
-    # encoding_models/<vintage>/SE_model_<vintage>.pt layout.
-    base_ckpt = torch.load(
-        release.dir / "spatial_encoder.pt", map_location=device, weights_only=False
-    )
-    conf_ckpt = torch.load(
-        release.dir / "confidence_model.pt", map_location=device, weights_only=False
-    )
-    base_model.load_state_dict(base_ckpt["model_state"])
-    conf_model.load_state_dict(conf_ckpt["model_state"])
+    try:
+        base_ckpt = torch.load(
+            model_path / f"SE_model_{cfg.vintage}.pt",
+            map_location=device,
+        )
+        conf_ckpt = torch.load(
+            model_path / f"Confidence_model_{cfg.vintage}.pt",
+            map_location=device,
+        )
+
+        base_model.load_state_dict(base_ckpt["model_state"])
+        conf_model.load_state_dict(conf_ckpt["model_state"])
+    except:
+        print("[model] not found - checking local versions")
+        try:
+            base_ckpt = torch.load(Path(f'../encoding_models/{cfg.vintage}/SE_model_{cfg.vintage}.pt'), map_location=device)
+            conf_ckpt = torch.load(Path(f'../encoding_models/{cfg.vintage}/Confidence_model_{cfg.vintage}.pt'), map_location=device)
+            base_model.load_state_dict(base_ckpt["model_state"])
+            conf_model.load_state_dict(conf_ckpt["model_state"])
+
+        except:
+            raise "could not find a version of SE model"
 
     handles = build_neighbor_handles(train_loader)
 

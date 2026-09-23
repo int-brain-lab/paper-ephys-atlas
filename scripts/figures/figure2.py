@@ -45,9 +45,10 @@ from ephysatlas.spatial_encoder.model import (
     NeighborInpaintingModel,
     evaluate_r2_per_feature,
 )
-# Loader swapped to this branch's publishing system (examples/figures/_release.py); the figure
-# body below is unchanged.
-from _release import channel_release
+from ephysatlas.spatial_encoder.model_registry import (
+    DEFAULT_REGISTRY_ROOT,
+    EphysAtlasReleaseRegistry,
+)
 
 
 # =============================================================================
@@ -125,28 +126,98 @@ GROUP_COLORS = {
 def load_channel_release(
     *,
     vintage: str,
-    device,
-    hf_repo_id,
-    registry_root=None,
-    hf_token=None,
+    device: torch.device,
+    hf_repo_id: Optional[str],
+    registry_root: Path = DEFAULT_REGISTRY_ROOT,
+    hf_token: Optional[str] = None,
 ):
-    """Resolve a released channel model through this branch's ``load_pretrained``.
-
-    Swapped from his release registry to ``examples/figures/_release.channel_release``; returns
-    the same dict the figure body consumes. ``registry_root``/``hf_token`` are accepted for
-    call-site compatibility and unused.
     """
-    rel = channel_release(hf_repo_id, vintage, device=str(device))
+    Resolve and load a released Ephys Atlas channel model.
+
+    Resolution order:
+      1. local registry
+      2. Hugging Face repo at revision=<vintage>
+
+    Returns a dictionary containing the model plus the frozen release artifacts
+    needed to rebuild the exact evaluation data.
+    """
+    registry = EphysAtlasReleaseRegistry(registry_root)
+
+    release_dir = registry.resolve_release(
+        vintage,
+        repo_id=hf_repo_id,
+        token=hf_token,
+        require_weights=True,
+    )
+    registry.verify_checksums(vintage)
+    registry.validate_feature_order(vintage, FEATURE_LIST)
+
+    release_features = registry.load_features(vintage)
+    release_config = registry.load_config(vintage)
+    split_manifest = registry.load_split(vintage)
+    preprocessing_stats = registry.load_channel_preprocessing_stats(vintage)
+
+    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
+    checkpoint = torch.load(
+        ckpt_path,
+        map_location=device,
+        weights_only=False,
+    )
+
+    arch = checkpoint.get("architecture", {})
+    required = (
+        "f_ctx",
+        "f_ephys",
+        "f_out",
+        "d_model",
+        "nhead",
+        "depth",
+        "drop",
+    )
+    missing = [name for name in required if name not in arch]
+    if missing:
+        raise RuntimeError(
+            f"Released checkpoint {ckpt_path} is missing architecture fields: {missing}"
+        )
+
+    def stat_tensor(name: str) -> torch.Tensor:
+        if name not in preprocessing_stats:
+            raise RuntimeError(
+                f"Release preprocessing statistics are missing {name!r}."
+            )
+        return torch.as_tensor(
+            preprocessing_stats[name],
+            dtype=torch.float32,
+        )
+
+    model = NeighborInpaintingModel(
+        f_ctx=int(arch["f_ctx"]),
+        f_ephys=int(arch["f_ephys"]),
+        f_out=int(arch["f_out"]),
+        e_mean=stat_tensor("e_mean"),
+        e_std=stat_tensor("e_std"),
+        ctx_mean=stat_tensor("ctx_mean"),
+        ctx_std=stat_tensor("ctx_std"),
+        d_model=int(arch["d_model"]),
+        nhead=int(arch["nhead"]),
+        depth=int(arch["depth"]),
+        drop=float(arch["drop"]),
+    ).to(device)
+
+    model.load_state_dict(checkpoint["model_state"], strict=True)
+    model.eval()
+
+    print(f"[Figure 2] loaded release vintage={vintage}")
+    print(f"[Figure 2] release directory: {release_dir}")
+
     return {
-        "release_dir": rel.dir,
-        # Where the released context volumes live (per the manifest), rather than assuming a fixed
-        # `<release_dir>/context` subdir -- the volumes may sit at the model-dir root.
-        "context_dir": rel.context_dir,
-        "features": rel.features,
-        "config": rel.config,
-        "split_manifest": rel.split,
-        "preprocessing_stats": rel.stats,
-        "model": rel.model,
+        "registry": registry,
+        "release_dir": release_dir,
+        "features": release_features,
+        "config": release_config,
+        "split_manifest": split_manifest,
+        "preprocessing_stats": preprocessing_stats,
+        "model": model,
     }
 
 
@@ -1975,13 +2046,13 @@ class RunConfig:
     # Example:
     #   "alonsaguy/ephys-atlas-models"
     # or an IBL organization repo.
-    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
+    hf_repo_id: Optional[str] = None
 
     # Leave None after running `hf auth login`.
     hf_token: Optional[str] = None
 
-    # Kept for call-site compatibility; unused now that loading goes through load_pretrained.
-    registry_root: Optional[Path] = None
+    # Separate local model registry; not your Git project directory.
+    registry_root: Path = DEFAULT_REGISTRY_ROOT
 
     batch_size_train: int = 1024
     batch_size_eval: int = 1024
@@ -2044,7 +2115,6 @@ def main():
     model = release[
         "model"
     ]
-    model = model.to(cfg.device)   # wrapper loads on CPU; .predict() is the only path that moves it
 
     # ------------------------------------------------------------------
     # Take data/preprocessing identifiers from the release itself.
@@ -2122,9 +2192,7 @@ def main():
             n_gene_pcs=n_gene_pcs,
         ),
         regenerate_context=False,
-        output_dir=release[
-            "context_dir"
-        ],
+        output_dir=release_dir / "context",
     )
 
     # ------------------------------------------------------------------
