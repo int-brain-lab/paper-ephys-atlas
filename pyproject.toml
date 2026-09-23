@@ -17,7 +17,7 @@ dependencies = [
     # only branch carrying the full public surface (region + spatial + unit). The stack is
     # inference-api-1-region -> -2-spatial -> -3-unit; the lower two lack the encoder wrappers
     # paper imports. Repoint to @main once the stack is merged.
-    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git@inference-api-4-probetxf",
+    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git",
 ]
 
 [project.urls]
