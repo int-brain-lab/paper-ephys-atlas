@@ -29,15 +29,15 @@ from ephysatlas.spatial_encoder.utils import (
     get_device,
     region_ids_from_xyz,
 )
-from ephysatlas.spatial_encoder.model import (
-    NeighborInpaintingModel,
-    ProbeSequenceConfidenceTransformer,
-)
-from ephysatlas.spatial_encoder.model_registry import (
-    DEFAULT_REGISTRY_ROOT,
-    EphysAtlasReleaseRegistry,
-    RegistryError,
-    split_manifest_to_builder_format,
+
+# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    VINTAGE,
+    channel_release,
+    check_features,
+    data_dir as DATA_DIR,
+    figures_dir as FIGURES_DIR,
 )
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
@@ -2156,7 +2156,7 @@ def evaluate_heldout_test_set_alignments(
 
 
 # =============================================================================
-# Released model loading (local registry -> Hugging Face fallback)
+# Released model loading (Hugging Face Hub)
 # =============================================================================
 
 def _apply_release_config_to_cfg(cfg, release_config: dict) -> None:
@@ -2172,7 +2172,7 @@ def _apply_release_config_to_cfg(cfg, release_config: dict) -> None:
 
     saved_vintage = str(data_cfg.get("vintage", cfg.vintage))
     if saved_vintage != str(cfg.vintage):
-        raise RegistryError(
+        raise RuntimeError(
             f"Requested vintage={cfg.vintage!r}, but release config contains "
             f"vintage={saved_vintage!r}."
         )
@@ -2191,66 +2191,31 @@ def resolve_alignment_release(
     device: torch.device,
 ):
     """
-    Resolve Figure 6's released channel models.
-
-    Resolution order:
-      1. local Ephys Atlas model registry
-      2. Hugging Face ``hf_repo_id`` at revision/tag ``cfg.vintage``
+    Resolve Supplementary Figure 5's released channel models from the Hugging Face Hub
+    (``hf_repo_id`` at revision/tag ``cfg.vintage``, or a local release directory).
 
     Returns the release artifacts needed to reconstruct the exact preprocessing,
     data split, context PCA volumes, interpolation model, and confidence model.
     """
-    registry = EphysAtlasReleaseRegistry(cfg.registry_root)
+    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=device)
+    check_features(release.features, FEATURE_LIST)
+    if release.conf_model is None:
+        raise FileNotFoundError(f"{release.dir} publishes no confidence model")
 
-    release_dir = registry.resolve_release(
-        cfg.vintage,
-        repo_id=cfg.hf_repo_id,
-        token=cfg.hf_token,
-        require_weights=True,
-    )
-    registry.verify_checksums(cfg.vintage)
-    registry.validate_feature_order(cfg.vintage, FEATURE_LIST)
-
-    release_config = registry.load_config(cfg.vintage)
-    release_features = registry.load_features(cfg.vintage)
-    split_manifest = split_manifest_to_builder_format(
-        registry.load_split(cfg.vintage)
-    )
-    preprocessing_stats = registry.load_channel_preprocessing_stats(cfg.vintage)
-
-    _apply_release_config_to_cfg(cfg, release_config)
-
-    base_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
-    conf_path = release_dir / "models" / "channel" / "confidence_model.pt"
-
-    if not base_path.exists():
-        raise FileNotFoundError(f"Released spatial encoder not found: {base_path}")
-    if not conf_path.exists():
-        raise FileNotFoundError(f"Released confidence model not found: {conf_path}")
-
-    base_ckpt = torch.load(
-        base_path,
-        map_location=device,
-        weights_only=False,
-    )
-    conf_ckpt = torch.load(
-        conf_path,
-        map_location=device,
-        weights_only=False,
-    )
+    _apply_release_config_to_cfg(cfg, release.config)
 
     print(f"[figure 6] resolved release vintage={cfg.vintage}")
-    print(f"[figure 6] release directory: {release_dir}")
+    print(f"[figure 6] release directory: {release.dir}")
 
     return {
-        "registry": registry,
-        "release_dir": release_dir,
-        "features": release_features,
-        "config": release_config,
-        "split_manifest": split_manifest,
-        "preprocessing_stats": preprocessing_stats,
-        "base_ckpt": base_ckpt,
-        "conf_ckpt": conf_ckpt,
+        "release_dir": release.dir,
+        "context_dir": release.context_dir,
+        "features": release.features,
+        "config": release.config,
+        "split_manifest": release.split,
+        "preprocessing_stats": release.stats,
+        "base_model": release.model,
+        "conf_model": release.conf_model,
     }
 
 
@@ -2260,83 +2225,23 @@ def construct_released_models(
     device: torch.device,
 ):
     """
-    Construct both channel-level models directly from checkpoint architecture
-    metadata and frozen preprocessing statistics.
+    The two released channel-level models -- the interpolation model and the probe-confidence
+    model -- built from their checkpoints' architecture records, in eval mode.
     """
-    stats = release["preprocessing_stats"]
-    base_ckpt = release["base_ckpt"]
-    conf_ckpt = release["conf_ckpt"]
-
-    base_arch = base_ckpt.get("architecture", {})
-    required_base = (
-        "f_ctx", "f_ephys", "f_out", "d_model", "nhead", "depth", "drop"
-    )
-    missing = [key for key in required_base if key not in base_arch]
-    if missing:
-        raise RuntimeError(
-            f"Released spatial encoder is missing architecture fields: {missing}"
-        )
-
-    def stat_tensor(name: str) -> torch.Tensor:
-        if name not in stats:
-            raise RuntimeError(
-                f"Release preprocessing/channel_stats.npz is missing {name!r}"
-            )
-        return torch.as_tensor(stats[name], dtype=torch.float32)
-
-    base_model = NeighborInpaintingModel(
-        f_ctx=int(base_arch["f_ctx"]),
-        f_ephys=int(base_arch["f_ephys"]),
-        f_out=int(base_arch["f_out"]),
-        e_mean=stat_tensor("e_mean"),
-        e_std=stat_tensor("e_std"),
-        ctx_mean=stat_tensor("ctx_mean"),
-        ctx_std=stat_tensor("ctx_std"),
-        d_model=int(base_arch["d_model"]),
-        nhead=int(base_arch["nhead"]),
-        depth=int(base_arch["depth"]),
-        drop=float(base_arch["drop"]),
-    ).to(device)
-    base_model.load_state_dict(base_ckpt["model_state"], strict=True)
-    base_model.eval()
-
-    conf_arch = conf_ckpt.get("architecture", {})
-    required_conf = (
-        "f_ctx", "f_e", "d_model", "nhead", "depth", "mlp_ratio", "drop"
-    )
-    missing = [key for key in required_conf if key not in conf_arch]
-    if missing:
-        raise RuntimeError(
-            f"Released confidence model is missing architecture fields: {missing}"
-        )
-
-    conf_model = ProbeSequenceConfidenceTransformer(
-        f_ctx=int(conf_arch["f_ctx"]),
-        f_e=int(conf_arch["f_e"]),
-        d_model=int(conf_arch["d_model"]),
-        nhead=int(conf_arch["nhead"]),
-        depth=int(conf_arch["depth"]),
-        mlp_ratio=float(conf_arch["mlp_ratio"]),
-        drop=float(conf_arch["drop"]),
-    ).to(device)
-    conf_model.load_state_dict(conf_ckpt["model_state"], strict=True)
-    conf_model.eval()
-
-    return base_model, conf_model
+    return release["base_model"].to(device).eval(), release["conf_model"].to(device).eval()
 
 
 @dataclass
 class RunConfig:
-    # Raw/table data cache. Kept separate from the model registry.
-    data_dir: Path = Path("../")
+    # Raw/table data cache, outside the repository.
+    data_dir: Path = DATA_DIR
 
     project: str = "ea_active"
     agg: str = "agg_full"
-    vintage: str = "2026_W26"
+    vintage: str = VINTAGE
 
-    # Released-model registry / Hugging Face interface.
-    registry_root: Path = DEFAULT_REGISTRY_ROOT
-    hf_repo_id: Optional[str] = "AlonSaguy/ephys-atlas-models"
+    # Released model on the Hugging Face Hub (or a local release directory).
+    hf_repo_id: Optional[str] = CHANNEL_MODEL_REPO_ID
     hf_token: Optional[str] = None
 
     # Context / neighborhood defaults. For a released model these are replaced
@@ -3198,15 +3103,13 @@ def main():
     brain_atlas = AllenAtlas()
 
     # ------------------------------------------------------------------
-    # 1. Resolve the exact released Ephys Atlas model. The registry uses
-    #    the local cached release when available and otherwise downloads
-    #    the requested Hugging Face revision/tag.
+    # 1. Resolve the exact released Ephys Atlas model: the requested Hugging
+    #    Face revision/tag, downloaded once into the Hub cache.
     # ------------------------------------------------------------------
     release = resolve_alignment_release(
         cfg=cfg,
         device=device,
     )
-    release_dir = release["release_dir"]
 
     # ------------------------------------------------------------------
     # 2. Load the versioned context atlases saved with that release.
@@ -3218,7 +3121,7 @@ def main():
     ctx_manager = ContextAtlasManager(
         ctx_cfg,
         regenerate_context=False,
-        output_dir=release_dir / "context",
+        output_dir=release["context_dir"],
     )
 
     # ------------------------------------------------------------------
@@ -3332,7 +3235,7 @@ def main():
         model=base_model,
         feature_list=release["features"],
         brain_atlas=brain_atlas,
-        save_path=Path("supp_fig5_misaligned_probe_correction.pdf"),
+        save_path=FIGURES_DIR / "supp_fig5_misaligned_probe_correction.pdf",
         dpi=600,
     )
     print("all done")

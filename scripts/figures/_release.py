@@ -1,21 +1,31 @@
-"""Loader shims that let the paper-figure scripts run on the published models.
+"""Model access for the paper-figure scripts: every model is loaded from the Hugging Face Hub.
 
-The figures were written against the original release registry
-(``ephysatlas.spatial_encoder.model_registry.resolve_release`` for the channel model,
-``figure_unit_common.load_released_unit_model`` for the unit model). These two functions are
-drop-in replacements that return the *same* variables, but sourced through
-:func:`ephysatlas.load_pretrained` -- so a figure body stays byte-for-byte unchanged, and re-running it
-against a newly published model reproduces the same figure with updated numbers.
+The figures were written against a local release registry. These helpers return the same objects
+the figure bodies consume, sourced through :func:`ephysatlas.load_pretrained` -- so re-running a
+figure against a newly published model reproduces it with updated numbers, and nothing is read
+from a hand-staged local directory.
 
-This is model access, not style: nothing here touches how a figure looks.
+This is model access and file locations, not style: nothing here touches how a figure looks.
 """
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
 logger = logging.getLogger(__name__)
+
+# The published interpolation models, and the vintage the figures are made from.
+CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
+UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
+VINTAGE = "2026_W39"
+
+# Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
+data_dir = DATA_DIR
+figures_dir = RESULTS_DIR.joinpath("figures")
+figures_dir.mkdir(parents=True, exist_ok=True)
 
 
 def _held_out_pids(split):
@@ -29,6 +39,8 @@ def _held_out_pids(split):
         return None
     if split.get("test_pids") is not None:
         return frozenset(str(p) for p in split["test_pids"])
+    if split.get("test") is not None:
+        return frozenset(str(p) for p in split["test"])
     return None
 
 
@@ -98,63 +110,120 @@ def check_split_agreement(splits, names=None, on_mismatch="raise"):
     return False
 
 
-def _unit_split_manifest(pids, test_frac=0.2, val_frac=0.2, seed=0):
-    """A deterministic train/val/test split over whole probes.
+def legacy_channel_config(wrapper) -> dict:
+    """The released channel model's settings, in the layout of the original release ``config.json``.
 
-    The original unit code splits on the spatial encoder's authoritative ``split.json``
-    (``{train_pids, validation_pids, test_pids}``). A weights-only unit release ships no split, so
-    for figure reproduction we derive a stable one from the atlas PIDs -- enough for the figures,
-    which only need a valid held-out set to build the voxel-neighbourhood loaders.
+    The figures read ``config["context"]``, ``config["channel_level"]["neighbors"]`` and
+    ``config["data"]``; the published manifest records the same values under its ``config`` block.
     """
-    uniq = sorted({str(p) for p in np.asarray(pids)})
-    rng = np.random.default_rng(seed)
-    rng.shuffle(uniq)
-    n = len(uniq)
-    n_test = max(1, int(round(n * test_frac)))
-    n_val = max(1, int(round(n * val_frac)))
+    config = wrapper.config or {}
+    context = config.get("context") or {}
+    neighbourhood = config.get("neighbourhood") or {}
+    data = config.get("data") or {}
     return {
-        "test_pids": uniq[:n_test],
-        "validation_pids": uniq[n_test : n_test + n_val],
-        "train_pids": uniq[n_test + n_val :],
+        "data": {
+            "project": data.get("project", "ea_active"),
+            "agg": data.get("agg", "agg_full"),
+            "vintage": wrapper.index.get("vintage"),
+        },
+        "context": {
+            "n_cell_pcs": int(context.get("n_cell_pcs", 50)),
+            "n_gene_pcs": int(context.get("n_gene_pcs", 50)),
+        },
+        "channel_level": {
+            "neighbors": {
+                "radius_um": int(neighbourhood.get("radius_um", 500)),
+                "m_max": int(neighbourhood.get("m_max", 8)),
+            },
+            "architecture": dict(config.get("architecture") or {}),
+            "preprocessing": dict(config.get("preprocessing") or {}),
+        },
     }
 
 
-def unit_release(repo_id, vintage=None, *, token=None, device="cpu", cache_dir=None):
-    """Reconstruct the original ``load_released_unit_model`` tuple from a published unit encoder.
+def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=VINTAGE, *, device="cpu"):
+    """Everything the channel-level figures read off a released model.
+
+    Args:
+        repo_id (str): Hub repo id, or a local release directory.
+        vintage (str): Hub tag to pin.
+        device: torch device the models are moved to.
 
     Returns:
-        tuple: ``(cfg, data, model_ae, model_gmm, scaler, standardized, datasets, loaders)`` --
-        the same shape the figures unpack, minus the trailing ``artifacts`` they ignore.
+        SimpleNamespace: ``dir`` (local model directory), ``context_dir`` (where the context volumes
+        live), ``features`` (ordered predicted features), ``config`` (settings, original layout),
+        ``split`` (``train_pids``/``validation_pids``/``test_pids``), ``stats`` (training-data
+        statistics incl. clipping thresholds), ``model`` (the torch encoder, eval mode),
+        ``conf_model`` (the probe-confidence model, or None), ``wrapper`` (the
+        :class:`SpatialEncoder`) and ``predict`` (its ``predict`` method).
     """
     from ephysatlas import load_pretrained
-    from ephysatlas.unit_level_encoder.data import prepare_data
-    from ephysatlas.unit_level_encoder.gmm_models import (
-        make_loaders,
-        make_neighborhood_datasets,
+
+    wrapper = load_pretrained(repo_id, revision=vintage, device=str(device))
+    try:
+        conf_model = wrapper.load_confidence_model()
+    except ValueError as err:
+        # Releases published before the architecture was recorded; only the alignment figures
+        # need this model, and they refuse to run without it.
+        logger.warning(f"confidence model unavailable: {err}")
+        conf_model = None
+    release = SimpleNamespace(
+        dir=wrapper.path_model,
+        context_dir=wrapper.context_dir,
+        features=wrapper.features,
+        config=legacy_channel_config(wrapper),
+        split=wrapper.split(),
+        stats=wrapper.preprocessing_stats(),
+        model=wrapper.model.to(device).eval(),
+        conf_model=None if conf_model is None else conf_model.to(device).eval(),
+        wrapper=wrapper,
+        predict=wrapper.predict,
     )
+    logger.info(f"channel model {repo_id}@{vintage}: {len(release.features)} features, dir {release.dir}")
+    return release
 
-    enc = load_pretrained(repo_id, revision=vintage, device=device)
-    cfg = enc.cfg
-    atlas = enc.atlas_arrays(cache_dir)
-    cfg.waveform_shape = tuple(atlas["waveforms"].shape[1:])
-    cfg.acg_shape = tuple(atlas["acgs"].shape[1:])
 
-    split_manifest = _unit_split_manifest(atlas["pids"])
-    data = prepare_data(
-        atlas["waveforms"], atlas["acgs"], atlas["ctx"], atlas["xyz"], atlas["pids"], cfg,
-        split_manifest=split_manifest,
+def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_dir=None, device=None):
+    """The released unit-level model together with its unit dataset, for the unit-level figures.
+
+    The model comes from the Hugging Face Hub. The recorded unit data are not published with it:
+    they are prepared from the IBL cells aggregates (downloaded under ``data_dir`` on first use,
+    needs ONE credentials) with the release's own context volumes and probe split, and cached in
+    ``prepared_data_dir``, which is re-prepared automatically if it was made for another vintage.
+
+    Returns:
+        UnitModelBundle: model stages, ``data``, joint latents and standardized latents.
+    """
+    from ephysatlas.unit_level_encoder import Config, load_unit_model
+
+    cfg = Config(
+        vintage=vintage,
+        data_dir=Path(data_dir),
+        prepared_data_dir=Path(
+            prepared_data_dir or Path(data_dir).joinpath("unit_level_model_data", "prepared_data")
+        ).expanduser(),
+        output_dir=Path(figures_dir).joinpath("unit_level_model_results"),
     )
-    # Standardised latents, aligned row-for-row with `data` (same atlas arrays, same order).
-    standardized = enc.latents(cache_dir)
-    datasets = make_neighborhood_datasets(data, standardized, cfg)
-    loaders = make_loaders(datasets, cfg)
-    return cfg, data, enc.model_ae, enc.model_gmm, enc.scaler, standardized, datasets, loaders
+    if device is not None:
+        cfg.device = str(device)
+    bundle = load_unit_model(cfg, source="hub", repo_id=repo_id, revision=vintage)
+    logger.info(f"unit model {repo_id}@{vintage}: {len(bundle.data.pids):,} units, dir {bundle.model_root}")
+    return bundle
 
 
-# -- pure atlas helpers, copied verbatim from the original figure_unit_common ---------------
-# (copied rather than imported: figure_unit_common pulls in the unit hf_io publisher, whose
-# spatial_encoder.model_registry dependency is not part of the published package. These
-# helpers are pure, so copying them is safe.)
+def check_features(release_features, expected) -> None:
+    """Fail loudly if a figure's feature list differs from the released model's output order."""
+    if list(release_features) != list(expected):
+        missing = sorted(set(expected) - set(release_features))
+        extra = sorted(set(release_features) - set(expected))
+        raise RuntimeError(
+            "released feature order does not match FEATURE_LIST "
+            f"(missing from release: {missing}; not in FEATURE_LIST: {extra}). Update ibleatools "
+            "or load the release made with this feature list."
+        )
+
+
+# -- pure atlas helpers, shared by the unit-level figures -----------------------------------------
 
 
 def cosmos_ids_for_xyz(brain_atlas, xyz_m):
@@ -176,27 +245,8 @@ def region_id(brain_atlas, acronym: str) -> int:
     return int(brain_atlas.regions.id[hit[0]])
 
 
-def channel_release(repo_id, vintage=None, *, device="cpu"):
-    """Reconstruct the variables the original channel figures read off ``resolve_release``.
-
-    Returns:
-        SimpleNamespace: with ``dir`` (local model directory), ``context_dir`` (where the context
-        volumes live, per the manifest), ``features``, ``config``, ``split``, ``stats``
-        (standardisation buffers), ``model`` (raw torch encoder), ``wrapper`` (the
-        :class:`SpatialEncoder`) and ``predict`` (its ``predict`` method).
-    """
-    from ephys_atlas import model_packaging
-    from ephysatlas import load_pretrained
-
-    wrapper = load_pretrained(repo_id, revision=vintage, device=device)
-    return SimpleNamespace(
-        dir=wrapper.path_model,
-        context_dir=wrapper.context_dir,
-        features=list(wrapper.outputs.get("columns") or []),
-        config=wrapper.config,
-        split=model_packaging.read_split(wrapper.path_model),
-        stats=wrapper.preprocessing_stats(),
-        model=wrapper.model,
-        wrapper=wrapper,
-        predict=wrapper.predict,
-    )
+def figure_path(name) -> Path:
+    """Where a figure (or a figure's side output) named ``name`` is written: under figures_dir."""
+    path = Path(figures_dir).joinpath(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path

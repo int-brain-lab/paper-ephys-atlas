@@ -25,7 +25,10 @@ except ImportError:
 
 # Set this explicitly if auto-discovery does not select the intended script.
 SUPP_FIG2_SCRIPT: Path | None = None
-OUTPUT_DIR = Path("unit_level_model_results/supp_fig2_scale_analysis")
+# Written outside the repository, next to the other figure outputs (see _release.py).
+from _release import figures_dir  # noqa: E402
+
+OUTPUT_DIR = figures_dir / "supp_fig2_scale_analysis"
 
 # Candidate symmetric TEST-observation limits. For example, 5 means Q05-Q95.
 CMAP_TAIL_PERCENTILES = (0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 7.5, 10.0, 15.0, 20.0, 25.0)
@@ -147,18 +150,10 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 def _build_bundle(reference):
     print("[2/7] Loading prepared TEST observations and trained model...")
     fig_cfg = reference.FigureConfig()
-    cfg = reference.Config(
-        repo_id=fig_cfg.repo_id,
-        vintage=fig_cfg.vintage,
+    bundle = reference.unit_release(
+        fig_cfg.repo_id,
+        fig_cfg.vintage,
         prepared_data_dir=fig_cfg.prepared_data_dir,
-    )
-    data = reference._load_or_prepare_unit_data(cfg)
-    bundle = reference.load_unit_model(
-        cfg,
-        source="hub",
-        data=data,
-        token=fig_cfg.token,
-        revision=fig_cfg.revision,
     )
     cfg = bundle.cfg
     cfg.feature_slice_count = int(fig_cfg.feature_count)

@@ -1,9 +1,9 @@
 # Figure 2: Ephys Atlas interpolation summary
-# Updated for the vintage-tagged Hugging Face/local model registry.
+# Loads the vintage-tagged channel model from the Hugging Face Hub.
 #
 # Key changes:
 #   1. Loads the released channel model, PCA volumes, split manifest, feature
-#      ordering, and preprocessing statistics from the model registry.
+#      ordering, and preprocessing statistics from the Hugging Face release.
 #   2. Evaluation uses the exact test PIDs stored with the released vintage.
 #   3. Panel e shows exactly three mean R² points per interpolation method:
 #         green  = AP features
@@ -38,16 +38,22 @@ from ephysatlas.spatial_encoder.utils import (
     ContextAtlasManager,
     LoadInsertionData,
     build_channels_plus_emptyvoxels_with_neighbors,
+    FEATURE_GROUPS,
     FEATURE_LIST,
     get_device,
 )
 from ephysatlas.spatial_encoder.model import (
-    NeighborInpaintingModel,
     evaluate_r2_per_feature,
 )
-from ephysatlas.spatial_encoder.model_registry import (
-    DEFAULT_REGISTRY_ROOT,
-    EphysAtlasReleaseRegistry,
+
+# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    VINTAGE,
+    channel_release,
+    check_features,
+    data_dir as DATA_DIR,
+    figures_dir as FIGURES_DIR,
 )
 
 
@@ -57,59 +63,16 @@ from ephysatlas.spatial_encoder.model_registry import (
 
 # These groups are defined by feature NAME, not array slices. This avoids
 # silently changing the plotted group means if FEATURE_LIST ordering changes.
+# They are the channel-level model's own feature groups (ephysatlas.spatial_encoder.utils):
 #
-# LF = channel-level LF / PSD / CSD / spectral features up to cor_ratio.
-# AP = AP-band RMS and alpha summary features.
-# Spike = spike count and waveform/spike-detection features.
-LF_FEATURES = (
-    "rms_lf",
-    "psd_lfp",
-    "psd_alpha",
-    "psd_beta",
-    "psd_gamma",
-    "psd_delta",
-    "psd_theta",
-    "psd_lfp_csd_diff1",
-    "psd_alpha_csd_diff1",
-    "psd_beta_csd_diff1",
-    "psd_gamma_csd_diff1",
-    "psd_delta_csd_diff1",
-    "psd_theta_csd_diff1",
-    "rms_lf_csd_diff1",
-    "psd_residual_lfp",
-    "psd_residual_alpha",
-    "psd_residual_beta",
-    "psd_residual_gamma",
-    "psd_residual_delta",
-    "psd_residual_theta",
-    "decay_fit_error",
-    "decay_fit_r_squared",
-    "decay_n_peaks",
-    "aperiodic_exponent",
-    "aperiodic_offset",
-    "cor_ratio",
-)
+# LF = channel-level LF / PSD / CSD / residual / aperiodic features and cor_ratio.
+# AP = AP-band RMS, spike-detection amplitude statistics and spike count.
+# Spike = spike waveform-shape features.
+LF_FEATURES = tuple(FEATURE_GROUPS["lf"])
 
-AP_FEATURES = (
-    "rms_ap",
-    "alpha_mean",
-    "alpha_std",
-)
+AP_FEATURES = tuple(FEATURE_GROUPS["ap"])
 
-SPIKE_FEATURES = (
-    "spike_count",
-    "tip_time_secs",
-    "recovery_time_secs",
-    "peak_time_secs",
-    "trough_time_secs",
-    "trough_val",
-    "tip_val",
-    "peak_val",
-    "recovery_slope",
-    "depolarisation_slope",
-    "repolarisation_slope",
-    "polarity",
-)
+SPIKE_FEATURES = tuple(FEATURE_GROUPS["waveform"])
 
 # User-requested panel-e colors:
 GROUP_COLORS = {
@@ -128,96 +91,29 @@ def load_channel_release(
     vintage: str,
     device: torch.device,
     hf_repo_id: Optional[str],
-    registry_root: Path = DEFAULT_REGISTRY_ROOT,
     hf_token: Optional[str] = None,
 ):
     """
-    Resolve and load a released Ephys Atlas channel model.
-
-    Resolution order:
-      1. local registry
-      2. Hugging Face repo at revision=<vintage>
+    Load a released Ephys Atlas channel model from the Hugging Face Hub (``hf_repo_id`` at
+    revision ``vintage``, or a local release directory), verifying checksums and feature order.
 
     Returns a dictionary containing the model plus the frozen release artifacts
     needed to rebuild the exact evaluation data.
     """
-    registry = EphysAtlasReleaseRegistry(registry_root)
-
-    release_dir = registry.resolve_release(
-        vintage,
-        repo_id=hf_repo_id,
-        token=hf_token,
-        require_weights=True,
-    )
-    registry.verify_checksums(vintage)
-    registry.validate_feature_order(vintage, FEATURE_LIST)
-
-    release_features = registry.load_features(vintage)
-    release_config = registry.load_config(vintage)
-    split_manifest = registry.load_split(vintage)
-    preprocessing_stats = registry.load_channel_preprocessing_stats(vintage)
-
-    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
-    checkpoint = torch.load(
-        ckpt_path,
-        map_location=device,
-        weights_only=False,
-    )
-
-    arch = checkpoint.get("architecture", {})
-    required = (
-        "f_ctx",
-        "f_ephys",
-        "f_out",
-        "d_model",
-        "nhead",
-        "depth",
-        "drop",
-    )
-    missing = [name for name in required if name not in arch]
-    if missing:
-        raise RuntimeError(
-            f"Released checkpoint {ckpt_path} is missing architecture fields: {missing}"
-        )
-
-    def stat_tensor(name: str) -> torch.Tensor:
-        if name not in preprocessing_stats:
-            raise RuntimeError(
-                f"Release preprocessing statistics are missing {name!r}."
-            )
-        return torch.as_tensor(
-            preprocessing_stats[name],
-            dtype=torch.float32,
-        )
-
-    model = NeighborInpaintingModel(
-        f_ctx=int(arch["f_ctx"]),
-        f_ephys=int(arch["f_ephys"]),
-        f_out=int(arch["f_out"]),
-        e_mean=stat_tensor("e_mean"),
-        e_std=stat_tensor("e_std"),
-        ctx_mean=stat_tensor("ctx_mean"),
-        ctx_std=stat_tensor("ctx_std"),
-        d_model=int(arch["d_model"]),
-        nhead=int(arch["nhead"]),
-        depth=int(arch["depth"]),
-        drop=float(arch["drop"]),
-    ).to(device)
-
-    model.load_state_dict(checkpoint["model_state"], strict=True)
-    model.eval()
+    release = channel_release(hf_repo_id, vintage, device=device)
+    check_features(release.features, FEATURE_LIST)
 
     print(f"[Figure 2] loaded release vintage={vintage}")
-    print(f"[Figure 2] release directory: {release_dir}")
+    print(f"[Figure 2] release directory: {release.dir}")
 
     return {
-        "registry": registry,
-        "release_dir": release_dir,
-        "features": release_features,
-        "config": release_config,
-        "split_manifest": split_manifest,
-        "preprocessing_stats": preprocessing_stats,
-        "model": model,
+        "release_dir": release.dir,
+        "context_dir": release.context_dir,
+        "features": release.features,
+        "config": release.config,
+        "split_manifest": release.split,
+        "preprocessing_stats": release.stats,
+        "model": release.model,
     }
 
 
@@ -601,11 +497,11 @@ def plot_ephys_atlas_interpolation_summary(
     voxel_size_um=200,
     slice_thickness_um=200,
     observed_slice_thickness_um=200,
-    features=("psd_delta", "rms_ap", "recovery_time_secs"),
+    features=("psd_delta", "rms_ap", "spike_width_secs"),
     feature_titles=(
         r"PSD delta [$\mu V^2$/Hz]",
         "RMS AP [µV]",
-        "Recovery time [s]",
+        "Spike width [s]",
     ),
     feature_scales=None,
     cmap="inferno",
@@ -621,7 +517,7 @@ def plot_ephys_atlas_interpolation_summary(
     feature_scales = feature_scales or {
         "psd_delta": 1.0,
         "rms_ap": 1.0,
-        "recovery_time_secs": 1.0,
+        "spike_width_secs": 1.0,
     }
 
     rng = np.random.default_rng(seed)
@@ -2037,22 +1933,17 @@ def _raw_train_bank(
 
 @dataclass
 class RunConfig:
-    data_dir: Path = Path("../")
+    # Feature tables are downloaded under data_dir, outside the repository.
+    data_dir: Path = DATA_DIR
 
     # Vintage = Hugging Face revision/tag.
-    vintage: str = "2026_W26"
+    vintage: str = VINTAGE
 
-    # Set this to your actual Hugging Face model repository.
-    # Example:
-    #   "alonsaguy/ephys-atlas-models"
-    # or an IBL organization repo.
-    hf_repo_id: Optional[str] = None
+    # Released channel-level model on the Hugging Face Hub (or a local release directory).
+    hf_repo_id: Optional[str] = CHANNEL_MODEL_REPO_ID
 
     # Leave None after running `hf auth login`.
     hf_token: Optional[str] = None
-
-    # Separate local model registry; not your Git project directory.
-    registry_root: Path = DEFAULT_REGISTRY_ROOT
 
     batch_size_train: int = 1024
     batch_size_eval: int = 1024
@@ -2062,14 +1953,10 @@ class RunConfig:
 
     coord_um: int = -1200
 
-    # Per-feature R² values for ALL interpolation/baseline methods.
-    ablation_scores_csv: Path = Path(
-        "interpolation_model_ablation_scores.csv"
-    )
+    # Per-feature R² values for ALL interpolation/baseline methods, written by supp_fig1.py.
+    ablation_scores_csv: Path = FIGURES_DIR / "interpolation_model_ablation_scores.csv"
 
-    save_path: Path = Path(
-        "figure2_ephys_atlas_interpolation.pdf"
-    )
+    save_path: Path = FIGURES_DIR / "figure2_ephys_atlas_interpolation.pdf"
 
 
 def main():
@@ -2093,13 +1980,9 @@ def main():
         vintage=cfg.vintage,
         device=cfg.device,
         hf_repo_id=cfg.hf_repo_id,
-        registry_root=cfg.registry_root,
         hf_token=cfg.hf_token,
     )
 
-    release_dir = release[
-        "release_dir"
-    ]
     release_config = release[
         "config"
     ]
@@ -2128,6 +2011,9 @@ def main():
         {},
     )
     neighbors_cfg = release_config.get(
+        "channel_level",
+        {},
+    ).get(
         "neighbors",
         {},
     )
@@ -2192,7 +2078,7 @@ def main():
             n_gene_pcs=n_gene_pcs,
         ),
         regenerate_context=False,
-        output_dir=release_dir / "context",
+        output_dir=release["context_dir"],
     )
 
     # ------------------------------------------------------------------
@@ -2263,7 +2149,7 @@ def main():
 
     if int(model.e_mean.numel()) != len(feature_list):
         raise RuntimeError(
-            "Loaded model output dimensionality does not match features.json."
+            "Loaded model output dimensionality does not match the released feature list."
         )
 
     # ------------------------------------------------------------------

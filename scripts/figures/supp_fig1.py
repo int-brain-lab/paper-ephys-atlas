@@ -1,16 +1,16 @@
 """Supplementary Figure 1 and held-out interpolation ablation scores.
 
-Outputs
+Outputs (under the figures directory, outside the repository; see _release.py)
 -------
 interpolation_model_ablation_scores.csv
 supplementary_figure1_interpolation_ablation_coronal.pdf
 supplementary_figure1_interpolation_ablation_sagittal.pdf
-<model-registry>/ephys-atlas-models/ablation_checkpoints/<vintage>/
+<results-dir>/ablation_checkpoints/<vintage>/
     SE_model_merfish_only_bilateral.pt
     SE_model_agea_only_bilateral.pt
 
-The combined MERFISH + AGEA interpolation model is loaded from the canonical
-Hugging Face/local registry release at revision=<vintage>.
+The combined MERFISH + AGEA interpolation model is loaded from its Hugging Face
+release at revision=<vintage>.
 
 All classical baselines are fitted only on training probes. All scores are
 computed only on held-out test probes.
@@ -36,11 +36,16 @@ from ephysatlas.spatial_encoder.utils import (
     region_ids_from_xyz,
 )
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid
-from ephysatlas.spatial_encoder.model_registry import (
-    DEFAULT_REGISTRY_ROOT,
-    EphysAtlasReleaseRegistry,
-    RegistryError,
-    split_manifest_to_builder_format,
+from ephys_atlas.paths import RESULTS_DIR
+
+# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    VINTAGE,
+    channel_release,
+    check_features,
+    data_dir as DATA_DIR,
+    figures_dir as FIGURES_DIR,
 )
 from figure2 import _safe_percentile_limits, _to_um, _panel_label
 
@@ -53,28 +58,26 @@ METHODS = [
     "Interpolation: AGEA only",
     "Interpolation: MERFISH + AGEA",
 ]
-DISPLAY_FEATURES = ("psd_delta", "rms_ap", "peak_val")
-DISPLAY_TITLES = (r"PSD delta [$\mu V^2$/Hz]", "RMS AP [µV]", "Peak value [µV]")
+DISPLAY_FEATURES = ("psd_delta", "rms_ap", "peak_to_trough_ratio_log")
+DISPLAY_TITLES = (r"PSD delta [$\mu V^2$/Hz]", "RMS AP [µV]", "Peak-to-trough ratio (log)")
 
 
 @dataclass
 class Config:
-    data_dir: Path = Path("../")
+    # Feature tables are downloaded under data_dir, outside the repository.
+    data_dir: Path = DATA_DIR
 
     project: str = "ea_active"
     agg: str = "agg_full"
-    vintage: str = "2026_W26"
+    vintage: str = VINTAGE
 
-    # Hugging Face / local release registry.
-    registry_root: Path = DEFAULT_REGISTRY_ROOT
-    hf_repo_id: str | None = "AlonSaguy/ephys-atlas-models"
+    # Released channel-level model on the Hugging Face Hub (or a local release directory).
+    hf_repo_id: str | None = CHANNEL_MODEL_REPO_ID
     hf_token: str | None = None
 
     # Ablation checkpoints are deliberately NOT stored in the release bundle.
     # They are supplementary-analysis artifacts rather than released models.
-    ablation_checkpoint_root: Path = (
-        DEFAULT_REGISTRY_ROOT / "ephys-atlas-models" / "ablation_checkpoints"
-    )
+    ablation_checkpoint_root: Path = RESULTS_DIR / "ablation_checkpoints"
 
     n_cell_pcs: int = 50
     n_gene_pcs: int = 50
@@ -105,17 +108,18 @@ class Config:
     device: torch.device = get_device()
 
     # MERFISH-only / AGEA-only models are supplementary ablations.
-    # The combined model is ALWAYS loaded from the released HF/local registry.
+    # The combined model is ALWAYS loaded from its Hugging Face release.
     force_retrain_ablation_models: bool = False
     train_merfish_only_model: bool = True
     train_agea_only_model: bool = True
 
-    scores_csv: Path = Path("interpolation_model_ablation_scores.csv")
-    coronal_figure_path: Path = Path(
-        "supplementary_figure1_interpolation_ablation_coronal.pdf"
+    # Read by figure2.py.
+    scores_csv: Path = FIGURES_DIR / "interpolation_model_ablation_scores.csv"
+    coronal_figure_path: Path = (
+        FIGURES_DIR / "supplementary_figure1_interpolation_ablation_coronal.pdf"
     )
-    sagittal_figure_path: Path = Path(
-        "supplementary_figure1_interpolation_ablation_sagittal.pdf"
+    sagittal_figure_path: Path = (
+        FIGURES_DIR / "supplementary_figure1_interpolation_ablation_sagittal.pdf"
     )
 
 
@@ -384,45 +388,13 @@ def build_base_model(cfg, f_ctx, f_e, e_mean_t, e_std_t, ctx_mean, ctx_std):
 
 def _resolve_verified_release(cfg):
     """
-    Resolve the requested vintage from the local registry or Hugging Face.
+    Resolve the requested vintage from the Hugging Face Hub (checksums verified on download).
 
-    If a stale/corrupted local copy exists, force-refresh it once from HF.
+    Returns the release, its local directory, its settings, split and training statistics.
     """
-    registry = EphysAtlasReleaseRegistry(cfg.registry_root)
-
-    release_dir = registry.resolve_release(
-        cfg.vintage,
-        repo_id=cfg.hf_repo_id,
-        token=cfg.hf_token,
-        require_weights=True,
-    )
-
-    try:
-        registry.verify_checksums(cfg.vintage)
-    except RegistryError:
-        if not cfg.hf_repo_id:
-            raise
-        print(
-            f"[registry] local {cfg.vintage} failed checksum verification; "
-            "refreshing from Hugging Face."
-        )
-        release_dir = registry.download_release_from_hf(
-            cfg.vintage,
-            repo_id=cfg.hf_repo_id,
-            token=cfg.hf_token,
-            force=True,
-        )
-        registry.verify_checksums(cfg.vintage)
-
-    registry.validate_feature_order(cfg.vintage, FEATURE_LIST)
-
-    return (
-        registry,
-        release_dir,
-        registry.load_config(cfg.vintage),
-        split_manifest_to_builder_format(registry.load_split(cfg.vintage)),
-        registry.load_channel_preprocessing_stats(cfg.vintage),
-    )
+    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=cfg.device)
+    check_features(release.features, FEATURE_LIST)
+    return release, release.dir, release.config, release.split, release.stats
 
 
 def _apply_release_settings(cfg, release_config):
@@ -434,7 +406,7 @@ def _apply_release_settings(cfg, release_config):
 
     saved_vintage = str(data_cfg.get("vintage", cfg.vintage))
     if saved_vintage != cfg.vintage:
-        raise RegistryError(
+        raise RuntimeError(
             f"Requested vintage={cfg.vintage}, release contains {saved_vintage}."
         )
 
@@ -452,43 +424,14 @@ def load_released_combined_model(
     preprocessing_stats,
     device,
 ):
-    """Load the exact released MERFISH+AGEA spatial encoder."""
-    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    """Load the exact released MERFISH+AGEA spatial encoder from its release directory."""
+    from ephysatlas import load_pretrained
 
-    arch = ckpt.get("architecture", {})
-    required = ("f_ctx", "f_ephys", "f_out", "d_model", "nhead", "depth", "drop")
-    missing = [key for key in required if key not in arch]
-    if missing:
-        raise RuntimeError(
-            f"Released checkpoint is missing architecture fields: {missing}"
-        )
-
-    def stat(name):
-        if name not in preprocessing_stats:
-            raise RuntimeError(
-                f"Released preprocessing statistics are missing {name!r}."
-            )
-        return torch.as_tensor(preprocessing_stats[name], dtype=torch.float32)
-
-    model = NeighborInpaintingModel(
-        f_ctx=int(arch["f_ctx"]),
-        f_ephys=int(arch["f_ephys"]),
-        f_out=int(arch["f_out"]),
-        e_mean=stat("e_mean"),
-        e_std=stat("e_std"),
-        ctx_mean=stat("ctx_mean"),
-        ctx_std=stat("ctx_std"),
-        d_model=int(arch["d_model"]),
-        nhead=int(arch["nhead"]),
-        depth=int(arch["depth"]),
-        drop=float(arch["drop"]),
-    ).to(device)
-
-    model.load_state_dict(ckpt["model_state"], strict=True)
-    model.eval()
-
-    print(f"[model] loaded released combined model: {ckpt_path}")
+    model = load_pretrained(release_dir, device=str(device)).model.to(device).eval()
+    for name in ("e_mean", "e_std"):
+        if not np.allclose(getattr(model, name).detach().cpu().numpy(), preprocessing_stats[name]):
+            raise RuntimeError(f"released {name} disagrees with the model's own buffer")
+    print(f"[model] loaded released combined model: {release_dir}")
     return model
 
 
@@ -1047,7 +990,7 @@ def main():
     # Resolve the canonical combined model release.
     # ================================================================
     (
-        registry,
+        release,
         release_dir,
         release_config,
         split_manifest,
@@ -1056,8 +999,8 @@ def main():
 
     _apply_release_settings(cfg, release_config)
 
-    print(f"[registry] release: {release_dir}")
-    print(f"[registry] vintage: {cfg.vintage}")
+    print(f"[release] release: {release_dir}")
+    print(f"[release] vintage: {cfg.vintage}")
 
     released_combined = load_released_combined_model(
         release_dir=release_dir,
@@ -1074,7 +1017,7 @@ def main():
             n_gene_pcs=cfg.n_gene_pcs,
         ),
         regenerate_context=False,
-        output_dir=release_dir / "context",
+        output_dir=release.context_dir,
     )
 
     # The supplementary ablations intentionally average homologous

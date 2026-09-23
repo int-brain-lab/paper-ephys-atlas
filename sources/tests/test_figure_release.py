@@ -9,8 +9,8 @@ import sys
 import unittest
 from pathlib import Path
 
-# sources/figures/ is not a package; the figure scripts import their shim as a sibling by directory.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1].joinpath("figures")))
+# scripts/figures/ is not a package; the figure scripts import their helpers as siblings by directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2].joinpath("scripts", "figures")))
 
 from _release import check_split_agreement  # noqa: E402
 

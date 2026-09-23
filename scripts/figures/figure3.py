@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
@@ -16,29 +15,25 @@ from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
 from iblatlas.regions import BrainRegions
 
-from ephysatlas.unit_level_encoder import Config, load_unit_model, prepare_unit_data
-from ephysatlas.unit_level_encoder.data import load_prepared_data
 from ephysatlas.unit_level_encoder.gmm_models import sample_conditional
-from ephysatlas.unit_level_encoder.unit_level_vis import get_model_space_waveform_features
 
+# The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
+# the shared figure helpers (sibling modules of this script).
+from _release import UNIT_MODEL_REPO_ID, VINTAGE, data_dir, figures_dir, unit_release
+from unit_level_vis import get_model_space_waveform_features
 
-# Resolve paths from this file rather than from the current working directory.
-# figure3.py lives in <repo>/examples/figures/.
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PREPARED_DATA_DIR = REPO_ROOT / "unit_level_model_data" / "prepared_data"
-DEFAULT_CACHE_DIR = REPO_ROOT / "unit_level_model_results" / "figure_cache"
+DEFAULT_PREPARED_DATA_DIR = data_dir / "unit_level_model_data" / "prepared_data"
+DEFAULT_CACHE_DIR = figures_dir / "figure_cache"
 
 
 @dataclass
 class FigureConfig:
-    repo_id: str = "AlonSaguy/ephys-atlas-models"
-    vintage: str = "2026_W26"
-    revision: str = "main"
-    token: Optional[str] = None
+    repo_id: str = UNIT_MODEL_REPO_ID
+    vintage: str = VINTAGE
     prepared_data_dir: Path = DEFAULT_PREPARED_DATA_DIR
     cache_dir: Path = DEFAULT_CACHE_DIR
     recompute_cache: bool = False
-    save_path: Path = Path("figure3_unit_level_atlas.pdf")
+    save_path: Path = figures_dir / "figure3_unit_level_atlas.pdf"
     dpi: int = 600
     seed: int = 0
 
@@ -58,7 +53,7 @@ class FigureConfig:
     panel_d_samples_per_unit: int = 4
     # TEMPORARY diagnostics; the peak-time quantization issue is now understood.
     run_diagnostics: bool = False
-    diagnostics_dir: Path = Path("unit_level_model_results/figure3_diagnostics")
+    diagnostics_dir: Path = figures_dir / "figure3_diagnostics"
 
 
 def cosmos_ids_for_xyz(ba, xyz_m):
@@ -1423,159 +1418,12 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
 
 
 
-_REQUIRED_PREPARED_FILES = (
-    "waveforms.npy",
-    "acgs.npy",
-    "stpc.npy",
-    "ctx.npy",
-    "xyz.npy",
-    "pids.npy",
-    "cosmos.npy",
-    "allen.npy",
-    "waveform_features.npy",
-    "waveform_feature_names.json",
-)
-
-
-def _is_complete_prepared_dir(path: Path) -> bool:
-    """Return True only for a complete prepared unit-level dataset."""
-    path = Path(path)
-    return path.is_dir() and all((path / name).exists() for name in _REQUIRED_PREPARED_FILES)
-
-
-def _find_existing_prepared_data_dir(configured_path: Path) -> Path | None:
-    """Find an existing prepared-data directory without rebuilding anything.
-
-    Older runs used paths relative to the current working directory, whereas
-    newer runs use a repository-root-relative path.  Figure generation accepts
-    either layout and prefers the explicitly configured path when it is valid.
-    """
-    configured_path = Path(configured_path).expanduser()
-
-    this_file = Path(__file__).resolve()
-    figure_dir = this_file.parent
-    repo_root = this_file.parents[2]
-    cwd = Path.cwd().resolve()
-
-    candidates = [
-        configured_path,
-        cwd / "unit_level_model_data" / "prepared_data",
-        figure_dir / "unit_level_model_data" / "prepared_data",
-        repo_root / "unit_level_model_data" / "prepared_data",
-        repo_root / "examples" / "unit_level_model_data" / "prepared_data",
-        repo_root / "examples" / "figures" / "unit_level_model_data" / "prepared_data",
-    ]
-
-    # The configured path may itself be relative to several historical roots.
-    if not configured_path.is_absolute():
-        candidates.extend(
-            [
-                cwd / configured_path,
-                figure_dir / configured_path,
-                repo_root / configured_path,
-            ]
-        )
-
-    seen = set()
-    for candidate in candidates:
-        try:
-            candidate = candidate.resolve()
-        except OSError:
-            continue
-        if candidate in seen:
-            continue
-        seen.add(candidate)
-        if _is_complete_prepared_dir(candidate):
-            return candidate
-
-    # Last-resort bounded search.  This only inspects directory names/files;
-    # it does not read the large arrays.  Searching the repo parent is useful
-    # when an earlier run was made from a sibling ibleatools checkout.
-    search_roots = [repo_root, cwd]
-    try:
-        search_roots.append(repo_root.parent)
-    except Exception:
-        pass
-
-    for root in search_roots:
-        root = Path(root)
-        if not root.exists():
-            continue
-        try:
-            for waveforms_path in root.glob("**/unit_level_model_data/prepared_data/waveforms.npy"):
-                candidate = waveforms_path.parent
-                if _is_complete_prepared_dir(candidate):
-                    return candidate.resolve()
-        except (OSError, PermissionError):
-            continue
-
-    return None
-
-
-def _load_or_prepare_unit_data(cfg, *, allow_prepare_if_missing: bool = True):
-    """Reuse prepared unit arrays whenever possible.
-
-    This is intentionally different from blindly calling ``prepare_unit_data``:
-    first we search all historical/current cache locations.  Only when no
-    complete prepared dataset exists do we optionally run preparation once.
-    """
-    existing = _find_existing_prepared_data_dir(cfg.prepared_data_dir)
-
-    if existing is not None:
-        cfg.prepared_data_dir = existing
-        if hasattr(cfg, "prepare_data_if_missing"):
-            cfg.prepare_data_if_missing = False
-        if hasattr(cfg, "force_reprepare_data"):
-            cfg.force_reprepare_data = False
-
-        print(f"[unit figures] reusing prepared unit data: {existing}")
-        return load_prepared_data(existing, cfg)
-
-    if not allow_prepare_if_missing:
-        raise FileNotFoundError(
-            "Could not find a complete prepared unit-level dataset. "
-            "Set FigureConfig.prepared_data_dir to the directory containing "
-            "waveforms.npy, acgs.npy, stpc.npy, ctx.npy, xyz.npy, pids.npy, "
-            "cosmos.npy, allen.npy, waveform_features.npy and "
-            "waveform_feature_names.json."
-        )
-
-    # No usable cache exists.  Prepare once at the repository-root location so
-    # subsequent figure runs are fast and independent of PyCharm's cwd.
-    repo_root = Path(__file__).resolve().parents[2]
-    target = repo_root / "unit_level_model_data" / "prepared_data"
-    target.mkdir(parents=True, exist_ok=True)
-
-    cfg.prepared_data_dir = target
-    if hasattr(cfg, "force_reprepare_data"):
-        cfg.force_reprepare_data = False
-    if hasattr(cfg, "prepare_data_if_missing"):
-        cfg.prepare_data_if_missing = True
-
-    print(
-        "[unit figures] no complete prepared-data cache was found.\n"
-        f"[unit figures] preparing it once at: {target}\n"
-        "[unit figures] later figure runs will reuse this cache."
-    )
-    return prepare_unit_data(cfg)
-
-
 def make_figure3(fig_cfg=FigureConfig()):
     figure_style()
-    cfg = Config(
-        repo_id=fig_cfg.repo_id,
-        vintage=fig_cfg.vintage,
-        prepared_data_dir=Path(fig_cfg.prepared_data_dir).expanduser().resolve(),
-        prepare_data_if_missing=False,
-        force_reprepare_data=False,
-    )
-    data = _load_or_prepare_unit_data(cfg)
-    bundle = load_unit_model(
-        cfg,
-        source="hub",
-        data=data,
-        token=fig_cfg.token,
-        revision=fig_cfg.revision,
+    bundle = unit_release(
+        fig_cfg.repo_id,
+        fig_cfg.vintage,
+        prepared_data_dir=fig_cfg.prepared_data_dir,
     )
     cfg = bundle.cfg
     data = bundle.data

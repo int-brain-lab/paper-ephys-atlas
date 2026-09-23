@@ -17,10 +17,14 @@ from iblatlas.regions import BrainRegions
 
 import ephysatlas.data
 
-from ephysatlas.spatial_encoder.model import NeighborInpaintingModel
-from ephysatlas.spatial_encoder.model_registry import (
-    DEFAULT_REGISTRY_ROOT,
-    EphysAtlasReleaseRegistry,
+# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    VINTAGE,
+    channel_release,
+    check_features,
+    data_dir as DATA_DIR,
+    figures_dir as FIGURES_DIR,
 )
 from ephysatlas.spatial_encoder.utils import (
     FEATURE_LIST,
@@ -39,15 +43,11 @@ def load_channel_interpolation_model_from_registry(
     vintage: str,
     device: torch.device,
     hf_repo_id: Optional[str],
-    registry_root: Path = DEFAULT_REGISTRY_ROOT,
     hf_token: Optional[str] = None,
 ):
     """
-    Load the released channel-level interpolation model for a data vintage.
-
-    Resolution order:
-      1. local Ephys Atlas release registry
-      2. Hugging Face repo at revision=<vintage>
+    Load the released channel-level interpolation model for a data vintage from the Hugging Face
+    Hub (``hf_repo_id`` at revision ``vintage``), verifying its checksums and feature order.
 
     Returns
     -------
@@ -56,55 +56,12 @@ def load_channel_interpolation_model_from_registry(
     release_features : list[str]
     release_config : dict
     """
-    registry = EphysAtlasReleaseRegistry(registry_root)
-
-    release_dir = registry.resolve_release(
-        vintage,
-        repo_id=hf_repo_id,
-        token=hf_token,
-        require_weights=True,
-    )
-    registry.verify_checksums(vintage)
-
-    release_features = registry.load_features(vintage)
-    registry.validate_feature_order(vintage, FEATURE_LIST)
-    release_config = registry.load_config(vintage)
-    stats = registry.load_channel_preprocessing_stats(vintage)
-
-    ckpt_path = release_dir / "models" / "channel" / "spatial_encoder.pt"
-    ckpt = torch.load(ckpt_path, map_location=device)
-
-    arch = ckpt.get("architecture", {})
-    required_arch = ["f_ctx", "f_ephys", "f_out", "d_model", "nhead", "depth", "drop"]
-    missing = [key for key in required_arch if key not in arch]
-    if missing:
-        raise RuntimeError(
-            f"Released spatial encoder is missing architecture fields: {missing}"
-        )
-
-    def _stat_tensor(name: str) -> torch.Tensor:
-        if name not in stats:
-            raise RuntimeError(
-                f"Release preprocessing/channel_stats.npz is missing {name!r}"
-            )
-        return torch.as_tensor(stats[name], dtype=torch.float32)
-
-    model = NeighborInpaintingModel(
-        f_ctx=int(arch["f_ctx"]),
-        f_ephys=int(arch["f_ephys"]),
-        f_out=int(arch["f_out"]),
-        e_mean=_stat_tensor("e_mean"),
-        e_std=_stat_tensor("e_std"),
-        ctx_mean=_stat_tensor("ctx_mean"),
-        ctx_std=_stat_tensor("ctx_std"),
-        d_model=int(arch["d_model"]),
-        nhead=int(arch["nhead"]),
-        depth=int(arch["depth"]),
-        drop=float(arch["drop"]),
-    ).to(device)
-
-    model.load_state_dict(ckpt["model_state"], strict=True)
-    model.eval()
+    release = channel_release(hf_repo_id, vintage, device=device)
+    check_features(release.features, FEATURE_LIST)
+    model = release.model
+    release_dir = release.dir
+    release_features = release.features
+    release_config = release.config
 
     print(f"[figure 1] loaded channel model vintage={vintage}")
     print(f"[figure 1] release directory: {release_dir}")
@@ -334,8 +291,8 @@ PANEL_C_FEATURE_GROUPS = {
         "alpha_std",
     ],
     "Spike waveform features": [
-        "peak_val",
-        "peak_time_secs",
+        "spike_width_secs",
+        "peak_to_trough_ratio_log",
     ],
 }
 
@@ -346,8 +303,8 @@ DISPLAY_FEATURE_NAMES = {
     "rms_ap": "Root mean square\\naction potential",
     "alpha_mean": "Mean spike\\nmagnitude",
     "alpha_std": "Spike magnitude\\nSD",
-    "peak_val": "Peak value",
-    "peak_time_secs": "Peak time",
+    "spike_width_secs": "Spike width",
+    "peak_to_trough_ratio_log": "Peak-to-trough\\nratio (log)",
 }
 
 
@@ -1760,16 +1717,14 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
 
 @dataclass
 class RunConfig:
-    # Data used for panels a-c.
-    data_dir: Path = Path("../")
+    # Data used for panels a-c (downloaded under data_dir, outside the repository).
+    data_dir: Path = DATA_DIR
     project: str = "ea_active"
     agg: str = "agg_full"
-    vintage: str = "2026_W26"
+    vintage: str = VINTAGE
 
-    # Model registry / Hugging Face.
-    registry_root: Path = DEFAULT_REGISTRY_ROOT
-
-    hf_repo_id: Optional[str] = "AlonSaguy/ephys-atlas-models"
+    # Released channel-level model on the Hugging Face Hub (or a local release directory).
+    hf_repo_id: Optional[str] = CHANNEL_MODEL_REPO_ID
 
     hf_token: Optional[str] = None
 
@@ -1778,14 +1733,14 @@ class RunConfig:
     # Figure 1 now downloads/reads the same cell aggregates used by the
     # unit-level encoder preparation code and builds its own cosmos.npy/pids.npy
     # cache. Large waveform/ACG files are not needed for this figure.
-    unit_data_root: Path = Path("../")
+    unit_data_root: Path = DATA_DIR
     unit_project: str = UNIT_PROJECT_DEFAULT
-    unit_cache_dir: Path = Path("./figure1_unit_metadata")
+    unit_cache_dir: Path = FIGURES_DIR / "figure1_unit_metadata"
     download_unit_data: bool = True
     overwrite_unit_cache: bool = False
     one_base_url: str = "https://alyx.internationalbrainlab.org"
 
-    output_path: Path = Path("figure1_dataset_summary_cosmos_features_ibl_style.pdf")
+    output_path: Path = FIGURES_DIR / "figure1_dataset_summary_cosmos_features_ibl_style.pdf"
 
     device: torch.device = get_device()
     seed: int = 0
@@ -1801,7 +1756,7 @@ def main():
     print(f"Using device: {cfg.device}")
 
     # ------------------------------------------------------------------
-    # Load the interpolation model from the new release registry.
+    # Load the released interpolation model from the Hugging Face Hub.
     # This also validates the saved feature ordering against FEATURE_LIST.
     # ------------------------------------------------------------------
     base_model, release_dir, release_features, release_config = (
@@ -1809,7 +1764,6 @@ def main():
             vintage=cfg.vintage,
             device=cfg.device,
             hf_repo_id=cfg.hf_repo_id,
-            registry_root=cfg.registry_root,
             hf_token=cfg.hf_token,
         )
     )

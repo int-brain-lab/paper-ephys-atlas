@@ -14,9 +14,14 @@ from iblatlas.plots import plot_points_on_slice
 from iblatlas.regions import BrainRegions
 from sklearn.neighbors import KernelDensity
 
-from .data import infer_training_hemisphere_sign, mirror_xyz_to_hemisphere
-from .gmm_models import posterior_mean_for_context, sample_conditional, sample_conditional_for_context
-from .waveform_features import extract_generated_waveform_features
+from ephysatlas.unit_level_encoder.data import infer_training_hemisphere_sign, mirror_xyz_to_hemisphere
+from ephysatlas.unit_level_encoder.gmm_models import (
+    posterior_mean_for_context,
+    sample_conditional,
+    sample_conditional_for_context,
+)
+from ephysatlas.unit_level_encoder.knn_decoder import component_feature_expectations
+from ephysatlas.unit_level_encoder.waveform_features import extract_generated_waveform_features
 
 
 def _region_names(ids):
@@ -513,22 +518,17 @@ def _gmm_component_feature_expectations(ae, scaler, gmm, cfg, seed):
 
 
 def _gmm_component_knn_feature_expectations(gmm, empirical_decoder, cfg, seed):
-    """Stable E[real TRAIN waveform feature | GMM component] for kNN decoding."""
-    n = max(1, int(getattr(cfg, "feature_slice_component_mc_samples", 128)))
-    rng = np.random.default_rng(int(seed))
-    draws = []
-    for k in range(gmm.n_components):
-        if gmm.covariance_type == "full":
-            z = rng.multivariate_normal(gmm.means_[k], gmm.covariances_[k], size=n)
-        elif gmm.covariance_type == "diag":
-            eps = rng.normal(size=(n, gmm.means_.shape[1]))
-            z = gmm.means_[k][None, :] + eps * np.sqrt(gmm.covariances_[k])[None, :]
-        else:
-            raise ValueError(gmm.covariance_type)
-        draws.append(np.asarray(z, np.float32))
-    z = np.concatenate(draws, axis=0)
-    feat = empirical_decoder.expected_features(z)
-    return feat.reshape(gmm.n_components, n, -1).mean(axis=1).astype(np.float32)
+    """Stable E[real TRAIN waveform feature | GMM component] for kNN decoding.
+
+    The same computation that produces a release's ``component_feature_expectations.npz`` (and
+    so ``UnitEncoder.predict``), with the figure's own seed.
+    """
+    return component_feature_expectations(
+        gmm,
+        empirical_decoder,
+        n_samples=int(getattr(cfg, "feature_slice_component_mc_samples", 128)),
+        seed=int(seed),
+    )
 
 
 def _regional_feature_expectations(ae, scaler, baseline, region_ids, cfg, seed):

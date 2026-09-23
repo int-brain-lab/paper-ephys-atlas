@@ -1,4 +1,3 @@
-from one.api import ONE
 from pathlib import Path
 from dataclasses import dataclass
 import torch
@@ -25,11 +24,15 @@ from ephysatlas.spatial_encoder.utils import (
     get_device,
     region_ids_from_xyz,
 )
-from ephysatlas.spatial_encoder.model import (
-    NeighborInpaintingModel,
-    ProbeConfidenceTrainConfig,
-    evaluate_r2_per_feature,
-    ProbeSequenceConfidenceTransformer,
+
+# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    VINTAGE,
+    channel_release,
+    check_features,
+    data_dir as DATA_DIR,
+    figures_dir as FIGURES_DIR,
 )
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
@@ -2091,39 +2094,24 @@ def plot_auto_alignment_supplementary_figure(
 
 @dataclass
 class RunConfig:
-    data_dir: Path = Path("../")
-    model_base_dir: Path = Path("../")
+    # Feature tables are downloaded under data_dir, outside the repository.
+    data_dir: Path = DATA_DIR
 
     project: str = "ea_active"
     agg: str = "agg_full"
-    vintage: str = "2026_W26"
+    vintage: str = VINTAGE
 
-    train_models: bool = False
-    n_cell_pcs: int = 50
-    n_gene_pcs: int = 50
+    # Released channel-level model on the Hugging Face Hub (or a local release directory).
+    hf_repo_id: Optional[str] = CHANNEL_MODEL_REPO_ID
 
-    radius_um: int = 500
-    m_max: int = 8
     batch_size_train: int = 1024
     batch_size_eval: int = 1024
 
-    d_model: int = 128
-    nhead: int = 8
-    depth: int = 2
-    drop: float = 0.15
-    epochs: int = 50
-    lr: float = 1e-4
-    weight_decay: float = 1e-2
-    lambda_ctr: float = 0.1
-    pos_radius_um: int = 500
-    patience: int = 5
-
-    conf_epochs: int = 50
-    conf_batch_size: int = 16
-    conf_samples_per_probe: int = 8
-
     device: torch.device = get_device()
     seed: int = 0
+
+    save_path: Path = FIGURES_DIR / "supp_figure4_cost_matrix_construction.pdf"
+
 
 def build_neighbor_handles(train_loader) -> dict:
     """Extract the train-neighbor bank from the DataLoader collate function."""
@@ -2135,29 +2123,34 @@ def build_neighbor_handles(train_loader) -> dict:
         "nn_bank": collate.nn,
     }
 
+
 def main():
-    cfg = RunConfig(train_models=False)
+    cfg = RunConfig()
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
-
-    cfg.model_base_dir.mkdir(parents=True, exist_ok=True)
-    (cfg.model_base_dir / f"encoding_models/{cfg.vintage}").mkdir(parents=True, exist_ok=True)
 
     device = cfg.device
     print(f"Using device: {device}")
 
-    one = ONE()
-
-    if not cfg.train_models:
-        from ephysatlas.regionclassifier import download_model
-        model_path = download_model(cfg.model_base_dir, f"encoding_models/{cfg.vintage}", one=one)
+    # ------------------------- released models -------------------------
+    # The release fixes the context volumes, the probe split, the preprocessing statistics and
+    # both models (interpolation + probe confidence).
+    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=device)
+    check_features(release.features, FEATURE_LIST)
+    context_cfg = release.config["context"]
+    neighbors_cfg = release.config["channel_level"]["neighbors"]
+    radius_um = int(neighbors_cfg["radius_um"])
+    m_max = int(neighbors_cfg["m_max"])
 
     # ------------------------- data/context -------------------------
-    ctx_cfg = AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs)
+    ctx_cfg = AtlasPCAConfig(
+        n_cell_pcs=int(context_cfg["n_cell_pcs"]),
+        n_gene_pcs=int(context_cfg["n_gene_pcs"]),
+    )
     ctx_manager = ContextAtlasManager(
         ctx_cfg,
-        regenerate_context=cfg.train_models,
-        output_dir=cfg.model_base_dir / f"encoding_models/{cfg.vintage}",
+        regenerate_context=False,
+        output_dir=release.context_dir,
     )
 
     pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
@@ -2183,72 +2176,22 @@ def main():
         ctx_manager,
         ephys,
         probe_positions,
-        RADIUS_UM=cfg.radius_um,
-        M_MAX=cfg.m_max,
+        RADIUS_UM=radius_um,
+        M_MAX=m_max,
         pid_names=pid_names,
         batch_size_train=cfg.batch_size_train,
         batch_size_eval=cfg.batch_size_eval,
         seed=cfg.seed,
+        split_manifest=release.split,
+        preprocessing_stats=release.stats,
     )
 
     f_ctx = int(ctx_mean.numel())
     f_e = int(e_mean.numel())
     print(f"f_ctx={f_ctx}, f_e={f_e}, n_features={len(FEATURE_LIST)}")
 
-    # ------------------------- base model -------------------------
-    base_model = NeighborInpaintingModel(
-        f_ctx=f_ctx,
-        f_ephys=f_e,
-        f_out=f_e,
-        e_mean=e_mean,
-        e_std=e_std,
-        ctx_mean=ctx_mean,
-        ctx_std=ctx_std,
-        d_model=cfg.d_model,
-        nhead=cfg.nhead,
-        depth=cfg.depth,
-        drop=cfg.drop,
-    ).to(device)
-
-    conf_cfg = ProbeConfidenceTrainConfig(
-        epochs=cfg.conf_epochs,
-        batch_size=cfg.conf_batch_size,
-        samples_per_probe=cfg.conf_samples_per_probe,
-        seed=cfg.seed,
-    )
-
-    conf_model = ProbeSequenceConfidenceTransformer(
-        f_ctx=f_ctx,
-        f_e=f_e,
-        d_model=conf_cfg.d_model,
-        nhead=conf_cfg.nhead,
-        depth=conf_cfg.depth,
-        mlp_ratio=conf_cfg.mlp_ratio,
-        drop=conf_cfg.drop,
-    ).to(device)
-
-    try:
-        base_ckpt = torch.load(
-            model_path / f"SE_model_{cfg.vintage}.pt",
-            map_location=device,
-        )
-        conf_ckpt = torch.load(
-            model_path / f"Confidence_model_{cfg.vintage}.pt",
-            map_location=device,
-        )
-
-        base_model.load_state_dict(base_ckpt["model_state"])
-        conf_model.load_state_dict(conf_ckpt["model_state"])
-    except:
-        print("[model] not found - checking local versions")
-        try:
-            base_ckpt = torch.load(Path(f'../encoding_models/{cfg.vintage}/SE_model_{cfg.vintage}.pt'), map_location=device)
-            conf_ckpt = torch.load(Path(f'../encoding_models/{cfg.vintage}/Confidence_model_{cfg.vintage}.pt'), map_location=device)
-            base_model.load_state_dict(base_ckpt["model_state"])
-            conf_model.load_state_dict(conf_ckpt["model_state"])
-
-        except:
-            raise "could not find a version of SE model"
+    base_model = release.model
+    conf_model = release.conf_model
 
     handles = build_neighbor_handles(train_loader)
 
@@ -2261,8 +2204,8 @@ def main():
         ctx_manager=ctx_manager,
         handles=handles,
         optimization_features=np.arange(len(FEATURE_LIST)),
-        radius_um=500,
-        m_max=8,
+        radius_um=radius_um,
+        m_max=m_max,
         device=device,
         brain_atlas=AllenAtlas(),
         conf_model=conf_model,  # or None
@@ -2272,7 +2215,7 @@ def main():
         debug=debug,
         model=base_model,
         feature_list=FEATURE_LIST,
-        save_path="supp_figure4_cost_matrix_construction.pdf",
+        save_path=cfg.save_path,
     )
 
 

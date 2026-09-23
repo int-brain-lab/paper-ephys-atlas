@@ -11,10 +11,10 @@ For every non-void voxel in the LEFT hemisphere:
   5. write the left voxel and its mirrored right-hemisphere counterpart.
 
 The output is a chunked/compressed HDF5 file so the full 50 µm atlas does not
-need to fit in RAM.
+need to fit in RAM. It is written under RESULTS_DIR (outside the repository).
 
-Place this file in:
-    ibleatools/examples/generate_dense_ephys_atlas_50um.py
+The released model is downloaded from the Hugging Face Hub; it ships the context
+volumes and the TRAINING-channel neighbour bank, so no recording data is needed.
 """
 
 from dataclasses import dataclass
@@ -28,20 +28,16 @@ from iblatlas.atlas import AllenAtlas
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from ephys_atlas.paths import RESULTS_DIR
+from ephysatlas import load_pretrained
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel
-from ephysatlas.spatial_encoder.model_registry import (
-    DEFAULT_REGISTRY_ROOT,
-    EphysAtlasReleaseRegistry,
-    split_manifest_to_builder_format,
-)
 from ephysatlas.spatial_encoder.utils import (
     AtlasPCAConfig,
+    ChannelNN,
     ContextAtlasManager,
     FEATURE_LIST,
     GridDS,
-    LoadInsertionData,
     NeighborCollate,
-    build_training_neighbor_bank_from_release,
     concat_context,
     get_device,
 )
@@ -49,18 +45,13 @@ from ephysatlas.spatial_encoder.utils import (
 
 @dataclass
 class ExportConfig:
-    vintage: str = "2026_W26"
-    project: str = "ea_active"
-    agg: str = "agg_full"
+    vintage: str = "2026_W39"
 
-    # Input / released model
-    data_dir: Path = Path(".")
-    registry_root: Path = DEFAULT_REGISTRY_ROOT
-    hf_repo_id: Optional[str] = "AlonSaguy/ephys-atlas-models"
-    hf_token: Optional[str] = None
+    # Released model: a Hugging Face repo id (at revision=vintage) or a local release directory.
+    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
 
-    # Output
-    output_dir: Path = Path(__file__).resolve().parent
+    # Output, outside the repository
+    output_dir: Path = RESULTS_DIR / "dense_atlas"
     output_name: Optional[str] = None
 
     # Dense atlas
@@ -77,22 +68,16 @@ class ExportConfig:
     h5_chunk_rows: int = 8192
 
 
-def _apply_saved_architecture(cfg: ExportConfig, release_config: dict) -> dict:
-    """Read all model-defining settings from the release."""
-    context = release_config.get("context", {})
-    channel = release_config.get("channel_level", {})
-    architecture = channel.get("architecture", {})
-    neighbors = channel.get("neighbors", {})
-
+def _release_settings(wrapper) -> dict:
+    """Read the model-defining settings from the release manifest."""
+    config = wrapper.config
+    context = config.get("context", {})
+    neighbors = config.get("neighbourhood", {})
     return {
         "n_cell_pcs": int(context.get("n_cell_pcs", 50)),
         "n_gene_pcs": int(context.get("n_gene_pcs", 50)),
         "radius_um": int(neighbors.get("radius_um", 500)),
         "m_max": int(neighbors.get("m_max", 8)),
-        "d_model": int(architecture.get("d_model", 128)),
-        "nhead": int(architecture.get("nhead", 8)),
-        "depth": int(architecture.get("depth", 2)),
-        "drop": float(architecture.get("drop", 0.15)),
     }
 
 
@@ -279,25 +264,14 @@ def main(cfg: Optional[ExportConfig] = None) -> Path:
     out_path = cfg.output_dir / out_name
 
     # ------------------------------------------------------------------
-    # 1. Resolve exact released model + frozen artifacts
+    # 1. Released model + frozen artifacts, from the Hugging Face Hub
+    #    (checksums verified on download).
     # ------------------------------------------------------------------
-    registry = EphysAtlasReleaseRegistry(cfg.registry_root)
-    release_dir = registry.resolve_release(
-        cfg.vintage,
-        repo_id=cfg.hf_repo_id,
-        token=cfg.hf_token,
-        require_weights=True,
-    )
-    registry.verify_checksums(cfg.vintage)
-
-    release_config = registry.load_config(cfg.vintage)
-    registry.validate_feature_order(cfg.vintage, FEATURE_LIST)
-    model_cfg = _apply_saved_architecture(cfg, release_config)
-
-    split_manifest = split_manifest_to_builder_format(
-        registry.load_split(cfg.vintage)
-    )
-    preprocessing_stats = registry.load_channel_preprocessing_stats(cfg.vintage)
+    wrapper = load_pretrained(cfg.hf_repo_id, revision=cfg.vintage, device=str(cfg.device))
+    release_dir = wrapper.path_model
+    if list(wrapper.features) != list(FEATURE_LIST):
+        raise RuntimeError("Released feature order does not match FEATURE_LIST.")
+    model_cfg = _release_settings(wrapper)
 
     # ------------------------------------------------------------------
     # 2. Load frozen context volumes
@@ -308,67 +282,28 @@ def main(cfg: Optional[ExportConfig] = None) -> Path:
             n_gene_pcs=model_cfg["n_gene_pcs"],
         ),
         regenerate_context=False,
-        output_dir=release_dir / "context",
+        output_dir=wrapper.context_dir,
     )
 
     # ------------------------------------------------------------------
-    # 3. Build the released TRAIN-ONLY neighbor bank.
-    #
-    # Do this directly rather than calling
-    # build_channels_plus_emptyvoxels_with_neighbors().  This makes the
-    # exporter compatible with both old and new utils.py versions and avoids
-    # constructing the large 200-um training grid, which is unnecessary for
-    # inference.
+    # 3. The released TRAIN-ONLY neighbor bank, exactly as used in training
+    #    (clipped + standardized features). Grid queries belong to no probe,
+    #    so insertion ids only need to be distinct integer codes.
     # ------------------------------------------------------------------
-    pid_names, ephys, probe_positions, _ = LoadInsertionData(
-        project=cfg.project,
-        agg=cfg.agg,
-        VINTAGE=cfg.vintage,
-        path_data=cfg.data_dir,
-    )
-    pid_names = [str(x) for x in pid_names]
-
-    (
-        handles,
-        e_mean,
-        e_std,
-        ctx_mean,
-        ctx_std,
-    ) = build_training_neighbor_bank_from_release(
-        pid_names=pid_names,
-        ephys=ephys,
-        probe_positions=probe_positions,
-        split_manifest=split_manifest,
-        preprocessing_stats=preprocessing_stats,
-        radius_um=model_cfg["radius_um"],
-        m_max=model_cfg["m_max"],
-    )
+    bank = wrapper.neighbor_bank()
+    bank_pid = np.unique(bank["pid"], return_inverse=True)[1].astype(np.float32)
+    handles = {
+        "bank_xyz": bank["xyz"],
+        "bank_feat": bank["feat"],
+        "bank_pid": bank_pid,
+        "nn_bank": ChannelNN(bank["xyz"]),
+    }
+    print(f"[neighbor bank] {len(np.unique(bank['pid']))} training PIDs, {len(bank_pid):,} channels")
 
     # ------------------------------------------------------------------
-    # 4. Instantiate + load released spatial encoder
+    # 4. Released spatial encoder (normalization buffers inside the checkpoint)
     # ------------------------------------------------------------------
-    f_ctx = int(ctx_mean.numel())
-    f_e = int(e_mean.numel())
-
-    model = NeighborInpaintingModel(
-        f_ctx=f_ctx,
-        f_ephys=f_e,
-        f_out=f_e,
-        e_mean=e_mean,
-        e_std=e_std,
-        ctx_mean=ctx_mean,
-        ctx_std=ctx_std,
-        d_model=model_cfg["d_model"],
-        nhead=model_cfg["nhead"],
-        depth=model_cfg["depth"],
-        drop=model_cfg["drop"],
-    ).to(cfg.device)
-
-    checkpoint = torch.load(
-        release_dir / "models" / "channel" / "spatial_encoder.pt",
-        map_location=cfg.device,
-    )
-    model.load_state_dict(checkpoint["model_state"], strict=True)
+    model: NeighborInpaintingModel = wrapper.model.to(cfg.device)
     model.eval()
 
     # ------------------------------------------------------------------
