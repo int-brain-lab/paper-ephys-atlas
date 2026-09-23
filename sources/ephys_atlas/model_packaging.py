@@ -837,7 +837,12 @@ def upload_model(
     ignore_patterns = list(ignore_patterns or [])
 
     api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
-    logger.info(f"repository {repo_id} ready (private)")
+    # An existing repository keeps its visibility: say which one this upload lands in.
+    try:
+        visibility = "private" if api.repo_info(repo_id=repo_id).private else "PUBLIC"
+    except Exception:  # noqa: BLE001 - informational only
+        visibility = "visibility unknown"
+    logger.info(f"repository {repo_id} ready ({visibility})")
 
     if ignore_patterns:
         logger.info(f"not uploading: {ignore_patterns}")
