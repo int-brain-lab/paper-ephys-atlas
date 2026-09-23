@@ -13,7 +13,7 @@ One entry point per published model family. Each trains **from scratch** and wri
 | Channel transformer | `scripts/train_and_package_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | `transformer` |
 
 The two interpolation models are trained, packaged (model card, golden example + `selftest`,
-checksums) and -- with `--upload` -- published in one command by their `scripts/run_*_model.py`
+checksums) and published (unless `--no-upload`) in one command by their `scripts/run_*_model.py`
 driver; see the docstring at the top of each script. Their default mode, `inference`, loads the
 published model from the Hub and runs a small example instead. Downloads go to `~/ephys-atlas/data`
 and outputs to `~/ephys-atlas/results` (override with `--data-dir` / `--results-dir` or the
@@ -58,8 +58,8 @@ extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help
 ## 2. Interpolation models (channel and unit level)
 
 ```bash
-python scripts/run_channel_model.py --mode train --vintage 2026_W39 [--upload]
-python scripts/run_unit_model.py --mode train --vintage 2026_W39 [--upload]
+python scripts/run_channel_model.py --mode train --vintage 2026_W39 [--no-upload]
+python scripts/run_unit_model.py --mode train --vintage 2026_W39 [--no-upload]
 ```
 
 ## 3. Unit-level region decoder (Point Transformer, figure 4)

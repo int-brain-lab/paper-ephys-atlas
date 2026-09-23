@@ -18,15 +18,15 @@ Two modes:
     held-out insertions, and writes the publish-ready release to
     ``RESULTS_DIR/releases/ea-encoder-channel/<vintage>``: weights, context volumes, neighbour bank,
     training-data statistics, split, evaluation results, golden example (the expected output of
-    ``selftest``), model card and ``ephysatlas_model.json``. With ``--upload`` the release is
-    pushed to ``int-brain-lab/ea-encoder-channel`` and tagged ``<vintage>`` (private repository;
-    needs a write token, see below).
+    ``selftest``), model card and ``ephysatlas_model.json``. The release is then pushed to
+    ``int-brain-lab/ea-encoder-channel`` and tagged ``<vintage>`` (private repository; needs a write
+    token, see below) unless ``--no-upload`` is given.
 
 Usage::
 
-    python scripts/run_channel_model.py                          # inference example
-    python scripts/run_channel_model.py --mode train             # train + package locally
-    python scripts/run_channel_model.py --mode train --upload    # ... and publish
+    python scripts/run_channel_model.py                             # inference example
+    python scripts/run_channel_model.py --mode train                # train, package and publish
+    python scripts/run_channel_model.py --mode train --no-upload    # train and package locally
 
 Before uploading, authenticate once with ``hf auth login`` (or set ``HF_TOKEN``) using a token with
 write access to the ``int-brain-lab`` organisation. The repository is created private; make it
@@ -52,7 +52,7 @@ _logger = logging.getLogger("run_channel_model")
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
 VINTAGE = "2026_W39"  # feature release to train on, and the Hub tag the model is published under
-UPLOAD = False  # train mode: push the packaged release to REPO_ID, tagged VINTAGE
+UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 
 # Everything downloaded goes under DATA_DIR, everything produced under RESULTS_DIR. Both default to
@@ -387,7 +387,7 @@ def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None
     if upload:
         publish_model(path_model, repo_id=REPO_ID, revision=vintage)
     else:
-        _logger.info(f"not uploaded (UPLOAD=False). Publish later with --mode publish --model-dir {path_model}")
+        _logger.info(f"not uploaded (--no-upload). Publish later with --mode publish --model-dir {path_model}")
 
 
 # %% ---------------------------------------------------------------------------------------------
@@ -416,8 +416,9 @@ def inference(vintage: str, device, model_id: str = None) -> Path:
     depth_um = (probe["z"].max() - probe["z"]) * 1e6
     fig, axes = plt.subplots(1, len(shown), figsize=(3 * len(shown), 6), sharey=True)
     for ax, feature in zip(np.atleast_1d(axes), shown):
-        ax.plot(predictions[f"pred_{feature}"].to_numpy(), depth_um)
-        ax.set_title(feature)
+        scale, unit = (1e3, " (ms)") if feature.endswith("_secs") else (1.0, "")
+        ax.plot(predictions[f"pred_{feature}"].to_numpy() * scale, depth_um)
+        ax.set_title(feature + unit)
         for boundary in np.flatnonzero(probe["acronym"].to_numpy()[1:] != probe["acronym"].to_numpy()[:-1]):
             ax.axhline(depth_um.iloc[boundary], color="0.8", lw=0.5)
     np.atleast_1d(axes)[0].set_ylabel("depth along the synthetic probe (um)")
@@ -435,7 +436,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=("inference", "train", "publish"), default=MODE)
     parser.add_argument("--vintage", default=VINTAGE)
-    parser.add_argument("--upload", action="store_true", default=UPLOAD, help="train: push to the Hub")
+    parser.add_argument(
+        "--upload",
+        action=argparse.BooleanOptionalAction,
+        default=UPLOAD,
+        help="train: push the packaged release to the Hub (default); --no-upload packages it locally only",
+    )
     parser.add_argument("--data-dir", type=Path, default=data_dir, help="where downloads are stored")
     parser.add_argument("--results-dir", type=Path, default=results_dir, help="where outputs are written")
     parser.add_argument("--device", default=DEVICE, help="torch device; default: auto-detect")

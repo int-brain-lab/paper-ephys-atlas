@@ -21,7 +21,8 @@ Three modes:
     test, and writes the publish-ready release to ``RESULTS_DIR/releases/ea-encoder-unit/``: the
     fitted stages, kNN bank, context volumes, split, training-data statistics, evaluation summary,
     golden example (the expected output of ``selftest``), model card and ``ephysatlas_model.json``.
-    With ``--upload`` it is pushed to ``int-brain-lab/ea-encoder-unit`` and tagged ``<vintage>``.
+    It is then pushed to ``int-brain-lab/ea-encoder-unit`` and tagged ``<vintage>`` unless
+    ``--no-upload`` is given.
 
     The unit model reuses the frozen context volumes and probe split of the channel-level model of
     the same vintage, so train and publish that one first (``scripts/run_channel_model.py``), or
@@ -32,9 +33,9 @@ Three modes:
 
 Usage::
 
-    python scripts/run_unit_model.py                          # inference example
-    python scripts/run_unit_model.py --mode train             # train + package locally
-    python scripts/run_unit_model.py --mode train --upload    # ... and publish
+    python scripts/run_unit_model.py                             # inference example
+    python scripts/run_unit_model.py --mode train                # train, package and publish
+    python scripts/run_unit_model.py --mode train --no-upload    # train and package locally
 
 Before uploading, authenticate once with ``hf auth login`` (or set ``HF_TOKEN``) using a token with
 write access to the ``int-brain-lab`` organisation. The repository is created private; make it
@@ -61,7 +62,7 @@ MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W39"  # release tag; must match the channel-level model the unit model builds on
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
-UPLOAD = False  # train mode: push the packaged release to REPO_ID, tagged VINTAGE
+UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
 DEVICE = None  # None: cuda if available, else cpu
 
 # Everything downloaded goes under DATA_DIR, everything produced under RESULTS_DIR. Both default to
@@ -184,7 +185,7 @@ def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None
     if upload:
         publish_model(path_model, repo_id=REPO_ID, revision=vintage)
     else:
-        _logger.info(f"not uploaded (UPLOAD=False). Publish later with --mode publish --model-dir {path_model}")
+        _logger.info(f"not uploaded (--no-upload). Publish later with --mode publish --model-dir {path_model}")
 
 
 # %% ---------------------------------------------------------------------------------------------
@@ -223,8 +224,9 @@ def inference(vintage: str, device, model_id: str = None) -> Path:
         lower = cumulative[:, k]
     axes[0].set(xlim=(0, 1), xlabel="putative cell-type composition", ylabel="depth along the synthetic probe (um)")
     for ax, column in zip(axes[1:], shown):
-        ax.plot(predictions[column].to_numpy(), depth_um)
-        ax.set_title(column.removeprefix("pred_"))
+        scale, unit = (1e3, " (ms)") if column.endswith("_secs") else (1.0, "")
+        ax.plot(predictions[column].to_numpy() * scale, depth_um)
+        ax.set_title(column.removeprefix("pred_") + unit)
     for ax in axes:
         for boundary in np.flatnonzero(probe["acronym"].to_numpy()[1:] != probe["acronym"].to_numpy()[:-1]):
             ax.axhline(depth_um[boundary], color="0.8", lw=0.5)
@@ -244,7 +246,12 @@ def main(argv=None):
     parser.add_argument("--vintage", default=VINTAGE)
     parser.add_argument("--channel-model", default=CHANNEL_MODEL,
                         help="train: channel-level release (repo id or directory) providing context and split")
-    parser.add_argument("--upload", action="store_true", default=UPLOAD, help="train: push to the Hub")
+    parser.add_argument(
+        "--upload",
+        action=argparse.BooleanOptionalAction,
+        default=UPLOAD,
+        help="train: push the packaged release to the Hub (default); --no-upload packages it locally only",
+    )
     parser.add_argument("--reuse-checkpoints", action="store_true",
                         help="train: package the model already trained under the results directory")
     parser.add_argument("--data-dir", type=Path, default=data_dir, help="where downloads are stored")

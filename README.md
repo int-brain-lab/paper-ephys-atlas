@@ -24,7 +24,7 @@ waveform phenotype of the units recorded there. Their source code lives in
 
 | | |
 |---|---|
-| `scripts/run_channel_model.py` | train + publish (`--mode train [--upload]`) or try out (default) the channel-level model |
+| `scripts/run_channel_model.py` | train + publish (`--mode train`, `--no-upload` to keep it local) or try out (default) the channel-level model |
 | `scripts/run_unit_model.py` | the same for the unit-level model |
 | `scripts/figures/` | the paper figures (`figure1.py` ... `supp_fig5.py`) |
 | `scripts/generate_dense_ephys_atlas_50um.py` | the dense 50 µm channel-level atlas (HDF5) |
