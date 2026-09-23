@@ -35,13 +35,19 @@ from ephysatlas.model_registry import (
     ENCODER_BANK_FILE,
     ENCODER_CONFIDENCE_FILE,
     ENCODER_CONTEXT_FILES,
+    ENCODER_STATS_FILE,
     ENCODER_WEIGHTS_FILE,
     MODEL_CHECKSUM_FILE,
     MODEL_MANIFEST_FILE,
     UNIT_AE_FILE,
+    UNIT_COMPONENT_FEATURES_FILE,
+    UNIT_CONFIG_FILE,
+    UNIT_CONTEXT_TRANSFORM_FILE,
+    UNIT_CONTEXT_WEIGHTS_FILE,
     UNIT_GMM_FILE,
+    UNIT_KNN_BANK_FILE,
     UNIT_SCALER_FILE,
-    UNIT_UNCOND_GMM_FILE,
+    UNIT_STATS_FILE,
     class_acronyms,
     feature_order_sha256,
     read_manifest,
@@ -92,10 +98,10 @@ TASK_CHANNEL_TRANSFORMER = "region-classification-transformer"
 MODEL_CLASS_TASKS = {
     "xgboost.sklearn.XGBClassifier": TASK_REGION_CLASSIFICATION,
     "NeighborInpaintingModel": TASK_SPATIAL_ENCODING,
-    # The unit-level encoder is two torch classes (autoencoder + PT-GMM). One manifest carries one
-    # model_class, so the autoencoder -- the entry checkpoint -- is the dispatch key; UnitEncoder
-    # loads the PT-GMM and scaler beside it.
-    "MultimodalAutoencoder": TASK_UNIT_ENCODING,
+    # The unit-level model is several fitted stages (autoencoder, latent scaler, GMM, context
+    # weights, kNN bank). One manifest carries one model_class, so the autoencoder -- the entry
+    # checkpoint -- is the dispatch key; UnitEncoder loads the other stages beside it.
+    "UnitAutoencoder": TASK_UNIT_ENCODING,
     # The channel transformer writes its own manifest in
     # scripts/train_and_package_probe_transformer.py rather than going through write_manifest, so
     # this entry is for completeness and for anyone inferring the task from a model_class.
@@ -193,9 +199,14 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
     for role, name in (
         ("confidence", ENCODER_CONFIDENCE_FILE),
         ("neighbor_bank", ENCODER_BANK_FILE),
+        ("stats", ENCODER_STATS_FILE),
+        ("split", MODEL_SPLIT_FILE),
     ):
         if path_model.joinpath(name).exists():
             artifacts[role] = name
+    results = _result_files(path_model)
+    if results:
+        artifacts["results"] = results
 
     architecture = {
         "f_ctx": int(meta.get("F_CTX") or 0) or None,
@@ -238,63 +249,120 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
                 "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
                 "voxel_um": 200,
             },
+            **_optional_config(meta),
         },
     }
 
 
+def _result_files(path_model: Path) -> list:
+    """Evaluation summaries written under ``results/`` at training time, as model-relative paths."""
+    root = path_model.joinpath("results")
+    if not root.is_dir():
+        return []
+    return sorted(p.relative_to(path_model).as_posix() for p in root.rglob("*.json"))
+
+
+def _optional_config(meta: dict) -> dict:
+    """Config blocks only some producers record: preprocessing, confidence model, training data.
+
+    Recorded when present rather than invented, so a repackaged release that never had them does
+    not claim settings nobody wrote down.
+    """
+    out = {}
+    for key, block in (
+        ("PREPROCESSING", "preprocessing"),
+        ("CONFIDENCE", "confidence"),
+        ("DATA", "data"),
+        ("HYPERPARAMETERS", "hyperparameters"),
+    ):
+        if meta.get(key):
+            out[block] = meta[key]
+    return out
+
+
 def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
-    """Return the task-specific manifest blocks for the two-stage unit-level encoder.
+    """Return the task-specific manifest blocks for the unit-level model.
 
-    Two departures from the other families, both deliberate:
+    The model encodes a spike-sorted unit's waveform, 3D ACG and spike-triggered population
+    coupling into a joint latent, fits a Gaussian mixture of putative cell types over the latents
+    with mixture weights conditioned on the molecular context at the unit's position, and maps
+    latents back to phenotype features through a kNN bank of training units. ``predict`` takes
+    positions and returns the expected phenotype there, so -- like the spatial encoder -- the
+    ordered feature list is the *output*, and the input is ``x, y, z``.
 
-    - **The output is a latent, not named features.** ``outputs`` records ``kind: "latent"`` and a
-      ``latent_dim`` rather than a column list -- the phenotype is a point in a learned space, so
-      there is no ordered feature list to hash.
-    - **The recorded dataset is not an artifact.** It is fetched from S3 via ONE at load and
-      recorded under ``data_source``, so the published repo carries only weights. This is the one
-      family that requires an IBL account to run its atlas-wide operations.
+    The recorded unit dataset is not an artifact: it stays on IBL S3 (``data_source``). Only the
+    fitted stages, the train-split kNN exemplars and summary statistics are published.
 
     Args:
-        meta (dict): Training metadata -- ``VINTAGE``, ``LATENT_DIM``, ``GMM_COMPONENTS``, and the
-            S3 ``PROJECT``.
-        path_model (Path): Model directory, scanned for the checkpoints actually present.
+        meta (dict): Training metadata -- ``VINTAGE``, ``FEATURES`` (the kNN phenotype features),
+            ``LATENT_DIM``, ``GMM_COMPONENTS``, ``KNN_K``, ``PROJECT`` and, when available, the
+            ``CHANNEL_MODEL`` the context volumes and split come from.
+        path_model (Path): Model directory, scanned for the artifacts actually present.
 
     Returns:
         dict: The ``granularity``, ``artifacts``, ``inputs``, ``outputs``, ``config`` and
         ``data_source`` entries.
     """
-    # Record only the checkpoints on disk; a missing role must not be invented.
+    features = [str(f) for f in meta["FEATURES"]]
+    # Record only what is on disk; a missing role must not be invented.
     artifacts = {}
     for role, name in (
         ("autoencoder", UNIT_AE_FILE),
-        ("pt_gmm", UNIT_GMM_FILE),
+        ("config", UNIT_CONFIG_FILE),
         ("scaler", UNIT_SCALER_FILE),
-        ("unconditional_gmm", UNIT_UNCOND_GMM_FILE),
+        ("gmm", UNIT_GMM_FILE),
+        ("context_transform", UNIT_CONTEXT_TRANSFORM_FILE),
+        ("context_weights", UNIT_CONTEXT_WEIGHTS_FILE),
+        ("knn_bank", UNIT_KNN_BANK_FILE),
+        ("component_features", UNIT_COMPONENT_FEATURES_FILE),
+        ("stats", UNIT_STATS_FILE),
+        ("split", MODEL_SPLIT_FILE),
     ):
         if path_model.joinpath(name).exists():
             artifacts[role] = name
-    latent_dim = int(meta.get("LATENT_DIM") or meta.get("SHARED_LATENT_DIM", 32))
+    context = [n for n in ENCODER_CONTEXT_FILES if path_model.joinpath(n).exists()]
+    if context:
+        artifacts["context"] = context
+    results = _result_files(path_model)
+    if results:
+        artifacts["results"] = results
+
+    config = {
+        "architecture": {
+            "modalities": list(meta.get("MODALITIES") or ["waveform", "acg", "stpc"]),
+            "modality_latent_dim": meta.get("MODALITY_LATENT_DIM"),
+            "latent_dim": int(meta.get("LATENT_DIM", 60)),
+            "gmm_components": int(meta.get("GMM_COMPONENTS", 25)),
+            "gmm_covariance_type": str(meta.get("GMM_COVARIANCE_TYPE", "full")),
+            "knn_k": int(meta.get("KNN_K", 20)),
+        },
+        "context": {
+            "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
+            "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
+            "conditions": "mixture weights only; component means/covariances are global",
+            "source_model": meta.get("CHANNEL_MODEL"),
+        },
+        **_optional_config(meta),
+    }
     return {
         "granularity": "unit",
         "artifacts": artifacts,
         "inputs": {
             "index": ["pid", "cluster"],
-            # Per-unit arrays, not a flat feature table.
-            "modalities": ["waveform", "acg"],
+            # predict(): a position per row, metres, IBL/Allen frame.
+            "columns": ["x", "y", "z"],
+            # encode(): per-unit arrays, not a flat feature table.
+            "modalities": list(meta.get("MODALITIES") or ["waveform", "acg", "stpc"]),
         },
         "outputs": {
-            # The one place the manifest leaves the feature-list contract: a latent phenotype.
-            "kind": "latent",
-            "latent_dim": latent_dim,
+            "kind": "continuous",
+            "columns": features,
+            "feature_order_sha256": feature_order_sha256(features),
+            "latent_dim": int(meta.get("LATENT_DIM", 60)),
         },
-        "config": {
-            "architecture": {
-                "shared_latent_dim": latent_dim,
-                "gmm_components": int(meta.get("GMM_COMPONENTS", 16)),
-            },
-        },
-        # The recorded dataset stays on S3 under IBL's access controls, fetched via ONE at load
-        # and never republished on the Hub.
+        "config": config,
+        # The recorded dataset stays on S3 under IBL's access controls and is never republished
+        # on the Hub; only atlas-wide diagnostics (and retraining) need it.
         "data_source": {
             "backend": "s3-ibl",
             "project": str(meta.get("PROJECT", "ibl_neuropixel_brainwide_01")),

@@ -36,6 +36,17 @@ A published encoder is not the weights alone. `predict` cannot run without every
   stored points are part of a k-nearest-neighbours model. It cannot be reconstructed from the
   weights, which is why it is shipped here rather than recomputed on your machine.
 
+Also published, for users who preprocess new recordings or evaluate the model:
+
+- `preprocessing/channel_stats.npz` -- the training-data statistics: per-feature clipping
+  thresholds (0.5th/99.5th percentiles of the training channels) and the feature and context
+  standardisation.
+- `split.json` -- the probe split (train / validation / test insertions).
+- `results/` -- held-out evaluation summaries (per-feature test R²; confidence-model validation).
+- `confidence_model.pt` -- a per-channel alignment-confidence model scoring how consistent a
+  probe's recorded features are with this encoder's predictions at its reported positions; load it
+  with `model.load_confidence_model()`.
+
 > **First run downloads the Allen volume.** Building the context sampler constructs an
 > `AllenAtlas`, which fetches the Allen CCF volume from `download.alleninstitute.org` (public, no
 > account, a few hundred MB) the first time it runs on a machine, then caches it.

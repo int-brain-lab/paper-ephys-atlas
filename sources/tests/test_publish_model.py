@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from ephys_atlas import model_packaging, release
+from ephys_atlas import model_packaging, publishing, release
 from ephysatlas import model_registry
 from xgboost import XGBClassifier
 
@@ -135,9 +135,11 @@ def _make_unit_dir(path_models: Path) -> Path:
     meta = dict(
         RANDOM_SEED=0,
         VINTAGE="2026_W26",
-        MODEL_CLASS="MultimodalAutoencoder",
-        LATENT_DIM=32,
-        GMM_COMPONENTS=16,
+        MODEL_CLASS="UnitAutoencoder",
+        FEATURES=["depolarisation_slope", "tip_val", "polarity"],
+        LATENT_DIM=60,
+        GMM_COMPONENTS=25,
+        KNN_K=20,
         PROJECT="ibl_neuropixel_brainwide_01",
     )
     model_packaging.write_manifest(
@@ -254,7 +256,7 @@ class TestEncoderCard(unittest.TestCase):
 
 
 class TestCardTemplates(unittest.TestCase):
-    """The card prose lives in ``scripts/model_cards/<task>.md``, one file per task.
+    """The card prose lives in ``ephys_atlas/model_cards/<task>.md``, one file per task.
 
     Splitting the templates out of the script introduced two failure modes that did not exist
     while they were string literals: a renderer registered with no template file beside it, and
@@ -273,7 +275,7 @@ class TestCardTemplates(unittest.TestCase):
         missing = [
             task
             for task in self.script.CARD_RENDERERS
-            if not self.script._CARD_DIR.joinpath(f"{task}.md").exists()
+            if not publishing._CARD_DIR.joinpath(f"{task}.md").exists()
         ]
         self.assertEqual(missing, [], f"registered with no template: {missing}")
 
@@ -310,13 +312,14 @@ class TestCardTemplates(unittest.TestCase):
         values = self.script.CARD_RENDERERS[task](
             model_registry.read_manifest(_make_encoder_dir(self.tmp)), "org/repo", "main"
         )
-        original = self.script._CARD_DIR
-        self.script._CARD_DIR = self.tmp.joinpath("no_templates_here")
+        # The templates ship with ephys_atlas.publishing, which the script re-exports.
+        original = publishing._CARD_DIR
+        publishing._CARD_DIR = self.tmp.joinpath("no_templates_here")
         try:
             with self.assertRaises(FileNotFoundError) as ctx:
                 self.script._render_card(task, values)
         finally:
-            self.script._CARD_DIR = original
+            publishing._CARD_DIR = original
         self.assertIn(f"{task}.md", str(ctx.exception))
 
 
@@ -403,7 +406,7 @@ class TestEncoderPublishPackaging(unittest.TestCase):
 
         build_neighbor_bank imports torch, which segfaults alongside the module-scope xgboost in
         this file; so this is done in a subprocess, exactly as publish is. Mirrors what
-        ``training/train_spatial_encoder.py`` does at the end of a run.
+        ``scripts/run_channel_model.py`` does at the end of a training run.
         """
         import subprocess
         import sys

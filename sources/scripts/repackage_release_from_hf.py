@@ -10,8 +10,11 @@ manifest).
 This tool bridges the two. It downloads the combined release and emits two **local** directories,
 one per family, each in the per-family format:
 
-    <out-root>/ea-encoder-channel/   # spatial encoder (figure1/2/5, supp_fig4/5)
-    <out-root>/ea-encoder-unit/      # unit-level encoder (figure3, supp_fig2)
+    <out-root>/ea-encoder-channel/   # channel-level interpolation model (spatial encoder)
+    <out-root>/ea-encoder-unit/      # unit-level interpolation model (K=25 / context / kNN=20)
+
+New vintages are trained and published directly by ``scripts/run_channel_model.py`` and
+``scripts/run_unit_model.py``; this tool only re-wraps the historical combined release.
 
 For each family it reconstructs a training-style metadata dict from the release's own
 ``config.json``/``features.json`` and hands it straight to the *real*
@@ -26,11 +29,8 @@ the same directories upload to ``int-brain-lab/ea-encoder-channel`` / ``ea-encod
 
 Usage::
 
-    # 1. download + repackage locally (no token needed for a public source repo)
-    python scripts/repackage_release_from_hf.py --out-root /tmp/ea_release
-
-    # 2. also stage the per-unit atlas arrays, so figure3/supp_fig2 run offline (no S3)
-    python scripts/repackage_release_from_hf.py --out-root /tmp/ea_release --with-unit-data
+    # download + repackage locally (no token needed for a public source repo)
+    python sources/scripts/repackage_release_from_hf.py --out-root <results-dir>/ea_release
 
 Design note: two departures from ``publish_model_to_hf.py``. That script packages from a *training
 output* directory (it already has a manifest + live feature data); this one re-wraps an
@@ -41,6 +41,7 @@ feature table to rebuild -- see ``--features``; ``figure2`` does not need it.
 
 # %%
 import argparse
+import json
 import logging
 import os
 import shutil
@@ -62,9 +63,17 @@ DEFAULT_REVISION = "2026_W26"
 CHANNEL_DIR_NAME = "ea-encoder-channel"
 UNIT_DIR_NAME = "ea-encoder-unit"
 
-# The atlas arrays the unit encoder reads; shipped in the release under data/unit/ and normally
-# fetched from S3 at load time. Staging them locally lets the unit figures run offline.
-UNIT_ATLAS_ARRAYS = ("waveforms", "acgs", "ctx", "xyz", "pids")
+# The fitted stages of the unit model, as the combined release stores them under models/unit/.
+UNIT_MODEL_FILES = (
+    model_registry.UNIT_AE_FILE,
+    model_registry.UNIT_SCALER_FILE,
+    model_registry.UNIT_GMM_FILE,
+    "global_gmm_summary.json",
+    model_registry.UNIT_CONTEXT_TRANSFORM_FILE,
+    model_registry.UNIT_CONTEXT_WEIGHTS_FILE,
+    "conditioning_summary.json",
+    model_registry.UNIT_KNN_BANK_FILE,
+)
 
 
 # %%
@@ -114,41 +123,42 @@ def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
     }
 
 
-def build_unit_meta(unit_config: dict, vintage: str, project: str) -> dict:
-    """Reconstruct the metadata dict a unit-encoder publish would have carried.
+def build_unit_meta(unit_config: dict, vintage: str, project: str, features: list) -> dict:
+    """Reconstruct the metadata dict a unit-model publish would have carried.
 
-    The unit wrapper reads the *real* latent dim and component count from the GMM checkpoint at
-    load; the values here only populate the manifest's informational ``outputs``/``config``. The
-    dataset is recorded as an S3 source (``data_source``) -- the release ships the arrays too, but
-    the format's contract is weights-only-on-Hub, so the manifest keeps the S3 pointer.
+    Maps the release's unit ``config.json`` (the training ``Config``) onto the ``UPPER_CASE`` keys
+    :func:`model_packaging._blocks_unit_encoding` reads.
 
     Args:
-        unit_config (dict): The release ``models/unit/config.json`` (the training ``Config``).
+        unit_config (dict): The release ``models/unit/config.json``.
         vintage (str): Release tag, e.g. ``"2026_W26"``.
-        project (str): ONE/S3 project the atlas arrays come from.
+        project (str): ONE/S3 project the unit data come from.
+        features (list): The phenotype features the kNN bank projects, in order.
 
     Returns:
         dict: An ``UPPER_CASE`` metadata dict, ready to hand to ``write_manifest``.
     """
-    # The training Config may name the latent dim under either key; accept both.
-    latent_dim = int(
-        unit_config.get("shared_latent_dim")
-        or unit_config.get("latent_dim")
-        or 32
-    )
-    n_components = int(
-        unit_config.get("gmm_components")
-        or unit_config.get("n_components")
-        or 16
-    )
+    modalities = ["waveform"]
+    if unit_config.get("use_acg", True):
+        modalities.append("acg")
+    if unit_config.get("use_stpc", True):
+        modalities.append("stpc")
+    modality_latent_dim = int(unit_config.get("modality_latent_dim", 20))
     return {
         # The bare class name is what MODEL_CLASS_TASKS keys on for this family.
-        "MODEL_CLASS": "MultimodalAutoencoder",
+        "MODEL_CLASS": "UnitAutoencoder",
         "VINTAGE": str(vintage),
-        "LATENT_DIM": latent_dim,
-        "GMM_COMPONENTS": n_components,
-        "PROJECT": str(project),
         "RANDOM_SEED": int(unit_config.get("seed", 0)),
+        "FEATURES": [str(f) for f in features],
+        "MODALITIES": modalities,
+        "MODALITY_LATENT_DIM": modality_latent_dim,
+        "LATENT_DIM": modality_latent_dim * len(modalities),
+        "GMM_COMPONENTS": int(unit_config.get("gmm_components", 25)),
+        "GMM_COVARIANCE_TYPE": str(unit_config.get("gmm_covariance_type", "full")),
+        "KNN_K": int(unit_config.get("knn_decoder_k", 20)),
+        "N_CELL_PCS": int(unit_config.get("n_cell_pcs", 50)),
+        "N_GENE_PCS": int(unit_config.get("n_gene_pcs", 50)),
+        "PROJECT": str(project),
     }
 
 
@@ -271,77 +281,83 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
     return out
 
 
-def stage_unit(src: Path, out_root: Path, vintage: str) -> Path:
-    """Emit the unit-level encoder directory in the per-family format.
+def _load_portable(path: Path):
+    """``torch.load`` a checkpoint that may pickle ``WindowsPath`` objects, on any OS."""
+    import pathlib
 
-    Copies the autoencoder, GMM, scaler and unconditional-GMM baseline to the directory root,
-    reconstructs the metadata dict from the release's unit config, and finalizes.
+    import torch
+
+    try:
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except NotImplementedError:
+        # A pickled WindowsPath cannot be instantiated on Linux/macOS: read it as a PosixPath.
+        original = pathlib.WindowsPath
+        pathlib.WindowsPath = pathlib.PosixPath
+        try:
+            return torch.load(path, map_location="cpu", weights_only=False)
+        finally:
+            pathlib.WindowsPath = original
+
+
+def stage_unit(src: Path, out_root: Path, vintage: str) -> Path:
+    """Emit the unit-level model directory in the per-family format.
+
+    Copies the fitted stages to the directory root, re-saves the autoencoder with a portable
+    (JSON) config, writes the released configuration without local paths, copies the frozen
+    context volumes, statistics, split and summary, precomputes the component feature
+    expectations ``predict`` mixes, reconstructs the metadata dict and finalizes.
 
     Returns:
         Path: The staged directory.
     """
+    import torch
+    from ephysatlas.unit_level_encoder.config import Config
+    from ephysatlas.unit_level_encoder.pipeline import (
+        compute_component_features,
+        save_component_features,
+    )
+
     src = Path(src)
+    unit_src = src.joinpath("models/unit")
     out = Path(out_root).joinpath(UNIT_DIR_NAME)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    _logger.info(f"staging unit encoder -> {out}")
+    _logger.info(f"staging unit model -> {out}")
 
-    for name in (
-        model_registry.UNIT_AE_FILE,
-        model_registry.UNIT_GMM_FILE,
-        model_registry.UNIT_SCALER_FILE,
-        model_registry.UNIT_UNCOND_GMM_FILE,
-    ):
-        source = src.joinpath("models/unit", name)
-        if source.exists():
-            _copy_into(source, out, name)
-    # Prefer the unit-specific split (probe-level); fall back to the repo-root split.
-    unit_split = src.joinpath("models/unit", model_packaging.MODEL_SPLIT_FILE)
-    _copy_into(unit_split if unit_split.exists() else src.joinpath("split.json"),
-               out, model_packaging.MODEL_SPLIT_FILE)
+    cfg = Config.from_json(unit_src.joinpath(model_registry.UNIT_CONFIG_FILE), device="cpu")
+    for name in UNIT_MODEL_FILES:
+        _copy_into(unit_src.joinpath(name), out, name)
+    payload = _load_portable(out.joinpath(model_registry.UNIT_AE_FILE))
+    payload["config"] = cfg.to_release_dict()
+    torch.save(payload, out.joinpath(model_registry.UNIT_AE_FILE))
+    out.joinpath(model_registry.UNIT_CONFIG_FILE).write_text(json.dumps(cfg.to_release_dict(), indent=2) + "\n")
+    for name in model_registry.ENCODER_CONTEXT_FILES:
+        _copy_into(src.joinpath("context", name), out, name)
+    _copy_into(unit_src.joinpath(model_packaging.MODEL_SPLIT_FILE), out, model_packaging.MODEL_SPLIT_FILE)
+    stats = src.joinpath(model_registry.UNIT_STATS_FILE)
+    if stats.exists():
+        out.joinpath(model_registry.UNIT_STATS_FILE).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(stats, out.joinpath(model_registry.UNIT_STATS_FILE))
+    summary = src.joinpath("results/unit/summary.json")
+    if summary.exists():
+        out.joinpath("results").mkdir(exist_ok=True)
+        shutil.copy2(summary, out.joinpath("results", "summary.json"))
 
-    unit_config = _read_json(src.joinpath("models/unit/config.json"))
-    data_manifest = src.joinpath("models/unit/data_manifest.json")
-    project = "ibl_neuropixel_brainwide_01"
-    if data_manifest.exists():
-        project = _read_json(data_manifest).get("project", project)
-    meta = build_unit_meta(unit_config, vintage, project)
+    import joblib
+    from ephysatlas.unit_level_encoder.knn_decoder import EmpiricalKNNDecoder
+
+    knn = EmpiricalKNNDecoder.load_bank(out.joinpath(model_registry.UNIT_KNN_BANK_FILE), k=cfg.knn_decoder_k)
+    gmm = joblib.load(out.joinpath(model_registry.UNIT_GMM_FILE))
+    save_component_features(
+        out.joinpath(model_registry.UNIT_COMPONENT_FEATURES_FILE),
+        compute_component_features(gmm, knn, cfg),
+        knn.feature_names,
+        cfg,
+    )
+    meta = build_unit_meta(cfg.to_release_dict(), vintage, cfg.project, list(knn.feature_names))
     _finalize(out, meta, method="gmm")
     return out
-
-
-def stage_unit_data(src: Path, cache_dir: Path) -> Path:
-    """Lay out the release's per-unit atlas arrays as the unit encoder's local cache.
-
-    ``UnitEncoder._atlas_arrays`` reads ``<cache_dir>/arrays/<name>.npy`` and, when they are
-    absent, falls back to a multi-GB S3 fetch via ONE. Copying the release's shipped ``data/unit``
-    arrays here lets ``figure3``/``supp_fig2`` run offline. Requires the release to have been
-    downloaded ``--with-unit-data``.
-
-    Returns:
-        Path: The ``arrays`` directory.
-    """
-    src = Path(src)
-    arrays = Path(cache_dir).joinpath("arrays")
-    arrays.mkdir(parents=True, exist_ok=True)
-    for name in UNIT_ATLAS_ARRAYS:
-        source = src.joinpath("data/unit", f"{name}.npy").resolve()
-        if not source.exists():
-            raise FileNotFoundError(
-                f"{source} not found; re-run download with --with-unit-data to stage unit arrays"
-            )
-        # These arrays are large (~1.5 GB total); symlink rather than duplicate them. Fall back to
-        # a copy on filesystems that cannot symlink.
-        dst = arrays.joinpath(f"{name}.npy")
-        if dst.exists() or dst.is_symlink():
-            dst.unlink()
-        try:
-            dst.symlink_to(source)
-        except OSError:
-            shutil.copy2(source, dst)
-    _logger.info(f"staged unit atlas arrays under {arrays}")
-    return arrays
 
 
 # %%
@@ -353,8 +369,6 @@ def main(argv=None):
     parser.add_argument("--download-dir", type=Path, default=None,
                         help="where the source snapshot lives; default <out-root>/_source")
     parser.add_argument("--families", nargs="+", choices=["channel", "unit"], default=["channel", "unit"])
-    parser.add_argument("--with-unit-data", action="store_true",
-                        help="also download + stage the per-unit atlas arrays (offline unit figures)")
     parser.add_argument("--skip-download", action="store_true",
                         help="reuse an existing snapshot in --download-dir instead of fetching")
     args = parser.parse_args(argv)
@@ -364,14 +378,12 @@ def main(argv=None):
     download_dir = (args.download_dir or out_root.joinpath("_source")).resolve()
 
     if not args.skip_download:
-        download_release(args.revision, download_dir, args.source_repo, args.with_unit_data)
+        download_release(args.revision, download_dir, args.source_repo, with_data=False)
 
     if "channel" in args.families:
         stage_channel(download_dir, out_root, args.revision)
     if "unit" in args.families:
         stage_unit(download_dir, out_root, args.revision)
-        if args.with_unit_data:
-            stage_unit_data(download_dir, out_root.joinpath(UNIT_DIR_NAME, "_unit_data_cache"))
 
     _logger.info(f"done. load with: load_pretrained('{out_root.joinpath(CHANNEL_DIR_NAME)}')")
     return 0

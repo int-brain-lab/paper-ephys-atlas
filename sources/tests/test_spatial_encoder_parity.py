@@ -123,7 +123,7 @@ class TestSpatialEncoderParity(unittest.TestCase):
         model.eval()
         torch.save(model.state_dict(), cls.path_model.joinpath("spatial_encoder.pt"))
         # The manifest is written straight from the in-memory meta dict,
-        # exactly as training/train_spatial_encoder.py does.
+        # exactly as scripts/run_channel_model.py does.
         meta = {
             "VINTAGE": "2026_W26", "FEATURES": cls.features,
             "MODEL_CLASS": "NeighborInpaintingModel",

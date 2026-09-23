@@ -41,7 +41,9 @@ CHANNEL_CONFIG = {
     "context": {"n_cell_pcs": 50, "n_gene_pcs": 50},
 }
 FEATURES = ["rms_lf", "psd_lfp", "spike_count"]
-UNIT_CONFIG = {"shared_latent_dim": 32, "gmm_components": 16, "seed": 0}
+UNIT_CONFIG = {"modality_latent_dim": 20, "use_acg": True, "use_stpc": True, "gmm_components": 25,
+               "knn_decoder_k": 20, "seed": 0}
+UNIT_FEATURES = ["depolarisation_slope", "tip_val", "polarity"]
 
 
 # ---- pure synthesis -------------------------------------------------------------------------
@@ -60,12 +62,16 @@ def test_build_channel_meta_maps_release_config():
 
 
 def test_build_unit_meta_maps_release_config():
-    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
-    assert meta["MODEL_CLASS"] == "MultimodalAutoencoder"
+    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01", UNIT_FEATURES)
+    assert meta["MODEL_CLASS"] == "UnitAutoencoder"
     assert model_packaging.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_packaging.TASK_UNIT_ENCODING
     assert meta["VINTAGE"] == "2026_W26"
-    assert meta["LATENT_DIM"] == 32
-    assert meta["GMM_COMPONENTS"] == 16
+    # Joint latent = one block per modality.
+    assert meta["MODALITIES"] == ["waveform", "acg", "stpc"]
+    assert meta["LATENT_DIM"] == 60
+    assert meta["GMM_COMPONENTS"] == 25
+    assert meta["KNN_K"] == 20
+    assert meta["FEATURES"] == UNIT_FEATURES
     assert meta["PROJECT"] == "ibl_neuropixel_brainwide_01"
 
 
@@ -114,24 +120,26 @@ def test_channel_meta_drives_write_manifest(tmp_path):
 
 
 def test_unit_meta_drives_write_manifest(tmp_path):
-    for name in (
-        model_registry.UNIT_AE_FILE,
-        model_registry.UNIT_GMM_FILE,
-        model_registry.UNIT_SCALER_FILE,
-        model_registry.UNIT_UNCOND_GMM_FILE,
-        model_packaging.MODEL_SPLIT_FILE,
-    ):
+    for name in (*repackage.UNIT_MODEL_FILES, model_registry.UNIT_CONFIG_FILE,
+                 model_registry.UNIT_COMPONENT_FEATURES_FILE, model_packaging.MODEL_SPLIT_FILE,
+                 *model_registry.ENCODER_CONTEXT_FILES):
         _touch(tmp_path.joinpath(name))
-    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
+    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01", UNIT_FEATURES)
 
     index = model_packaging.write_manifest(tmp_path, meta, method="gmm")
 
     assert index["task"] == model_packaging.TASK_UNIT_ENCODING
-    assert index["model_class"] == "MultimodalAutoencoder"
-    assert index["outputs"]["kind"] == "latent"
-    assert index["outputs"]["latent_dim"] == 32
+    assert index["model_class"] == "UnitAutoencoder"
+    # predict() maps positions to the ordered phenotype features.
+    assert index["inputs"]["columns"] == ["x", "y", "z"]
+    assert index["outputs"]["kind"] == "continuous"
+    assert index["outputs"]["columns"] == UNIT_FEATURES
+    assert index["outputs"]["latent_dim"] == 60
     assert index["artifacts"]["autoencoder"] == model_registry.UNIT_AE_FILE
-    assert index["artifacts"]["pt_gmm"] == model_registry.UNIT_GMM_FILE
+    assert index["artifacts"]["gmm"] == model_registry.UNIT_GMM_FILE
+    assert index["artifacts"]["knn_bank"] == model_registry.UNIT_KNN_BANK_FILE
+    assert set(index["artifacts"]["context"]) == set(model_registry.ENCODER_CONTEXT_FILES)
+    # The recorded unit data are never an artifact.
     assert index["data_source"]["requires_one"] is True
 
 

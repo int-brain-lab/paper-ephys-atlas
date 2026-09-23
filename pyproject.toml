@@ -13,7 +13,10 @@ requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
-	"ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git",
+    # Public inference API and the channel/unit-level interpolation models, with ibleatools' full
+    # feature stack (main uses [full]). Interim pin to the ibleatools branch that carries the
+    # reorganized interpolation models; repoint to ibleatools main once that branch is merged.
+    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@interpolation_models_arXiv",
 ]
 
 [project.urls]
@@ -22,3 +25,7 @@ Issues = "https://github.com/int-brain-lab/paper-ephys-atlas/issues"
 
 [tool.setuptools.packages.find]
 where = ["sources"]
+
+[tool.setuptools.package-data]
+# Hugging Face model-card templates rendered by ephys_atlas.publishing.
+ephys_atlas = ["model_cards/*.md"]

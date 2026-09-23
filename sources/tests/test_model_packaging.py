@@ -261,7 +261,7 @@ class TestManifestContent(unittest.TestCase):
     def test_unit_class_maps_to_unit_task(self):
         # The manifest carries the bare class name; MODEL_CLASS_TASKS infers the task from it.
         self.assertEqual(
-            model_packaging.MODEL_CLASS_TASKS["MultimodalAutoencoder"],
+            model_packaging.MODEL_CLASS_TASKS["UnitAutoencoder"],
             model_packaging.TASK_UNIT_ENCODING,
         )
 
@@ -369,7 +369,7 @@ class TestChecksumsWrite(unittest.TestCase):
             self.assertNotIn(name, paths)
 
     def test_the_trainers_run_directory_is_not_hashed(self):
-        # train_spatial_encoder.py writes its rolling early-stopping checkpoints to run/ inside
+        # The spatial trainer used to write its rolling early-stopping checkpoints to run/ inside
         # the model dir. They are optimizer state, useless to a caller, and were being both
         # hashed and uploaded -- 14.3 MB against a 4.6 MB model in ea-encoder-channel@2026_W32.
         run = self.path_model.joinpath("run")
