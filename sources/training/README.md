@@ -1,19 +1,28 @@
 # Model training
 
-Three entry points, one per published model family. Each trains **from scratch** and writes a
-**publish-ready release directory** — the canonical artifact filenames at the root plus the
-`ephysatlas_model.json` manifest as the single source of truth (no `meta.yaml`, no staging step).
-That directory loads through `ephysatlas.load_pretrained` unchanged and is ready for
-`scripts/publish_model_to_hf.py`.
+One entry point per published model family. Each trains **from scratch** and writes a
+**publish-ready release directory** -- the canonical artifact filenames at the root plus the
+`ephysatlas_model.json` manifest as the single source of truth. That directory loads through
+`ephysatlas.load_pretrained` unchanged.
 
 | Family | Script | HF repo | `--method` label |
 |---|---|---|---|
-| Region classifier | `train_region_classifier.py` | `int-brain-lab/ea-decoder-channel-xgboost` | `xgboost` |
-| Spatial encoder | `train_spatial_encoder.py` | `int-brain-lab/ea-encoder-channel` | `transformer` |
-| Unit encoder | `train_unit_encoder.py` | `int-brain-lab/ea-encoder-unit` | `gmm` |
+| Region classifier | `sources/training/train_region_classifier.py` | `int-brain-lab/ea-decoder-channel-xgboost` | `xgboost` |
+| Channel-level interpolation model (spatial encoder) | `scripts/run_channel_model.py --mode train` | `int-brain-lab/ea-encoder-channel` | `transformer` |
+| Unit-level interpolation model | `scripts/run_unit_model.py --mode train` | `int-brain-lab/ea-encoder-unit` | `gmm` |
+| Channel transformer | `scripts/train_and_package_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | `transformer` |
+
+The two interpolation models are trained, packaged (model card, golden example + `selftest`,
+checksums) and -- with `--upload` -- published in one command by their `scripts/run_*_model.py`
+driver; see the docstring at the top of each script. Their default mode, `inference`, loads the
+published model from the Hub and runs a small example instead. Downloads go to `~/ephys-atlas/data`
+and outputs to `~/ephys-atlas/results` (override with `--data-dir` / `--results-dir` or the
+`EPHYS_ATLAS_DATA_DIR` / `EPHYS_ATLAS_RESULTS_DIR` environment variables). Train the channel model
+of a vintage before its unit model: the unit model reuses the channel release's context volumes and
+probe split.
 
 > Every command below takes `--help` for the **full, always-current** flag list. This README is a
-> map — it shows the happy path and the flags you must pass, not an exhaustive parameter reference.
+> map -- it shows the happy path and the flags you must pass, not an exhaustive parameter reference.
 
 ## Prerequisites
 
@@ -46,44 +55,14 @@ Required: `--vintage`, `--data-dir` (where the feature tables are cached / downl
 directory is created under `<data-dir>/models` by default (override with `--models-dir`). Common
 extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help`.
 
-## 2. Spatial encoder (neighbour-inpainting transformer)
-
-One command: downloads the vintage's tables, refits the context volumes, trains the encoder (and its
-confidence model), builds the neighbour bank, and writes the release directory.
+## 2. Interpolation models (channel and unit level)
 
 ```bash
-python sources/training/train_spatial_encoder.py \
-    --vintage 2026_W26 \
-    --data-dir ~/ea_active
+python scripts/run_channel_model.py --mode train --vintage 2026_W39 [--upload]
+python scripts/run_unit_model.py --mode train --vintage 2026_W39 [--upload]
 ```
 
-Required: `--vintage`. Output defaults to `<data-dir>/<vintage>_encoder` (override with
-`--model-dir`). Extras: `--epochs`, `--conf-epochs`, `--device cpu|cuda|mps` (auto-detected). See
-`--help`.
-
-## 3. Unit encoder (multimodal autoencoder + PT-GMM)
-
-Two steps: first build the per-cell input arrays, then train from them.
-
-```bash
-# a. prepare the arrays (waveforms / acgs / ctx / xyz / pids) — lives in this repo (needs ONE/S3)
-python -m ephys_atlas.unit_level_encoder.prepare_latest_cells_encoder_data \
-    --out-dir ~/unit_arrays
-
-# b. train from those arrays
-python sources/training/train_unit_encoder.py \
-    --data-dir ~/unit_arrays \
-    --out-dir ~/models/2026_W26_unit \
-    --vintage 2026_W26 \
-    --split-json ~/ea_active/2026_W26_encoder/split.json
-```
-
-Training requires: `--data-dir` (the prepared arrays), `--out-dir`, `--vintage`. Pass `--split-json`
-pointing at the **spatial encoder's** `split.json` so both models hold out the same probes — the
-figures check this agreement before combining the two families. Extras: `--project`, `--device`.
-See `--help` on both commands.
-
-## 4. Unit-level region decoder (Point Transformer, figure 4)
+## 3. Unit-level region decoder (Point Transformer, figure 4)
 
 Not a published family yet: no release directory and no `--help`. The scripts are `#%%` cell
 scripts configured by environment variables (defaults live at the top of each file), so they can
@@ -109,7 +88,7 @@ python sources/training/train_point_transformer.py
 PT_SWEEP_DIR=<sweep dir> python sources/training/run_class_mode_sweep.py
 
 # d. the figure, from the sweep's test_predictions.npz files
-PT_SWEEP_DIR=<sweep dir> PT_FIG_DIR=<figure dir> python sources/figures/figure4.py --panels all
+PT_SWEEP_DIR=<sweep dir> PT_FIG_DIR=<figure dir> python scripts/figures/figure4.py --panels all
 ```
 
 Run options for `train_point_transformer.py`: `PT_MODEL_VARIANT=pt|mlp` (the MLP baseline drops

@@ -1,0 +1,481 @@
+"""Train and publish, or try out, the channel-level interpolation model (the spatial encoder).
+
+The channel-level model predicts the electrophysiological features expected at a recording
+channel's position, from the molecular context there (MERFISH + AGEA PCA volumes) and the recorded
+features of nearby channels on other insertions. Its source code lives in ``ibleatools``
+(``ephysatlas.spatial_encoder``); this script is the user-facing driver.
+
+Two modes:
+
+``inference`` (default)
+    Loads the published model from the Hugging Face Hub, checks it reproduces its shipped golden
+    output (``selftest``), and predicts the features along a synthetic probe trajectory. Writes a
+    table and a figure to ``RESULTS_DIR``. Needs no IBL account.
+
+``train``
+    Downloads the vintage's channel feature tables into ``DATA_DIR`` (needs ONE credentials for the
+    IBL S3 bucket), trains the encoder and its probe-confidence model, evaluates them on the
+    held-out insertions, and writes the publish-ready release to
+    ``RESULTS_DIR/releases/ea-encoder-channel/<vintage>``: weights, context volumes, neighbour bank,
+    training-data statistics, split, evaluation results, golden example (the expected output of
+    ``selftest``), model card and ``ephysatlas_model.json``. With ``--upload`` the release is
+    pushed to ``int-brain-lab/ea-encoder-channel`` and tagged ``<vintage>`` (private repository;
+    needs a write token, see below).
+
+Usage::
+
+    python scripts/run_channel_model.py                          # inference example
+    python scripts/run_channel_model.py --mode train             # train + package locally
+    python scripts/run_channel_model.py --mode train --upload    # ... and publish
+
+Before uploading, authenticate once with ``hf auth login`` (or set ``HF_TOKEN``) using a token with
+write access to the ``int-brain-lab`` organisation. The repository is created private; make it
+public in the Hub web UI once reviewed.
+"""
+
+# %%
+import argparse
+import logging
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s: %(message)s")
+_logger = logging.getLogger("run_channel_model")
+
+# %% ---------------------------------------------------------------------------------------------
+# User settings. Every one of them can also be given on the command line (see --help).
+# ------------------------------------------------------------------------------------------------
+MODE = "inference"  # "inference" or "train"
+REPO_ID = "int-brain-lab/ea-encoder-channel"
+VINTAGE = "2026_W39"  # feature release to train on, and the Hub tag the model is published under
+UPLOAD = False  # train mode: push the packaged release to REPO_ID, tagged VINTAGE
+DEVICE = None  # None: auto-detect (cuda, mps, cpu)
+
+# Everything downloaded goes under DATA_DIR, everything produced under RESULTS_DIR. Both default to
+# ~/ephys-atlas/{data,results}, outside this repository (see ephys_atlas.paths).
+data_dir = DATA_DIR
+results_dir = RESULTS_DIR
+
+
+@dataclass
+class TrainConfig:
+    """Hyperparameters of the released channel-level model."""
+
+    project: str = "ea_active"
+    agg: str = "agg_full"
+
+    n_cell_pcs: int = 50
+    n_gene_pcs: int = 50
+
+    radius_um: int = 500
+    m_max: int = 8
+    batch_size_train: int = 1024
+    batch_size_eval: int = 1024
+
+    d_model: int = 128
+    nhead: int = 8
+    depth: int = 2
+    drop: float = 0.15
+    epochs: int = 50
+    lr: float = 1e-4
+    weight_decay: float = 1e-2
+    lambda_ctr: float = 0.1
+    pos_radius_um: int = 500
+    patience: int = 5
+
+    conf_epochs: int = 50
+    conf_batch_size: int = 16
+    conf_samples_per_probe: int = 8
+
+    seed: int = 0
+
+
+# %% ---------------------------------------------------------------------------------------------
+# Training
+# ------------------------------------------------------------------------------------------------
+def _neighbor_handles(train_loader) -> dict:
+    """The train-split neighbour bank the collate function draws from."""
+    collate = train_loader.collate_fn
+    return {
+        "bank_xyz": collate.bank_xyz,
+        "bank_feat": collate.bank_feat,
+        "bank_pid": collate.bank_pid,
+        "nn_bank": collate.nn,
+        "radius_um": int(getattr(collate, "radius_um", round(collate.r_m * 1e6))),
+        "m_max": int(getattr(collate, "m_max", collate.M)),
+    }
+
+
+def _frozen_split(frozen_release: str, vintage: str):
+    """Split and context volumes of an already-published release, to retrain it reproducibly."""
+    from ephysatlas import load_pretrained
+
+    released = load_pretrained(frozen_release, revision=vintage)
+    return released.split(), released.context_dir
+
+
+def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None) -> Path:
+    """Train the channel-level model from scratch and write its publish-ready release directory.
+
+    Args:
+        vintage (str): Feature release to train on, e.g. ``"2026_W39"``.
+        device: torch device.
+        cfg (TrainConfig): Hyperparameters.
+        frozen_release (str, optional): A published release (Hub repo id or local directory) of
+            the same vintage whose probe split and context PCA volumes are reused instead of being
+            regenerated -- retraining then stays compatible with the unit-level model built on it.
+
+    Returns:
+        Path: The release directory.
+    """
+    import shutil
+
+    import torch
+    from ephys_atlas.release import write_spatial_release
+    from ephysatlas import model_registry
+    from ephysatlas.fixtures import misaligned_pids
+    from ephysatlas.spatial_encoder.model import (
+        NeighborInpaintingModel,
+        ProbeConfidenceTrainConfig,
+        ProbeSequenceConfidenceTransformer,
+        build_probe_confidence_datasets,
+        evaluate_probe_confidence_model,
+        evaluate_r2_per_feature,
+        train_hybrid,
+        train_probe_confidence_model,
+    )
+    from ephysatlas.spatial_encoder.utils import (
+        FEATURE_GROUPS,
+        FEATURE_LIST,
+        AtlasPCAConfig,
+        ContextAtlasManager,
+        LoadInsertionData,
+        build_channels_plus_emptyvoxels_with_neighbors,
+    )
+    from one.api import ONE
+
+    start = time.time()
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{vintage}_encoder")
+    if path_model.exists():
+        shutil.rmtree(path_model)
+    path_model.mkdir(parents=True)
+    # Early-stopping checkpoints carry optimizer state: training scratch, kept out of the release.
+    run_dir = results_dir.joinpath("training_runs", "channel_model", vintage)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _logger.info(f"training {vintage} on {device}; release -> {path_model}")
+
+    # ----- context volumes: fitted afresh for a new vintage, or reused from its release -----
+    split_manifest = None
+    ctx_cfg = AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs)
+    if frozen_release:
+        split_manifest, context_dir = _frozen_split(frozen_release, vintage)
+        for name in model_registry.ENCODER_CONTEXT_FILES:
+            shutil.copy2(Path(context_dir).joinpath(name), path_model.joinpath(name))
+    ctx_manager = ContextAtlasManager(
+        ctx_cfg, regenerate_context=not frozen_release, output_dir=path_model
+    )
+
+    # ----- data: the vintage's denoised channel features, downloaded into data_dir -----
+    pid_names, ephys, probe_positions, _ = LoadInsertionData(
+        project=cfg.project, agg=cfg.agg, VINTAGE=vintage, path_data=data_dir
+    )
+    pid_names = [str(x) for x in pid_names]
+    (
+        train_loader,
+        _,
+        val_loader,
+        test_loader,
+        e_mean,
+        e_std,
+        ctx_mean,
+        ctx_std,
+        split_info,
+        preprocessing_stats,
+    ) = build_channels_plus_emptyvoxels_with_neighbors(
+        ctx_manager,
+        ephys,
+        probe_positions,
+        RADIUS_UM=cfg.radius_um,
+        M_MAX=cfg.m_max,
+        pid_names=pid_names,
+        batch_size_train=cfg.batch_size_train,
+        batch_size_eval=cfg.batch_size_eval,
+        seed=cfg.seed,
+        split_manifest=split_manifest,
+        return_preprocessing_stats=True,
+    )
+    f_ctx, f_e = int(ctx_mean.numel()), int(e_mean.numel())
+    _logger.info(
+        f"f_ctx={f_ctx} f_e={f_e}; insertions train={len(split_info['p_tr_names'])} "
+        f"val={len(split_info['p_va_names'])} test={len(split_info['p_te_names'])}"
+    )
+
+    # ----- the interpolation model -----
+    base_model = NeighborInpaintingModel(
+        f_ctx=f_ctx,
+        f_ephys=f_e,
+        f_out=f_e,
+        e_mean=e_mean,
+        e_std=e_std,
+        ctx_mean=ctx_mean,
+        ctx_std=ctx_std,
+        d_model=cfg.d_model,
+        nhead=cfg.nhead,
+        depth=cfg.depth,
+        drop=cfg.drop,
+    ).to(device)
+    optimizer = torch.optim.AdamW(base_model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    base_model, base_meters, best_epoch, best_value = train_hybrid(
+        base_model,
+        train_loader,
+        val_loader,
+        optimizer,
+        epochs=cfg.epochs,
+        device=device,
+        lambda_sup=1.0,
+        lambda_ctr=cfg.lambda_ctr,
+        pos_radius_um=cfg.pos_radius_um,
+        patience=cfg.patience,
+        checkpoint_path=str(run_dir.joinpath("base_model_best.pt")),
+    )
+    _logger.info(f"[base] best_epoch={best_epoch} best_value={best_value}")
+
+    # ----- the probe-confidence model -----
+    conf_cfg = ProbeConfidenceTrainConfig(
+        epochs=cfg.conf_epochs,
+        batch_size=cfg.conf_batch_size,
+        samples_per_probe=cfg.conf_samples_per_probe,
+        seed=cfg.seed,
+    )
+    conf_architecture = dict(
+        f_ctx=f_ctx,
+        f_e=f_e,
+        d_model=conf_cfg.d_model,
+        nhead=conf_cfg.nhead,
+        depth=conf_cfg.depth,
+        mlp_ratio=conf_cfg.mlp_ratio,
+        drop=conf_cfg.drop,
+    )
+    conf_model = ProbeSequenceConfidenceTransformer(**conf_architecture).to(device)
+    handles = _neighbor_handles(train_loader)
+    train_conf_ds, val_conf_ds, conf_ds_info = build_probe_confidence_datasets(
+        one=ONE(),
+        pid_names=pid_names,
+        ctx_manager=ctx_manager,
+        ephys=ephys,
+        probe_positions=probe_positions,
+        split_info=split_info,
+        base_model=base_model.to(device),
+        cfg=conf_cfg,
+        handles=handles,
+    )
+    _logger.info(f"[confidence dataset] {conf_ds_info}")
+    conf_model, conf_info, _ = train_probe_confidence_model(
+        conf_model,
+        train_ds=train_conf_ds,
+        val_ds=val_conf_ds,
+        device=device,
+        f_ctx=f_ctx,
+        f_e=f_e,
+        cfg=conf_cfg,
+        checkpoint_path=str(run_dir.joinpath("probe_confidence_best.pt")),
+    )
+
+    # ----- evaluation on the held-out insertions -----
+    r2 = evaluate_r2_per_feature(base_model, test_loader, e_mean, e_std, device=device)
+    r2 = r2.detach().cpu().numpy()
+    _logger.info(f"[base] mean test R2: {float(np.nanmean(r2)):.4f}")
+    conf_eval = evaluate_probe_confidence_model(
+        conf_model=conf_model,
+        dataset=val_conf_ds,
+        device=device,
+        batch_size=conf_cfg.batch_size,
+        title="Validation synthetic probe confidence",
+    )
+    results = {
+        "test_r2": {
+            "split": "test",
+            "n_test_insertions": len(split_info["p_te_names"]),
+            "mean_r2": float(np.nanmean(r2)),
+            "per_feature": dict(zip(FEATURE_LIST, r2.tolist())),
+        },
+        "confidence_validation": {
+            "split": "validation (synthetic misalignments)",
+            "accuracy": float(conf_eval["acc"]),
+            "confusion_matrix": np.asarray(conf_eval["cm"]).tolist(),
+            "classes": ["good", "suspicious"],
+            "n_valid_channels": len(conf_eval["labels"]),
+        },
+    }
+
+    # ----- the publish-ready release -----
+    meta = dict(
+        RANDOM_SEED=cfg.seed,
+        VINTAGE=vintage,
+        MODEL_CLASS="NeighborInpaintingModel",
+        FEATURES=list(FEATURE_LIST),
+        F_CTX=f_ctx,
+        D_MODEL=cfg.d_model,
+        NHEAD=cfg.nhead,
+        DEPTH=cfg.depth,
+        DROP=cfg.drop,
+        RADIUS_UM=float(cfg.radius_um),
+        M_MAX=cfg.m_max,
+        ALLOW_SAME_PROBE=False,
+        N_CELL_PCS=cfg.n_cell_pcs,
+        N_GENE_PCS=cfg.n_gene_pcs,
+        TRAINING=dict(
+            training_size=len(split_info["p_tr_names"]),
+            validation_size=len(split_info["p_va_names"]),
+            testing_size=len(split_info["p_te_names"]),
+            best_epoch=int(best_epoch),
+            mean_test_r2=float(np.nanmean(r2)),
+        ),
+        DATA=dict(project=cfg.project, agg=cfg.agg, table="raw_ephys_features_denoised.pqt"),
+        PREPROCESSING=dict(
+            clip_percentiles=[0.5, 99.5],
+            clipping="per feature, thresholds from the training channels",
+            standardisation="clipped training channels (features); all non-recorded atlas voxels (context)",
+            stats_file=model_registry.ENCODER_STATS_FILE,
+            hemisphere="x mirrored to the left hemisphere (x = -|x|)",
+        ),
+        CONFIDENCE=dict(architecture=conf_architecture, training=asdict(conf_cfg)),
+        HYPERPARAMETERS=dict(**asdict(cfg), feature_groups=FEATURE_GROUPS),
+    )
+    # The bank is exactly the one the model trained against; its pid entries are probe indices.
+    bank_pid = np.array([str(pid_names[int(i)]) for i in handles["bank_pid"]], dtype=str)
+    split_info = {
+        **split_info,
+        "seed": cfg.seed,
+        "excluded_pids": sorted(str(p) for p in misaligned_pids),
+    }
+    manifest = write_spatial_release(
+        path_model,
+        base_model,
+        meta,
+        handles["bank_xyz"],
+        handles["bank_feat"],
+        bank_pid,
+        conf_model=conf_model,
+        conf_architecture=conf_architecture,
+        split_info=split_info,
+        preprocessing_stats=preprocessing_stats,
+        results=results,
+        training=dict(
+            best_epoch=int(best_epoch),
+            best_value=float(best_value),
+            meters=base_meters,
+            confidence=conf_info,
+        ),
+    )
+    _logger.info(f"wrote release at {path_model} (task={manifest['task']}) in {time.time() - start:.0f} s")
+    return path_model
+
+
+def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None:
+    """Card, golden example + selftest, checksums; then optionally upload to the Hub."""
+    from ephys_atlas.publishing import package_model, publish_model
+
+    features_dir = data_dir.joinpath("ea_active", vintage, "agg_full")
+    package_model(path_model, repo_id=REPO_ID, revision=vintage, features=features_dir)
+    if upload:
+        publish_model(path_model, repo_id=REPO_ID, revision=vintage)
+    else:
+        _logger.info(f"not uploaded (UPLOAD=False). Publish later with --mode publish --model-dir {path_model}")
+
+
+# %% ---------------------------------------------------------------------------------------------
+# Inference example
+# ------------------------------------------------------------------------------------------------
+def inference(vintage: str, device, model_id: str = None) -> Path:
+    """Load the published model, self-test it and predict features along a synthetic probe."""
+    import matplotlib.pyplot as plt
+    from ephys_atlas.anatomy import synthetic_probe
+    from ephysatlas import load_pretrained
+
+    out_dir = results_dir.joinpath("channel_model_inference", vintage)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    model = load_pretrained(model_id or REPO_ID, revision=vintage, device=device)
+    model.selftest()
+    _logger.info(f"loaded {model.index['model_id']} ({len(model.features)} features); selftest passed")
+
+    probe = synthetic_probe()
+    predictions = model.predict(probe.loc[:, ["x", "y", "z"]])
+    table = probe.join(predictions)
+    table.to_csv(out_dir.joinpath("synthetic_probe_predictions.csv"))
+    print(table.iloc[:: max(1, len(table) // 10)].loc[:, ["acronym", "z"] + list(predictions.columns[:4])])
+
+    # One feature from each group, along depth, with the region boundaries of the trajectory.
+    shown = [f for f in ("rms_lf", "psd_delta", "rms_ap", "spike_width_secs") if f in model.features]
+    depth_um = (probe["z"].max() - probe["z"]) * 1e6
+    fig, axes = plt.subplots(1, len(shown), figsize=(3 * len(shown), 6), sharey=True)
+    for ax, feature in zip(np.atleast_1d(axes), shown):
+        ax.plot(predictions[f"pred_{feature}"].to_numpy(), depth_um)
+        ax.set_title(feature)
+        for boundary in np.flatnonzero(probe["acronym"].to_numpy()[1:] != probe["acronym"].to_numpy()[:-1]):
+            ax.axhline(depth_um.iloc[boundary], color="0.8", lw=0.5)
+    np.atleast_1d(axes)[0].set_ylabel("depth along the synthetic probe (um)")
+    np.atleast_1d(axes)[0].invert_yaxis()
+    fig.suptitle(f"channel-level model {model.index['model_id']}: vertical probe at ML=-2 mm AP=-2 mm")
+    fig.tight_layout()
+    fig.savefig(out_dir.joinpath("synthetic_probe_predictions.png"), dpi=150)
+    _logger.info(f"wrote {out_dir}")
+    return out_dir
+
+
+# %% ---------------------------------------------------------------------------------------------
+def main(argv=None):
+    global data_dir, results_dir
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--mode", choices=("inference", "train", "publish"), default=MODE)
+    parser.add_argument("--vintage", default=VINTAGE)
+    parser.add_argument("--upload", action="store_true", default=UPLOAD, help="train: push to the Hub")
+    parser.add_argument("--data-dir", type=Path, default=data_dir, help="where downloads are stored")
+    parser.add_argument("--results-dir", type=Path, default=results_dir, help="where outputs are written")
+    parser.add_argument("--device", default=DEVICE, help="torch device; default: auto-detect")
+    parser.add_argument("--epochs", type=int, default=None, help="train: override the model's epochs")
+    parser.add_argument("--conf-epochs", type=int, default=None, help="train: override the confidence epochs")
+    parser.add_argument(
+        "--frozen-release",
+        default=None,
+        help="train: reuse the split and context volumes of this published release (repo id or "
+        "directory) of the same vintage, e.g. to retrain without invalidating the unit model",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="inference: a Hub repo id or local release directory instead of REPO_ID",
+    )
+    parser.add_argument("--model-dir", type=Path, default=None, help="publish: a packaged release directory")
+    args = parser.parse_args(argv)
+    data_dir, results_dir = Path(args.data_dir), Path(args.results_dir)
+
+    import torch
+    from ephysatlas.spatial_encoder.utils import get_device
+
+    device = torch.device(args.device) if args.device else get_device()
+    if args.mode == "inference":
+        inference(args.vintage, device, model_id=args.model)
+    elif args.mode == "train":
+        cfg = TrainConfig()
+        cfg.epochs = args.epochs if args.epochs is not None else cfg.epochs
+        cfg.conf_epochs = args.conf_epochs if args.conf_epochs is not None else cfg.conf_epochs
+        path_model = train(args.vintage, device, cfg, frozen_release=args.frozen_release)
+        package_and_publish(path_model, args.vintage, upload=args.upload)
+    else:
+        from ephys_atlas.publishing import publish_model
+
+        if args.model_dir is None:
+            parser.error("--mode publish needs --model-dir")
+        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.vintage)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

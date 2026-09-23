@@ -111,3 +111,28 @@ class EncodingAtlas(AllenAtlas):
         # the output is the convex surface of the brain - note that we
         self.convex_top = np.zeros_like(self.top) * np.nan
         self.convex_top[iok] = z
+
+
+def synthetic_probe(ml_um=-2000.0, ap_um=-2000.0, depth_um=4000.0, pitch_um=20.0):
+    """Channel positions of a vertical insertion (IBL frame, metres) that stay inside the brain.
+
+    Returns:
+        pd.DataFrame: indexed by ``(pid, channel)``, columns ``x, y, z`` and the Beryl ``acronym``.
+    """
+    import pandas as pd
+
+    brain_atlas = AllenAtlas(25)
+    n = int(depth_um / pitch_um) + 1
+    xyz = np.zeros((n, 3))
+    xyz[:, 0] = ml_um * 1e-6
+    xyz[:, 1] = ap_um * 1e-6
+    top = brain_atlas.bc.i2z(0)  # dorsal-most voxel
+    xyz[:, 2] = top - np.arange(n) * pitch_um * 1e-6
+    regions = brain_atlas.get_labels(xyz, mapping="Beryl", mode="clip")
+    keep = regions != 0
+    xyz = xyz[keep]
+    acronyms = brain_atlas.regions.id2acronym(regions[keep], mapping="Beryl")
+    index = pd.MultiIndex.from_arrays(
+        [["synthetic_probe"] * len(xyz), np.arange(len(xyz))], names=["pid", "channel"]
+    )
+    return pd.DataFrame({"x": xyz[:, 0], "y": xyz[:, 1], "z": xyz[:, 2], "acronym": acronyms}, index=index)

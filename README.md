@@ -14,6 +14,29 @@ The [`sources/spike_ephys/`](sources/spike_ephys) package holds the model code: 
 Only the code is version-controlled. Trained weights and large run artifacts (`.pth`, `.pkl`, checkpoints) are not committed — they live outside the repo (e.g. under the data directory) and must be supplied locally to run inference.
 
 
+## Interpolation models (channel and unit level)
+
+The channel-level interpolation model (spatial encoder) predicts the electrophysiological features
+expected at a brain position; the unit-level model predicts the putative cell-type composition and
+waveform phenotype of the units recorded there. Their source code lives in
+[`ibleatools`](https://github.com/int-brain-lab/ibleatools) (`ephysatlas.spatial_encoder`,
+`ephysatlas.unit_level_encoder`); this repository holds the code that uses them:
+
+| | |
+|---|---|
+| `scripts/run_channel_model.py` | train + publish (`--mode train [--upload]`) or try out (default) the channel-level model |
+| `scripts/run_unit_model.py` | the same for the unit-level model |
+| `scripts/figures/` | the paper figures (`figure1.py` ... `supp_fig5.py`) |
+| `scripts/generate_dense_ephys_atlas_50um.py` | the dense 50 µm channel-level atlas (HDF5) |
+
+Every script loads the published models from the Hugging Face Hub
+(`int-brain-lab/ea-encoder-channel`, `int-brain-lab/ea-encoder-unit`, pinned to a vintage tag)
+with `ephysatlas.load_pretrained`. Downloads go to `~/ephys-atlas/data` and outputs (releases,
+figures, diagnostics) to `~/ephys-atlas/results`, outside the repository; set the
+`EPHYS_ATLAS_DATA_DIR` / `EPHYS_ATLAS_RESULTS_DIR` environment variables to move them. Run the figure
+scripts from `scripts/figures/`, which holds their shared helpers (`_release.py`,
+`unit_level_vis.py`).
+
 ## Configuration instructions
 The configuration file is located in `config-ephys-atlas.yaml`.
 It contains local data storage paths and some parameters for the analysis. To avoid committing changes to this file, it is ignored by git. To make changes to the configuration, copy the template file and edit the copy:

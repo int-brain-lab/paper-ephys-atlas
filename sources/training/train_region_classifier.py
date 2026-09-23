@@ -1,7 +1,7 @@
 """Train the region classifier (Model family 1) from scratch, end to end.
 
-This is the third and final ``training/`` entry point, alongside ``train_spatial_encoder.py`` and
-``train_unit_encoder.py``. Its output **is** the publish-ready release layout: per-fold and global
+The channel- and unit-level interpolation models are trained by ``scripts/run_channel_model.py``
+and ``scripts/run_unit_model.py``. This script's output **is** the publish-ready release layout: per-fold and global
 XGBoost weights (``model.ubj``), the cross-validation split (``split.json``), and the manifest
 (``ephysatlas_model.json``) as the single source of truth -- no ``meta.yaml`` scaffold at any level.
 So the directory loads through ``load_pretrained`` unchanged and is ready for
