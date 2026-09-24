@@ -1001,7 +1001,8 @@ def _panel_d_distributions(bundle, fig_cfg):
     requested_features = [
         ("peak_to_trough_ratio_log", "Peak/trough ratio (log)", 1.0, 0.0),
         ("spike_width_secs", "Spike width (ms)", 1e3, sample_s),
-        ("depolarisation_slope", "Depolarization slope", 1.0, 0.0),
+        # Model-space waveforms are max-abs normalised: amplitude per ms, as in Supp. Fig. 2.
+        ("depolarisation_slope", "Depolarization slope (norm. amp./ms)", 1e-3, 0.0),
     ]
     selected = [
         _feature_index(data.waveform_feature_names, key) for key, _, _, _ in requested_features
@@ -1094,7 +1095,7 @@ def _panel_d_distributions(bundle, fig_cfg):
     return out
 
 
-PANEL_D_CACHE_VERSION = 8
+PANEL_D_CACHE_VERSION = 9  # 9: depolarisation slope in norm. amp./ms
 
 
 def _model_tag(bundle) -> str:
@@ -1244,11 +1245,11 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
     feature_titles = list(
         distributions.get(
             "_feature_titles",
-            ["Peak/trough ratio (log)", "Spike width (ms)", "Depolarization slope"],
+            ["Peak/trough ratio (log)", "Spike width (ms)", "Depolarization slope (norm. amp./ms)"],
         )
     )
     feature_scales = list(
-        distributions.get("_feature_scales", [1.0, 1e3, 1.0])
+        distributions.get("_feature_scales", [1.0, 1e3, 1e-3])
     )
     feature_quanta = list(distributions.get("_feature_quanta", [0.0] * len(feature_scales)))
     n_rows = len(feature_titles)

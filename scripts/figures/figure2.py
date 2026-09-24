@@ -477,7 +477,7 @@ def plot_ephys_atlas_interpolation_summary(
     feature_titles=(
         r"PSD delta [dB rel. $V^2$/Hz]",
         "RMS AP [dB rel. V]",
-        "Spike width [s]",
+        "Spike width [ms]",
     ),
     feature_scales=None,
     cmap="inferno",
@@ -493,7 +493,7 @@ def plot_ephys_atlas_interpolation_summary(
     feature_scales = feature_scales or {
         "psd_delta": 1.0,
         "rms_ap": 1.0,
-        "spike_width_secs": 1.0,
+        "spike_width_secs": 1e3,  # seconds -> ms
     }
 
     rng = np.random.default_rng(seed)
