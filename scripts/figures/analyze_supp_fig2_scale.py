@@ -156,14 +156,13 @@ def _build_bundle(reference):
         prepared_data_dir=fig_cfg.prepared_data_dir,
     )
     cfg = bundle.cfg
-    cfg.feature_slice_count = int(fig_cfg.feature_count)
     cfg.feature_slice_seed = int(fig_cfg.seed) + 20260831
     return fig_cfg, bundle
 
 
 def _selected_features(reference, bundle, fig_cfg):
     print("[3/7] Reproducing panel-b feature selection...")
-    indices = np.asarray(reference.choose_feature_slice_indices(bundle.data, bundle.cfg), dtype=int)
+    indices = np.asarray(reference.panel_feature_indices(bundle.data), dtype=int)
     names = [str(bundle.data.waveform_feature_names[int(index)]) for index in indices]
     print("      Selected features: " + ", ".join(names))
     return indices, names

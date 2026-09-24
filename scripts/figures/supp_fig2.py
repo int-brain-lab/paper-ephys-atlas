@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import textwrap
+from typing import NamedTuple
 
 import matplotlib.pyplot as plt
+from matplotlib.cm import ScalarMappable
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from matplotlib.colors import Normalize
+from matplotlib.colors import TwoSlopeNorm
 import numpy as np
 
 from ibl_style.style import figure_style
@@ -19,7 +22,6 @@ from ephysatlas.unit_level_encoder.baselines import RegionalGaussianBaseline, Sp
 # the shared figure helpers (sibling modules of this script).
 from _release import UNIT_MODEL_REPO_ID, VINTAGE, data_dir, figures_dir, unit_release
 from unit_level_vis import (
-    choose_feature_slice_indices,
     feature_nll_comparison,
     publication_feature_slice_data,
     reconstruction_examples_all_modalities,
@@ -37,7 +39,6 @@ class FigureConfig:
     dpi: int = 600
     seed: int = 0
     reconstruction_examples_per_modality: int = 2
-    feature_count: int = 5
     nll_samples_per_test_unit: int = 4
     panel_b_color_quantiles: tuple[float, float] = (0.005, 0.995)
     panel_a_candidate_pool: int = 512
@@ -58,6 +59,60 @@ METHOD_ORDER = (
 )
 
 PANEL_B_COLUMN_ORDER = ("Observed TEST",) + METHOD_ORDER
+
+
+class PanelFeature(NamedTuple):
+    """A waveform feature shown in panels b and c."""
+
+    feature: str  # name in data.waveform_feature_names
+    label: str  # readable name: panel-c tick, panel-b row
+    unit: str  # panel-b unit after ``scale``; "" when dimensionless
+    scale: float  # panel-b display units per model-space unit
+
+
+# Panels b and c, in this order. Values are model-space features (the max-abs normalised
+# waveforms the model sees), so the slopes are in normalised amplitude per time, not volts.
+PANEL_FEATURES = (
+    PanelFeature("spike_width_secs", "Spike width", "ms", 1e3),
+    PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0),
+    PanelFeature("spatial_spread_um", "Spatial spread", "µm", 1.0),
+    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3),
+    PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3),
+)
+
+
+def panel_feature_indices(data) -> np.ndarray:
+    """Indices of :data:`PANEL_FEATURES` in ``data.waveform_feature_names``, in panel order."""
+    names = [str(name) for name in data.waveform_feature_names]
+    missing = [f.feature for f in PANEL_FEATURES if f.feature not in names]
+    if missing:
+        raise KeyError(
+            f"Supplementary Fig. 2 shows {missing}, which the unit data does not describe; "
+            f"its waveform features are {names}"
+        )
+    return np.asarray([names.index(f.feature) for f in PANEL_FEATURES], dtype=int)
+
+
+def _panel_feature(data, findex) -> PanelFeature:
+    name = str(data.waveform_feature_names[int(findex)])
+    return next(f for f in PANEL_FEATURES if f.feature == name)
+
+
+def _row_label(feature: PanelFeature) -> str:
+    unit = f"\n({feature.unit})" if feature.unit else ""
+    return textwrap.fill(feature.label, 16) + unit
+
+
+def _centred_norm(values, quantiles) -> TwoSlopeNorm:
+    """Diverging colour scale centred on the median of ``values``, spanning its quantiles."""
+    finite = np.asarray(values, dtype=float)
+    finite = finite[np.isfinite(finite)]
+    if len(finite) == 0:
+        return TwoSlopeNorm(vcenter=0.0, vmin=-1.0, vmax=1.0)
+    lo, hi = (float(q) for q in np.quantile(finite, quantiles))
+    center = float(np.median(finite))
+    eps = max(abs(center), abs(lo), abs(hi), 1e-12) * 1e-3
+    return TwoSlopeNorm(vcenter=center, vmin=min(lo, center - eps), vmax=max(hi, center + eps))
 
 
 def _panel_label(ax, label):
@@ -341,38 +396,25 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
     )
     predictions = {"Observed TEST": observed, **predictions}
 
+    # One narrow extra column holds each row's colour bar.
     gs = GridSpecFromSubplotSpec(
         len(feature_indices),
-        len(PANEL_B_COLUMN_ORDER),
+        len(PANEL_B_COLUMN_ORDER) + 1,
         subplot_spec=spec,
+        width_ratios=[1.0] * len(PANEL_B_COLUMN_ORDER) + [0.12],
         hspace=0.08,
         wspace=0.05,
     )
     first = None
 
-    # Use the empirical held-out TEST distribution as the reference scale.
-    # Every method and the observed slice therefore share exactly the same
-    # original-unit color limits for a given feature.
-    qlo, qhi = fig_cfg.panel_b_color_quantiles
-    limits = {}
-    for row, _ in enumerate(feature_indices):
-        observed_test = np.asarray(observed["all_test_features"][:, row], dtype=float)
-        finite = observed_test[np.isfinite(observed_test)]
-        if len(finite) == 0:
-            lo, hi = -1.0, 1.0
-        else:
-            lo, hi = np.quantile(finite, [qlo, qhi])
-            if hi <= lo:
-                center = float(np.nanmedian(finite))
-                eps = max(abs(center) * 1e-3, 1e-8)
-                lo, hi = center - eps, center + eps
-        if lo < 0.0 < hi:
-            magnitude = max(abs(float(lo)), abs(float(hi)))
-            lo, hi = -magnitude, magnitude
-        for name in PANEL_B_COLUMN_ORDER:
-            limits[(row, name)] = (float(lo), float(hi))
-
     for row, findex in enumerate(feature_indices):
+        feature = _panel_feature(data, findex)
+        # The held-out TEST distribution is the reference scale: every method and the observed
+        # slice share one diverging colour scale per feature, centred on the observed median.
+        norm = _centred_norm(
+            np.asarray(observed["all_test_features"][:, row], dtype=float) * feature.scale,
+            fig_cfg.panel_b_color_quantiles,
+        )
         for col, name in enumerate(PANEL_B_COLUMN_ORDER):
             ax = fig.add_subplot(gs[row, col])
             if first is None:
@@ -380,8 +422,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
 
             payload = predictions[name]
             xyz_um = payload["xyz_m"] * 1e6
-            values = np.asarray(payload["features"][:, row], dtype=float)
-            vmin, vmax = limits[(row, name)]
+            values = np.asarray(payload["features"][:, row], dtype=float) * feature.scale
 
             _empty_atlas(ax, ba, coord_um)
             ax.scatter(
@@ -389,7 +430,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
                 xyz_um[:, 2],
                 c=values,
                 cmap="seismic",
-                norm=Normalize(vmin=vmin, vmax=vmax),
+                norm=norm,
                 s=4,
                 marker="s",
                 linewidths=0,
@@ -406,25 +447,40 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
                     title = f"Observed TEST probes\n(n={payload['n_probes']})"
                 ax.set_title(title, fontsize=6.5, pad=2)
             if col == 0:
-                ax.set_ylabel(
-                    data.waveform_feature_names[int(findex)],
-                    fontsize=6.5,
-                )
+                ax.set_ylabel(_row_label(feature), fontsize=6.5)
 
-    first.text(
-        0.0,
-        1.16,
+        # Compact colour bar right of the row: the observed 0.5th percentile, median, 99.5th.
+        cell = fig.add_subplot(gs[row, len(PANEL_B_COLUMN_ORDER)])
+        cell.axis("off")
+        cax = cell.inset_axes([0.0, 0.12, 0.35, 0.76])
+        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap="seismic"), cax=cax)
+        cbar.set_ticks([norm.vmin, norm.vcenter, norm.vmax])
+        cbar.ax.tick_params(labelsize=5.5, length=2, pad=1)
+        cbar.ax.yaxis.set_major_formatter(plt.FormatStrFormatter("%.3g"))
+        if feature.unit:
+            cbar.set_label(feature.unit, fontsize=5.5, labelpad=1)
+
+    # Above the first column's two-line title (offset in points, so it clears the title whatever
+    # the row height); at a fixed axes fraction it overlapped "Observed TEST probes".
+    first.annotate(
         f"Sagittal slice: ML={coord_um:.0f} µm",
-        transform=first.transAxes,
+        xy=(0.0, 1.0),
+        xycoords="axes fraction",
+        xytext=(0.0, 22.0),
+        textcoords="offset points",
         fontsize=6.5,
         ha="left",
+        va="bottom",
     )
     _panel_label_figure(fig, first, "b", dy=0.025)
     return predictions
 
 
 def draw_panel_c(fig, ax, nll, feature_names):
-    """Held-out feature NLL with features on x and methods as grouped bars."""
+    """Held-out feature NLL with features on x and methods as grouped bars.
+
+    ``feature_names`` are the tick labels (the readable :data:`PANEL_FEATURES` labels).
+    """
     methods = list(METHOD_ORDER)
     feature_names = list(feature_names)
 
@@ -673,14 +729,14 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     )
     data = bundle.data
     cfg = bundle.cfg
-    cfg.feature_slice_count = int(fig_cfg.feature_count)
+    # Seeds the Monte-Carlo feature expectations of the panel-b maps.
     cfg.feature_slice_seed = int(fig_cfg.seed) + 20260831
 
     examples = _choose_good_reconstruction_examples(
         bundle,
         fig_cfg,
     )
-    feature_indices = choose_feature_slice_indices(data, cfg)
+    feature_indices = panel_feature_indices(data)
     feature_names = [
         data.waveform_feature_names[int(i)]
         for i in feature_indices
@@ -703,7 +759,7 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     draw_panel_a(fig, outer[0], examples)
     predictions = draw_panel_b(fig, outer[1], bundle, methods, feature_indices, fig_cfg)
     ax_c = fig.add_subplot(outer[2])
-    draw_panel_c(fig, ax_c, nll, feature_names)
+    draw_panel_c(fig, ax_c, nll, [f.label for f in PANEL_FEATURES])
 
     if fig_cfg.run_diagnostics:
         _temporary_nll_sign_diagnostics(nll, feature_names)
