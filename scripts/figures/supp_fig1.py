@@ -5,7 +5,7 @@ Outputs (under the figures directory, outside the repository; see _release.py)
 interpolation_model_ablation_scores.csv
 supplementary_figure1_interpolation_ablation_coronal.pdf
 supplementary_figure1_interpolation_ablation_sagittal.pdf
-<results-dir>/ablation_checkpoints/<vintage>/
+<results-dir>/ablation_checkpoints/<vintage>/<release content hash>/
     SE_model_merfish_only_bilateral.pt
     SE_model_agea_only_bilateral.pt
 
@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import copy
 import csv
+import hashlib
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -139,6 +140,10 @@ class Config:
     # Ablation checkpoints are deliberately NOT stored in the release bundle.
     # They are supplementary-analysis artifacts rather than released models.
     ablation_checkpoint_root: Path = RESULTS_DIR / "ablation_checkpoints"
+    # Short content hash of the released combined model, set from the release in main(): the
+    # ablations are trained on its context volumes, split and statistics, so a republished release
+    # under the same vintage gets fresh ablation checkpoints.
+    release_tag: str = ""
 
     n_cell_pcs: int = 50
     n_gene_pcs: int = 50
@@ -522,7 +527,7 @@ def train_or_load_ablation_model(
     These checkpoints are intentionally kept outside the Hugging Face release
     because the released combined model is the canonical model.
     """
-    out_dir = cfg.ablation_checkpoint_root / cfg.vintage
+    out_dir = cfg.ablation_checkpoint_root / cfg.vintage / cfg.release_tag
     out_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = out_dir / f"SE_model_{name}.pt"
 
@@ -1067,6 +1072,9 @@ def main():
     ) = _resolve_verified_release(cfg)
 
     _apply_release_settings(cfg, release_config)
+    cfg.release_tag = hashlib.sha1(
+        Path(release_dir).joinpath("checksums.json").read_bytes()
+    ).hexdigest()[:12]
 
     print(f"[release] release: {release_dir}")
     print(f"[release] vintage: {cfg.vintage}")
