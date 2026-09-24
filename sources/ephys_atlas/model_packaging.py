@@ -793,6 +793,8 @@ def _environment() -> dict:
         "pandas": _v("pandas"),
         "torch": _v("torch"),
         "ephysatlas": _v("ibleatools"),
+        # Atlas coordinates, and the MERFISH / AGEA volumes the context volumes are built from.
+        "iblatlas": _v("iblatlas"),
     }
 
 
