@@ -1283,7 +1283,7 @@ def plot_auto_alignment_figure(
 
     ax_dots = fig.add_subplot(gs_stripes[0, 7:])
     ax_dots.axis("off")
-    ax_dots.text(0.5, 0.5, "⋯", ha="center", va="center", fontsize=14)
+    ax_dots.text(0.5, 0.5, "…", ha="center", va="center", fontsize=14)
 
     # ==============================================================
     # Panel c: held-out test-set alignment evaluation
@@ -1495,7 +1495,7 @@ def _draw_panel_c_shift_schematic(ax, *, pred_vec, rec_vec, step=20):
                 facecolor=cmap(norm(val)), edgecolor=color, lw=1.0,
             ))
 
-    ax.text(0.28, 0.12, "⋯", fontsize=12, ha="center", va="center")
+    ax.text(0.28, 0.12, "…", fontsize=12, ha="center", va="center")
 
     mat_x, mat_y = 0.64, 0.30
     mat_w, mat_h = 0.30, 0.43
@@ -1557,7 +1557,7 @@ def _draw_panel_c_shift_schematic(ax, *, pred_vec, rec_vec, step=20):
     ax.text(
         mat_x + (n_shifts + 1.2) * cell_w,
         mat_y + mat_h / 2,
-        "⋯",
+        "…",
         fontsize=14,
         ha="center",
         va="center",
@@ -2913,6 +2913,14 @@ def plot_supp_figure_5(
 
     fig = double_column_fig()
     fig.set_size_inches(fig.get_size_inches()[0], 7.7)
+    # Set the margins first: panel e places its titles in figure coordinates read from the
+    # grid, which a later subplots_adjust would move away from the columns they label.
+    fig.subplots_adjust(
+        left=0.055,
+        right=0.985,
+        top=0.965,
+        bottom=0.055,
+    )
 
     outer = fig.add_gridspec(
         3,
@@ -3066,13 +3074,6 @@ def plot_supp_figure_5(
 
     if first_e_ax is not None:
         _panel_label(first_e_ax, "e")
-
-    fig.subplots_adjust(
-        left=0.055,
-        right=0.985,
-        top=0.965,
-        bottom=0.055,
-    )
 
     if save_path is not None:
         save_path = Path(save_path)
