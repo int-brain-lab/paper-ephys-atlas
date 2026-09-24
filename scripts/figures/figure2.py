@@ -499,8 +499,8 @@ def plot_ephys_atlas_interpolation_summary(
     observed_slice_thickness_um=200,
     features=("psd_delta", "rms_ap", "spike_width_secs"),
     feature_titles=(
-        r"PSD delta [$\mu V^2$/Hz]",
-        "RMS AP [µV]",
+        r"PSD delta [dB rel. $V^2$/Hz]",
+        "RMS AP [dB rel. V]",
         "Spike width [s]",
     ),
     feature_scales=None,

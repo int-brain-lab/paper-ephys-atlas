@@ -59,7 +59,7 @@ METHODS = [
     "Interpolation: MERFISH + AGEA",
 ]
 DISPLAY_FEATURES = ("psd_delta", "rms_ap", "peak_to_trough_ratio_log")
-DISPLAY_TITLES = (r"PSD delta [$\mu V^2$/Hz]", "RMS AP [µV]", "Peak-to-trough ratio (log)")
+DISPLAY_TITLES = (r"PSD delta [dB rel. $V^2$/Hz]", "RMS AP [dB rel. V]", "Peak-to-trough ratio (log)")
 
 
 @dataclass
