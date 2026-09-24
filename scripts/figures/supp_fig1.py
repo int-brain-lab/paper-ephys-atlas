@@ -423,8 +423,15 @@ def loader_arrays(loader, e_mean, e_std, ctx_manager):
 
 
 @torch.no_grad()
-def evaluate_neural_model_on_loader(model, loader, e_mean, e_std, device):
-    """Authoritative held-out evaluation using standardized loader inputs."""
+def evaluate_neural_model_on_loader(model, loader, e_mean, e_std, device, seed=0):
+    """Authoritative held-out evaluation using standardized loader inputs.
+
+    The loader's collate draws a random subset of the neighbours within the radius (numpy's global
+    RNG) whenever more than ``m_max`` qualify. Seeding it here makes the scores independent of what
+    ran before -- training an ablation consumes the RNG, loading its checkpoint does not -- and
+    gives every model the same neighbour draws on the same loader.
+    """
+    np.random.seed(seed)
     model.eval().to(device)
     device_type = device.type
     use_autocast = device_type == "cuda"
@@ -1393,6 +1400,7 @@ def main():
             e_mean,
             e_std,
             cfg.device,
+            seed=cfg.seed,
         )
         score_map[method] = r2_per_feature(
             y_eval,
@@ -1413,6 +1421,7 @@ def main():
         release_e_mean,
         release_e_std,
         cfg.device,
+        seed=cfg.seed,
     )
     score_map[METHODS[6]] = r2_per_feature(
         y_eval,
