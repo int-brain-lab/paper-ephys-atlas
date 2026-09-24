@@ -228,22 +228,27 @@ class GaussianKDEPredictor(Predictor):
         self.tree = KDTree(self.xyz)
         self.global_mean = np.nanmean(self.y, axis=0)
 
-    def predict(self, xyz_m, ctx_raw=None):
+    def predict(self, xyz_m, ctx_raw=None, chunk=2048):
         q = np.asarray(xyz_m, np.float64)
         out = np.empty((len(q), self.y.shape[1]), dtype=np.float32)
-        inds, dists = self.tree.query_radius(q, r=3*self.sigma_m, return_distance=True, sort_results=True)
-        for i, (ii, dd) in enumerate(zip(inds, dists)):
-            if len(ii) == 0:
-                _, nearest = self.tree.query(q[i:i+1], k=1)
-                out[i] = self.y[nearest[0, 0]]
-                continue
-            w = np.exp(-0.5 * (dd / self.sigma_m) ** 2)
-            vals = self.y[ii]
-            good = np.isfinite(vals)
-            num = np.nansum(vals * w[:, None], axis=0)
-            den = np.sum(good * w[:, None], axis=0)
-            pred = np.divide(num, den, out=self.global_mean.copy(), where=den > 0)
-            out[i] = pred
+        # Query in chunks: a 3-sigma ball holds tens of thousands of training channels, and the
+        # neighbour lists of every query at once take tens of GB.
+        for i0 in range(0, len(q), chunk):
+            inds, dists = self.tree.query_radius(
+                q[i0:i0 + chunk], r=3*self.sigma_m, return_distance=True, sort_results=True
+            )
+            for i, (ii, dd) in enumerate(zip(inds, dists), start=i0):
+                if len(ii) == 0:
+                    _, nearest = self.tree.query(q[i:i+1], k=1)
+                    out[i] = self.y[nearest[0, 0]]
+                    continue
+                w = np.exp(-0.5 * (dd / self.sigma_m) ** 2)
+                vals = self.y[ii]
+                good = np.isfinite(vals)
+                num = np.nansum(vals * w[:, None], axis=0)
+                den = np.sum(good * w[:, None], axis=0)
+                pred = np.divide(num, den, out=self.global_mean.copy(), where=den > 0)
+                out[i] = pred
         return out
 
 
