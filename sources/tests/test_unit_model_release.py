@@ -27,17 +27,18 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
+# ephysatlas.unit_level_encoder.waveform_features.FEATURE_NAMES, spelled out so that importing
+# this module does not import torch (see setUpModule).
 FEATURES = [
     "depolarisation_slope",
     "recovery_slope",
-    "recovery_time_secs",
     "repolarisation_slope",
-    "tip_time_secs",
+    "spatial_spread_um",
     "tip_val",
-    "through_time_secs",
-    "trough_val",
-    "peak_time_secs",
-    "peak_val",
+    "spike_width_secs",
+    "predepolarisation_width_secs",
+    "spike_amplitude",
+    "peak_to_trough_ratio_log",
     "polarity",
 ]
 
@@ -111,7 +112,11 @@ class TestUnitModelRelease(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from ephysatlas.unit_level_encoder import Config, train_unit_model
-        from ephysatlas.unit_level_encoder.pipeline import basic_test
+        from ephysatlas.unit_level_encoder.pipeline import (
+            basic_test,
+            save_model_space_waveform_features,
+        )
+        from ephysatlas.unit_level_encoder.waveform_features import FEATURE_NAMES
 
         from ephys_atlas.release import write_unit_release
 
@@ -138,11 +143,11 @@ class TestUnitModelRelease(unittest.TestCase):
             knn_decoder_k=5,
             feature_slice_component_mc_samples=8,
         )
+        assert FEATURES == list(FEATURE_NAMES)
         data = _synthetic_units(cfg)
         # The kNN bank projects features extracted from the (model-space) waveforms; give the
         # pipeline its cache so the synthetic waveforms need no spike-feature extraction.
-        cfg.prepared_data_dir.mkdir(parents=True)
-        np.save(cfg.prepared_data_dir.joinpath("waveform_features_model_space.npy"), data.waveform_features)
+        save_model_space_waveform_features(cfg, data.waveform_features, FEATURES)
         cls.bundle = train_unit_model(cfg, data=data)
         cls.metrics = basic_test(cls.bundle)
 

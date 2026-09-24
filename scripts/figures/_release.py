@@ -191,6 +191,9 @@ def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_d
     needs ONE credentials) with the release's own context volumes and probe split, and cached in
     ``prepared_data_dir``, which is re-prepared automatically if it was made for another vintage.
 
+    ``repo_id`` may also be a local release directory (for example one written by
+    ``scripts/run_unit_model.py --mode train --no-upload``), to check the figures before publishing.
+
     Returns:
         UnitModelBundle: model stages, ``data``, joint latents and standardized latents.
     """
@@ -206,7 +209,10 @@ def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_d
     )
     if device is not None:
         cfg.device = str(device)
-    bundle = load_unit_model(cfg, source="hub", repo_id=repo_id, revision=vintage)
+    if Path(str(repo_id)).is_dir():
+        bundle = load_unit_model(cfg, source="release", release_dir=repo_id)
+    else:
+        bundle = load_unit_model(cfg, source="hub", repo_id=repo_id, revision=vintage)
     logger.info(f"unit model {repo_id}@{vintage}: {len(bundle.data.pids):,} units, dir {bundle.model_root}")
     return bundle
 

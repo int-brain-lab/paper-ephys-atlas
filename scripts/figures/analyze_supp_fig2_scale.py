@@ -163,10 +163,7 @@ def _build_bundle(reference):
 
 def _selected_features(reference, bundle, fig_cfg):
     print("[3/7] Reproducing panel-b feature selection...")
-    indices = reference.choose_feature_slice_indices(bundle.data, bundle.cfg)
-    if hasattr(reference, "_remove_peak_value_feature"):
-        indices = reference._remove_peak_value_feature(bundle.data, indices)
-    indices = np.asarray(indices, dtype=int)
+    indices = np.asarray(reference.choose_feature_slice_indices(bundle.data, bundle.cfg), dtype=int)
     names = [str(bundle.data.waveform_feature_names[int(index)]) for index in indices]
     print("      Selected features: " + ", ".join(names))
     return indices, names

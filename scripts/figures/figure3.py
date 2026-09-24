@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -51,9 +52,6 @@ class FigureConfig:
 
     panel_d_regions: tuple[str, ...] = ("Isocortex", "TH", "MB", "HB", "CB")
     panel_d_samples_per_unit: int = 4
-    # TEMPORARY diagnostics; the peak-time quantization issue is now understood.
-    run_diagnostics: bool = False
-    diagnostics_dir: Path = figures_dir / "figure3_diagnostics"
 
 
 def cosmos_ids_for_xyz(ba, xyz_m):
@@ -265,19 +263,21 @@ def _parabolic_extremum_offset(trace: np.ndarray, index: int) -> float:
     offset = 0.5 * (ym1 - yp1) / denom
     return float(np.clip(offset, -0.5, 0.5))
 
-def extract_three_waveform_features_continuous(
+def extract_panel_ab_features(
     waveforms: np.ndarray,
     sampling_rate_hz: float,
 ):
     """
-    Pre-peak value, post-trough peak value, and continuous trough-to-peak duration.
+    Spike width (ms) and log peak-to-trough ratio of each unit's normalized waveform.
 
-    Amplitudes are read from the observed normalized waveform. Duration is made
-    continuous by quadratic interpolation around both the trough and the
-    post-trough peak.
+    The unit model's ``spike_width_secs`` and ``peak_to_trough_ratio_log``, on ibldsp's landmarks
+    of the max-amplitude channel: the peak is the largest (negative) deflection, the trough the
+    largest deflection after it. The width is made continuous by quadratic interpolation around
+    both landmarks, so the scatter in panel b does not collapse onto the 33 us sample grid.
+    Meant for negative-dominant units (see :func:`negative_dominant_mask`).
     """
     waveforms = np.asarray(waveforms, dtype=np.float32)
-    out = np.full((len(waveforms), 3), np.nan, dtype=np.float32)
+    out = np.full((len(waveforms), 2), np.nan, dtype=np.float32)
     dt_ms = 1000.0 / float(sampling_rate_hz)
 
     for i, waveform in enumerate(waveforms):
@@ -289,28 +289,22 @@ def extract_three_waveform_features_continuous(
         )
         trace = waveform[channel]
 
-        trough = int(np.argmin(trace))
-        pre_peak = int(np.argmax(trace[: trough + 1]))
-        post_peak = trough + int(np.argmax(trace[trough:]))
+        peak = int(np.argmin(trace))
+        trough = peak + int(np.argmax(trace[peak:]))
 
+        peak_sub = peak + _parabolic_extremum_offset(trace, peak)
         trough_sub = trough + _parabolic_extremum_offset(trace, trough)
-        post_peak_sub = post_peak + _parabolic_extremum_offset(trace, post_peak)
 
-        duration_ms = max(
-            (post_peak_sub - trough_sub) * dt_ms,
-            0.0,
-        )
+        width_ms = max((trough_sub - peak_sub) * dt_ms, 0.0)
+        # A unit without a rebound gives inf, which the panels drop as non-finite.
+        with np.errstate(divide="ignore"):
+            ratio_log = np.log(np.abs(np.float64(trace[peak])) / np.abs(np.float64(trace[trough])))
 
-        out[i] = (
-            float(trace[pre_peak]),
-            float(trace[post_peak]),
-            float(duration_ms),
-        )
+        out[i] = (float(width_ms), float(ratio_log))
 
     return out, (
-        "Pre-peak value",
-        "Peak value",
-        "Duration (ms)",
+        "Spike width (ms)",
+        "Peak/trough ratio (log)",
     )
 
 def _robust_limits(values, quantiles=(0.01, 0.99)):
@@ -326,17 +320,17 @@ def _robust_limits(values, quantiles=(0.01, 0.99)):
 
 def draw_panel_a(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
     """
-    Panel a: duration and peak value for individual negative-dominant units.
+    Panel a: spike width and log peak/trough ratio for individual negative-dominant units.
 
     The two 3-D axes are positioned manually so the pair can be shifted left,
     whitespace can be reduced, and the inter-plot spacing can be increased.
     """
-    features, names = extract_three_waveform_features_continuous(
+    features, names = extract_panel_ab_features(
         data.waveforms,
         cfg.waveform_sampling_rate_hz,
     )
 
-    feature_order = (2, 1)  # duration, peak value
+    feature_order = (0, 1)  # spike width, peak/trough ratio
 
     valid = (
         np.asarray(negative_mask, dtype=bool)
@@ -475,10 +469,10 @@ def _panel_b_raw_data(
     negative_mask,
 ):
     """
-    Return duration and peak-value features for the selected brain regions,
+    Return spike width and peak/trough ratio for the selected brain regions,
     using only negative-dominant units.
     """
-    features, names = extract_three_waveform_features_continuous(
+    features, names = extract_panel_ab_features(
         data.waveforms,
         cfg.waveform_sampling_rate_hz,
     )
@@ -509,8 +503,8 @@ def _panel_b_raw_data(
 
         points = np.column_stack(
             [
-                features[ids, 2],  # duration
-                features[ids, 1],  # peak value
+                features[ids, 0],  # spike width
+                features[ids, 1],  # peak/trough ratio
             ]
         ).astype(np.float32)
 
@@ -520,11 +514,7 @@ def _panel_b_raw_data(
             "color": region_color(ba, acronym),
         }
 
-    axis_names = (
-        names[2],
-        names[1],
-    )
-    return out, axis_names
+    return out, names
 
 
 def draw_panel_b(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
@@ -998,53 +988,6 @@ def _feature_index(feature_names, name):
     return names.index(name)
 
 
-def _temporary_time_feature_diagnostics(bundle, fig_cfg):
-    """TEMP: diagnose whether peak/tip time features are quantized to waveform samples."""
-    if not fig_cfg.run_diagnostics:
-        return
-    data = bundle.data
-    features = get_model_space_waveform_features(data, bundle.cfg)
-    fs = float(bundle.cfg.waveform_sampling_rate_hz)
-    dt_us = 1e6 / fs
-    outdir = Path(fig_cfg.diagnostics_dir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    test = np.flatnonzero(np.asarray(data.split) == 2)
-
-    aliases = {
-        "peak_time_secs": ("peak_time_secs",),
-        "tip_time_secs": ("tip_time_secs", "tip_time_sec"),
-    }
-    fig, axes = plt.subplots(2, 2, figsize=(8, 5.5))
-    rows=[]
-    for r,(label,names) in enumerate(aliases.items()):
-        idx=_feature_index(data.waveform_feature_names, names)
-        sec=np.asarray(features[test,idx],float)
-        sec=sec[np.isfinite(sec)]
-        sample_pos=sec*fs
-        residual=sample_pos-np.rint(sample_pos)
-        rounded=np.round(sec,12)
-        uniq,cnt=np.unique(rounded,return_counts=True)
-        order=np.argsort(cnt)[::-1]
-        frac_integer=float(np.mean(np.abs(residual)<1e-5)) if len(sec) else np.nan
-        min_step=np.min(np.diff(np.sort(uniq))) if len(uniq)>1 else np.nan
-        rows.append((label,len(sec),len(uniq),frac_integer,min_step,dt_us))
-        print(f"[Figure 3 panel d TEMP] {label}: n={len(sec):,}, unique={len(uniq):,}, "
-              f"fraction exactly on sample grid={frac_integer:.3f}, smallest unique step={min_step*1e6:.3f} us, "
-              f"waveform dt={dt_us:.3f} us")
-        print("  most common values (ms,count): "+", ".join(
-            f"{uniq[i]*1e3:.5g}:{cnt[i]}" for i in order[:10]))
-        axes[r,0].hist(sec*1e3,bins=100)
-        axes[r,0].set_title(f"{label}: raw values")
-        axes[r,0].set_xlabel("ms"); axes[r,0].set_ylabel("count")
-        axes[r,1].hist(residual,bins=np.linspace(-.5,.5,51))
-        axes[r,1].set_title("position relative to nearest waveform sample")
-        axes[r,1].set_xlabel("fractional sample residual")
-    fig.tight_layout(); fig.savefig(outdir/"peak_tip_time_quantization.pdf",dpi=250); plt.close(fig)
-    with (outdir/"peak_tip_time_quantization.csv").open("w",encoding="utf8") as f:
-        f.write("feature,n,unique_values,fraction_on_integer_sample_grid,min_unique_step_sec,waveform_dt_us\n")
-        for row in rows: f.write(",".join(map(str,row))+"\n")
-    print(f"[Figure 3 TEMP] time-feature diagnostics written to {outdir}")
-
 def _panel_d_distributions(bundle, fig_cfg):
     """Compute observed vs final-model feature distributions for panel d."""
     data = bundle.data
@@ -1052,12 +995,17 @@ def _panel_d_distributions(bundle, fig_cfg):
 
     features = get_model_space_waveform_features(data, bundle.cfg)
 
+    # (feature, title, display scale, quantum): a landmark-time difference is a whole number of
+    # samples, so its histogram bins are laid on the sample grid.
+    sample_s = 1.0 / float(bundle.cfg.waveform_sampling_rate_hz)
     requested_features = [
-        (("trough_val", "trough_value"), "Trough value", 1.0),
-        (("tip_time_secs", "tip_time_sec"), "Tip time (ms)", 1e3),
-        (("depolarisation_slope", "depolarization_slope"), "Depolarization slope", 1.0),
+        ("peak_to_trough_ratio_log", "Peak/trough ratio (log)", 1.0, 0.0),
+        ("spike_width_secs", "Spike width (ms)", 1e3, sample_s),
+        ("depolarisation_slope", "Depolarization slope", 1.0, 0.0),
     ]
-    selected = [_feature_index(data.waveform_feature_names, key) for key, _, _ in requested_features]
+    selected = [
+        _feature_index(data.waveform_feature_names, key) for key, _, _, _ in requested_features
+    ]
 
     test = np.flatnonzero(data.split == 2)
 
@@ -1072,8 +1020,9 @@ def _panel_d_distributions(bundle, fig_cfg):
     }
 
     out = {
-        "_feature_titles": [title for _, title, _ in requested_features],
-        "_feature_scales": [scale for _, _, scale in requested_features],
+        "_feature_titles": [title for _, title, _, _ in requested_features],
+        "_feature_scales": [scale for _, _, scale, _ in requested_features],
+        "_feature_quanta": [quantum for _, _, _, quantum in requested_features],
     }
     print("[Figure 3 panel d] held-out units by requested Cosmos region:")
 
@@ -1145,7 +1094,15 @@ def _panel_d_distributions(bundle, fig_cfg):
     return out
 
 
-PANEL_D_CACHE_VERSION = 7
+PANEL_D_CACHE_VERSION = 8
+
+
+def _model_tag(bundle) -> str:
+    """Short content hash of the loaded release (its checksums.json), for cache keys."""
+    checksums = Path(bundle.model_root) / "checksums.json"
+    if checksums.exists():
+        return hashlib.sha1(checksums.read_bytes()).hexdigest()[:12]
+    return Path(bundle.model_root).name
 
 
 def _cached_panel_d_distributions(bundle, fig_cfg):
@@ -1160,7 +1117,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
     cache_path = (
         cache_dir
-        / f"figure3_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.vintage}.npz"
+        / f"figure3_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.vintage}_{_model_tag(bundle)}.npz"
     )
 
     if cache_path.exists() and not bool(fig_cfg.recompute_cache):
@@ -1216,6 +1173,8 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
                 out["_feature_titles"] = list(np.asarray(payload["feature_titles"]).astype(str))
             if "feature_scales" in payload.files:
                 out["_feature_scales"] = list(np.asarray(payload["feature_scales"], dtype=float))
+            if "feature_quanta" in payload.files:
+                out["_feature_quanta"] = list(np.asarray(payload["feature_quanta"], dtype=float))
             return out
 
         print(
@@ -1245,6 +1204,8 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
             out["_feature_scales"],
             dtype=np.float32,
         )
+    if "_feature_quanta" in out:
+        save_payload["feature_quanta"] = np.asarray(out["_feature_quanta"], dtype=np.float64)
 
     for region in fig_cfg.panel_d_regions:
         block = out.get(region)
@@ -1283,12 +1244,13 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
     feature_titles = list(
         distributions.get(
             "_feature_titles",
-            ["Trough value", "Tip time (ms)", "Depolarization slope"],
+            ["Peak/trough ratio (log)", "Spike width (ms)", "Depolarization slope"],
         )
     )
     feature_scales = list(
         distributions.get("_feature_scales", [1.0, 1e3, 1.0])
     )
+    feature_quanta = list(distributions.get("_feature_quanta", [0.0] * len(feature_scales)))
     n_rows = len(feature_titles)
 
     # Precompute the line data. This lets us obtain a single y-limit per
@@ -1315,7 +1277,14 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
             if hi <= lo:
                 hi = lo + 1e-8
 
-            bins = np.linspace(lo, hi, 40)
+            quantum = float(feature_quanta[row]) * float(scale)
+            if quantum > 0:
+                # Whole samples per bin, edges half-way between grid values: no aliasing comb.
+                step = quantum * max(1, int(np.ceil((hi - lo) / quantum / 40)))
+                first = (np.floor(lo / quantum) - 0.5) * quantum
+                bins = np.arange(first, hi + step, step)
+            else:
+                bins = np.linspace(lo, hi, 40)
             centers = 0.5 * (bins[:-1] + bins[1:])
             obs_density, _ = np.histogram(obs, bins=bins, density=True)
             pred_density, _ = np.histogram(pred, bins=bins, density=True)
@@ -1440,7 +1409,6 @@ def make_figure3(fig_cfg=FigureConfig()):
 
     ax_c = fig.add_subplot(outer[1])
     draw_panel_c(fig, ax_c, seed=fig_cfg.seed)
-    _temporary_time_feature_diagnostics(bundle, fig_cfg)
     draw_panel_d(fig, outer[2], bundle, fig_cfg)
 
     fig.subplots_adjust(left=0.062, right=0.988, top=0.989, bottom=0.055)

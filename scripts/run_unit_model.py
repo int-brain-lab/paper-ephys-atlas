@@ -141,7 +141,8 @@ def train(cfg, *, reuse_checkpoints: bool = False) -> Path:
     Args:
         cfg: Unit-model configuration from :func:`make_config`.
         reuse_checkpoints (bool, optional): Skip training and package the model already trained
-            under ``cfg.model_dir``.
+            under ``cfg.model_dir``. A kNN bank saved for other unit waveform features is rebuilt
+            on the current ones (the other stages do not depend on them).
 
     Returns:
         Path: The release directory.
@@ -212,7 +213,11 @@ def inference(vintage: str, device, model_id: str = None) -> Path:
     print(table.iloc[:: max(1, len(table) // 10)].loc[:, ["acronym", "z"] + list(predictions.columns[:3])])
 
     depth_um = ((probe["z"].max() - probe["z"]) * 1e6).to_numpy()
-    shown = [c for c in ("pred_trough_val", "pred_peak_time_secs") if c in predictions.columns]
+    shown = [
+        c
+        for c in ("pred_peak_to_trough_ratio_log", "pred_spike_width_secs", "pred_spatial_spread_um")
+        if c in predictions.columns
+    ]
     fig, axes = plt.subplots(1, 1 + len(shown), figsize=(4 + 3 * len(shown), 6), sharey=True,
                              gridspec_kw={"width_ratios": [2] + [1] * len(shown)})
     axes = np.atleast_1d(axes)

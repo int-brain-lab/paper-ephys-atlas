@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -21,7 +22,12 @@ from ephysatlas.unit_level_encoder.gmm_models import (
     sample_conditional_for_context,
 )
 from ephysatlas.unit_level_encoder.knn_decoder import component_feature_expectations
-from ephysatlas.unit_level_encoder.waveform_features import extract_generated_waveform_features
+from ephysatlas.unit_level_encoder.pipeline import MODEL_SPACE_FEATURES_FILE, model_space_waveform_features
+from ephysatlas.unit_level_encoder.waveform_features import (
+    FEATURE_NAMES,
+    extract_generated_waveform_features,
+    modal_channel_layout,
+)
 
 
 def _region_names(ids):
@@ -167,7 +173,7 @@ def _categorical_nll(predicted, observed, categories, alpha=1.0):
 
 
 def _model_space_feature_cache_path(cfg):
-    return Path(cfg.prepared_data_dir) / "waveform_features_model_space.npy"
+    return Path(cfg.prepared_data_dir) / MODEL_SPACE_FEATURES_FILE
 
 
 def _get_model_space_waveform_features(data, cfg):
@@ -180,36 +186,19 @@ def _get_model_space_waveform_features(data, cfg):
     convention. Mixing those two conventions caused both saturated slice maps
     and an inconsistent feature-NLL standardization.
 
-    Cache this deterministic conversion because it is shared by every method.
+    The model's own extraction (``ephysatlas.unit_level_encoder.pipeline``), cached once and
+    shared by every method and by the kNN bank.
     """
-    path = _model_space_feature_cache_path(cfg)
-    if path.exists():
-        cached = np.load(path, allow_pickle=False)
-        if cached.shape == (len(data.waveforms), len(data.waveform_feature_names)):
-            return cached.astype(np.float32, copy=False)
-        print(f"[feature cache] ignoring stale cache with shape={cached.shape}: {path}")
+    return model_space_waveform_features(data, cfg)
 
-    print("[feature cache] extracting model-space waveform features once ...")
-    features, names, report = extract_generated_waveform_features(
-        data.waveforms,
-        sampling_rate_hz=cfg.waveform_sampling_rate_hz,
-        return_report=True,
-    )
-    if tuple(names) != tuple(data.waveform_feature_names):
-        raise RuntimeError(
-            f"Model-space feature order mismatch: {list(names)} != {data.waveform_feature_names}"
-        )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.save(path, features.astype(np.float32), allow_pickle=False)
-    (path.with_suffix(".json")).write_text(
-        json.dumps({
-            "definition": "features extracted from normalized waveforms.npy using the same extractor as decoded predictions",
-            "shape": list(features.shape),
-            "extractor_report": report,
-        }, indent=2),
-        encoding="utf-8",
-    )
-    return features.astype(np.float32, copy=False)
+
+def _decoded_channel_layout(data):
+    """Channel positions for decoded waveforms: the layout most TRAIN units share.
+
+    A decoded waveform belongs to no recorded unit; its spatial_spread_um is measured on the most
+    common training-unit layout.
+    """
+    return modal_channel_layout(data.channel_xy_um, mask=data.split == 0)
 
 
 def _feature_eval_transform(data, cfg):
@@ -299,7 +288,10 @@ def plot_region_distributions_single_method(
         else:
             pred_wave = _decode_waveform_scaled_latents(ae, scaler, pred_z, cfg)
             pred_feat, _, pred_report = extract_generated_waveform_features(
-                pred_wave, sampling_rate_hz=cfg.waveform_sampling_rate_hz, return_report=True
+                pred_wave,
+                _decoded_channel_layout(data),
+                sampling_rate_hz=cfg.waveform_sampling_rate_hz,
+                return_report=True,
             )
         obs_feat = observed_features[[lookup[int(i)] for i in ids]]
         regions_summary[names[int(rid)]] = {
@@ -479,17 +471,18 @@ def _scaled_latent_mean_at_voxels(method_kind, xyz_m, cosmos, beryl, data, cfg, 
 
 
 
-def _decode_features_for_scaled_latents(ae, scaler, z_scaled, cfg):
-    """Decode standardized latent vectors and extract waveform features."""
+def _decode_features_for_scaled_latents(ae, scaler, z_scaled, cfg, layout):
+    """Decode standardized latent vectors and extract waveform features on ``layout``."""
     wave = _decode_waveform_scaled_latents(ae, scaler, z_scaled, cfg)
     feat, _ = extract_generated_waveform_features(
         wave,
+        layout,
         sampling_rate_hz=cfg.waveform_sampling_rate_hz,
     )
     return feat.astype(np.float32)
 
 
-def _gmm_component_feature_expectations(ae, scaler, gmm, cfg, seed):
+def _gmm_component_feature_expectations(ae, scaler, gmm, cfg, seed, layout):
     """Deterministic E[feature | component] approximation shared by all voxels.
 
     The previous implementation independently sampled only eight latent vectors
@@ -513,7 +506,7 @@ def _gmm_component_feature_expectations(ae, scaler, gmm, cfg, seed):
             raise ValueError(gmm.covariance_type)
         draws.append(np.asarray(z, np.float32))
     z = np.concatenate(draws, axis=0)
-    feat = _decode_features_for_scaled_latents(ae, scaler, z, cfg)
+    feat = _decode_features_for_scaled_latents(ae, scaler, z, cfg, layout)
     return feat.reshape(gmm.n_components, n, -1).mean(axis=1).astype(np.float32)
 
 
@@ -531,7 +524,7 @@ def _gmm_component_knn_feature_expectations(gmm, empirical_decoder, cfg, seed):
     )
 
 
-def _regional_feature_expectations(ae, scaler, baseline, region_ids, cfg, seed):
+def _regional_feature_expectations(ae, scaler, baseline, region_ids, cfg, seed, layout):
     """Stable feature expectation for each requested regional Gaussian."""
     n = max(1, int(getattr(cfg, "feature_slice_regional_mc_samples", 128)))
     rng = np.random.default_rng(int(seed))
@@ -541,12 +534,21 @@ def _regional_feature_expectations(ae, scaler, baseline, region_ids, cfg, seed):
         mu, var = baseline._params(int(rid))
         z = mu[None, :] + rng.normal(size=(n, len(mu))) * np.sqrt(var)[None, :]
         lookup[int(rid)] = _decode_features_for_scaled_latents(
-            ae, scaler, np.asarray(z, np.float32), cfg
+            ae, scaler, np.asarray(z, np.float32), cfg, layout
         ).mean(axis=0)
     return lookup
 
 
-def _kde_train_center_features(ae, scaler, baseline, cfg):
+def _autoencoder_tag(ae) -> str:
+    """Short hash of the autoencoder's weights, for caches of decoded waveforms."""
+    digest = hashlib.sha1()
+    for name, tensor in sorted(ae.state_dict().items()):
+        digest.update(name.encode())
+        digest.update(tensor.detach().cpu().numpy().tobytes())
+    return digest.hexdigest()[:12]
+
+
+def _kde_train_center_features(ae, scaler, baseline, cfg, layout):
     """Features of KDE latent centers, computed once and cached.
 
     For the spatial KDE, the latent conditional mean is the spatially weighted
@@ -556,14 +558,17 @@ def _kde_train_center_features(ae, scaler, baseline, cfg):
     neighbor weights. This is deterministic and retains the local training-unit
     structure that makes KDE useful.
     """
-    path = Path(cfg.prepared_data_dir) / "kde_train_center_waveform_features.npy"
+    path = (
+        Path(cfg.prepared_data_dir)
+        / f"kde_train_center_waveform_features_{_autoencoder_tag(ae)}.npy"
+    )
     if path.exists():
         cached = np.load(path, allow_pickle=False)
-        if cached.shape[0] == len(baseline.z_train) and cached.shape[1] == 11:
+        if cached.shape == (len(baseline.z_train), len(FEATURE_NAMES)):
             return cached.astype(np.float32, copy=False)
     print("[feature slices] decoding KDE TRAIN centers once ...")
     feat = _decode_features_for_scaled_latents(
-        ae, scaler, np.asarray(baseline.z_train, np.float32), cfg
+        ae, scaler, np.asarray(baseline.z_train, np.float32), cfg, layout
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     np.save(path, feat.astype(np.float32), allow_pickle=False)
@@ -612,6 +617,7 @@ def _deterministic_mean_waveform_features_at_voxels(
         lookup = _regional_feature_expectations(
             ae, scaler, baseline, labels, cfg,
             seed=int(cfg.feature_slice_seed) + (1701 if method_kind == "cosmos_gaussian" else 1702),
+            layout=_decoded_channel_layout(data),
         )
         return np.stack([lookup[int(r)] for r in labels]).astype(np.float32)
 
@@ -664,9 +670,12 @@ def plot_feature_brain_slices(
         gmm_component_features = _gmm_component_feature_expectations(
             ae, scaler, gmm, cfg,
             seed=int(cfg.feature_slice_seed) + 2200 + int(gmm.n_components),
+            layout=_decoded_channel_layout(data),
         )
     elif method_kind == "kde":
-        kde_center_features = _kde_train_center_features(ae, scaler, baseline, cfg)
+        kde_center_features = _kde_train_center_features(
+            ae, scaler, baseline, cfg, _decoded_channel_layout(data)
+        )
 
     cache = {}
 
@@ -926,9 +935,12 @@ def publication_feature_slice_data(
             gmm,
             cfg,
             seed=int(cfg.feature_slice_seed) + 2200,
+            layout=_decoded_channel_layout(data),
         )
     elif method_kind == "kde":
-        kde_center_features = _kde_train_center_features(ae, scaler, baseline, cfg)
+        kde_center_features = _kde_train_center_features(
+            ae, scaler, baseline, cfg, _decoded_channel_layout(data)
+        )
 
     features = _deterministic_mean_waveform_features_at_voxels(
         ae,
@@ -1000,6 +1012,7 @@ def feature_nll_comparison(
             pred_wave = _decode_waveform_scaled_latents(ae, scaler, pred_z, cfg)
             pred_feat, _ = extract_generated_waveform_features(
                 pred_wave,
+                _decoded_channel_layout(data),
                 sampling_rate_hz=cfg.waveform_sampling_rate_hz,
             )
 

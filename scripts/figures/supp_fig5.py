@@ -2293,8 +2293,8 @@ SUPP5_FEATURE_GROUPS = {
     ],
     "Spike detection": [
         "repolarisation_slope",
-        "peak_val",
-        "peak_time_secs",
+        "peak_to_trough_ratio_log",
+        "spike_width_secs",
     ],
 }
 
@@ -2306,8 +2306,8 @@ SUPP5_DISPLAY_NAMES = {
     "alpha_mean": "Alpha mean",
     "alpha_std": "Alpha std",
     "repolarisation_slope": "Repolarization",
-    "peak_val": "Peak value",
-    "peak_time_secs": "Peak time",
+    "peak_to_trough_ratio_log": "Log P/T ratio",
+    "spike_width_secs": "Spike width",
 }
 
 
@@ -3160,6 +3160,8 @@ def main():
         batch_size_train=cfg.batch_size_train,
         batch_size_eval=cfg.batch_size_eval,
         seed=cfg.seed,
+        split_manifest=release["split_manifest"],
+        preprocessing_stats=release["preprocessing_stats"],
     )
 
     base_model, conf_model = construct_released_models(

@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-import csv
 
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.colors import Normalize
 import numpy as np
-from scipy.stats import gaussian_kde
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
@@ -49,11 +47,6 @@ class FigureConfig:
     panel_a_quality_quantile: float = 0.35
     region_diagnostic_max_units: int = 120
     region_diagnostic_samples_per_unit: int = 2
-    peak_diagnostic_samples_per_unit: int = 64
-    peak_diagnostic_shuffle_repeats: int = 5
-    peak_diagnostic_bootstrap_repeats: int = 2000
-    # 0 means use every held-out probe.
-    peak_diagnostic_max_probes: int = 0
 
 
 METHOD_ORDER = (
@@ -242,43 +235,6 @@ def _build_methods(bundle):
             "empirical_decoder": bundle.knn_decoder,
         },
     }
-
-
-def _remove_peak_value_feature(data, feature_indices):
-    """Remove peak value while preserving all other selected feature rows."""
-    excluded_names = {
-        "peak_val",
-        "peak_value",
-        "peak value",
-    }
-
-    kept = []
-    removed = []
-
-    for index in feature_indices:
-        name = str(data.waveform_feature_names[int(index)])
-        if name.lower() in excluded_names:
-            removed.append(name)
-        else:
-            kept.append(int(index))
-
-    if removed:
-        print(
-            "[Supp Fig. 2] removed feature row(s): "
-            + ", ".join(removed)
-        )
-    else:
-        print(
-            "[Supp Fig. 2] peak_val was not among the selected features; "
-            "no feature row was removed."
-        )
-
-    if not kept:
-        raise RuntimeError(
-            "Removing peak_val left no features to plot."
-        )
-
-    return np.asarray(kept, dtype=int)
 
 
 def _central_sagittal_coord_um(data, step_um):
@@ -613,316 +569,6 @@ def _temporary_nll_sign_diagnostics(nll, feature_names):
     for j, fname in enumerate(feature_names):
         vals = {m: float(np.asarray(nll[m])[j]) for m in METHOD_ORDER}
         print(f"  {fname}: " + ", ".join(f"{m}={v:.4f}" for m,v in vals.items()))
-    if "peak_val" in feature_names:
-        j = feature_names.index("peak_val")
-        neg = [m for m in METHOD_ORDER if float(np.asarray(nll[m])[j]) < 0]
-        print(f"  peak_val methods with negative mean NLL: {neg}")
-        print("  This is not a probability >1: a probability DENSITY may exceed 1 when a continuous distribution is narrow.")
-
-
-def _feature_index(names, aliases):
-    """Resolve one feature index from a string or a sequence of aliases."""
-    names = [str(name) for name in names]
-    if isinstance(aliases, str):
-        aliases = (aliases,)
-    lowered = {name.lower(): i for i, name in enumerate(names)}
-    for alias in aliases:
-        if str(alias).lower() in lowered:
-            return lowered[str(alias).lower()]
-    raise KeyError(f"None of {tuple(aliases)!r} found in waveform features: {names}")
-
-
-def _bootstrap_mean_ci(values, rng, repeats):
-    """Probe-bootstrap mean and percentile confidence interval."""
-    values = np.asarray(values, dtype=float)
-    values = values[np.isfinite(values)]
-    if not len(values):
-        return np.nan, np.nan, np.nan
-    draws = rng.choice(values, size=(int(repeats), len(values)), replace=True).mean(axis=1)
-    lo, hi = np.quantile(draws, [.025, .975])
-    return float(np.mean(values)), float(lo), float(hi)
-
-
-def _peak_value_diagnostics(bundle, methods, fig_cfg):
-    """Diagnose why peak-value NLL is low and whether spatial KDE adds information.
-
-    The controls distinguish absolute differential NLL from useful spatial
-    information:
-      * Global Gaussian: no anatomical information.
-      * Cosmos/Beryl Gaussian: region only.
-      * Shuffled-latent KDE: preserves KDE geometry and the empirical latent
-        marginal, but destroys the phenotype-to-location relationship.
-      * Spatial KDE: intact continuous spatial information.
-      * Conditional models: final learned alternatives.
-
-    NLL is evaluated separately for each held-out probe, allowing paired
-    probe-level deltas and probe-bootstrap confidence intervals.
-    """
-    data = bundle.data
-    cfg = bundle.cfg
-    outdir = Path(fig_cfg.diagnostics_dir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(int(fig_cfg.seed) + 1907)
-
-    peak_index = _feature_index(
-        data.waveform_feature_names,
-        ("peak_val", "peak_value", "peak value"),
-    )
-    peak_indices = np.asarray([peak_index], dtype=int)
-    original_split = np.asarray(data.split).copy()
-    train = original_split == 0
-    test = original_split == 2
-    model_features = np.asarray(
-        get_model_space_waveform_features(data, cfg), dtype=float
-    )
-    train_peak = model_features[train, peak_index]
-    train_peak = train_peak[np.isfinite(train_peak)]
-    global_feature_mean = float(np.mean(train_peak))
-    global_feature_std = max(float(np.std(train_peak)), 1e-8)
-    global_feature_kde = gaussian_kde(train_peak)
-
-    # A single-region Gaussian is the constant/global parametric marginal.
-    global_labels = np.zeros(len(original_split), dtype=np.int64)
-    global_gaussian = RegionalGaussianBaseline(
-        bundle.z_scaled,
-        global_labels,
-        train,
-        cfg.region_gaussian_variance_floor,
-    )
-
-    control_methods = dict(methods)
-    control_methods["Global Gaussian"] = {
-        "method_kind": "cosmos_gaussian",
-        "baseline": global_gaussian,
-    }
-
-    shuffled_names = []
-    train_ids = np.flatnonzero(train)
-    for repeat in range(int(fig_cfg.peak_diagnostic_shuffle_repeats)):
-        # Keep the anatomical sampling geometry unchanged, but randomly assign
-        # training latent phenotypes to locations. This is an empirical KDE
-        # null with no true spatial phenotype relationship.
-        shuffled_z = np.asarray(bundle.z_scaled).copy()
-        shuffled_z[train_ids] = shuffled_z[rng.permutation(train_ids)]
-        name = f"Shuffled-latent KDE {repeat + 1}"
-        shuffled_names.append(name)
-        control_methods[name] = {
-            "method_kind": "kde",
-            "baseline": SpatialKDEBaseline(shuffled_z, data.xyz_m, train, cfg),
-        }
-
-    test_pids = np.unique(np.asarray(data.pids)[test])
-    max_probes = int(fig_cfg.peak_diagnostic_max_probes)
-    if max_probes > 0 and len(test_pids) > max_probes:
-        test_pids = np.sort(rng.choice(test_pids, size=max_probes, replace=False))
-
-    method_names = list(control_methods)
-    records = []
-    try:
-        for number, pid in enumerate(test_pids, start=1):
-            probe_test = test & (np.asarray(data.pids) == pid)
-            split = original_split.copy()
-            split[test] = 1
-            split[probe_test] = 2
-            data.split = split
-            result = feature_nll_comparison(
-                bundle.autoencoder,
-                data,
-                bundle.z_scaled,
-                bundle.latent_scaler,
-                cfg,
-                feature_indices=peak_indices,
-                methods=control_methods,
-                samples_per_test_unit=int(fig_cfg.peak_diagnostic_samples_per_unit),
-            )
-            record = {"pid": str(pid), "n_test_units": int(np.sum(probe_test))}
-            for name in method_names:
-                record[name] = float(np.asarray(result[name], dtype=float)[0])
-            observed_peak = model_features[probe_test, peak_index]
-            observed_peak = observed_peak[np.isfinite(observed_peak)]
-            gaussian_log_density = (
-                -0.5 * ((observed_peak - global_feature_mean) / global_feature_std) ** 2
-                - np.log(global_feature_std)
-                - 0.5 * np.log(2.0 * np.pi)
-            )
-            record["Global feature Gaussian"] = float(-np.mean(gaussian_log_density))
-            record["Global feature KDE"] = float(
-                -np.mean(global_feature_kde.logpdf(observed_peak))
-            )
-            record["Shuffled-latent KDE mean"] = float(np.mean([
-                record[name] for name in shuffled_names
-            ]))
-            records.append(record)
-            print(f"[peak_val diagnostics] probe {number}/{len(test_pids)}: {pid}")
-    finally:
-        data.split = original_split
-
-    per_probe_path = outdir / "peak_value_nll_per_probe.csv"
-    output_names = list(METHOD_ORDER) + [
-        "Global Gaussian", "Global feature Gaussian", "Global feature KDE"
-    ] + shuffled_names + [
-        "Shuffled-latent KDE mean"
-    ]
-    with per_probe_path.open("w", newline="", encoding="utf8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["pid", "n_test_units"] + output_names)
-        writer.writeheader()
-        writer.writerows(records)
-
-    # Paired deltas are positive when the named method improves over its control.
-    comparisons = {
-        "Spatial KDE vs global feature KDE": ("Global feature KDE", "KDE"),
-        "Spatial KDE vs global feature Gaussian": ("Global feature Gaussian", "KDE"),
-        "Spatial KDE vs global latent Gaussian": ("Global Gaussian", "KDE"),
-        "Spatial KDE vs shuffled KDE": ("Shuffled-latent KDE mean", "KDE"),
-        "Conditional+kNN vs Global Gaussian": ("Global Gaussian", "Conditional + kNN"),
-        "Conditional+kNN vs Conditional GMM": ("Conditional GMM", "Conditional + kNN"),
-        "Conditional+kNN vs Spatial KDE": ("KDE", "Conditional + kNN"),
-    }
-    summary_rows = []
-    bootstrap_rng = np.random.default_rng(int(fig_cfg.seed) + 1908)
-    for name in list(METHOD_ORDER) + [
-        "Global Gaussian", "Global feature Gaussian", "Global feature KDE",
-        "Shuffled-latent KDE mean",
-    ]:
-        values = np.asarray([record[name] for record in records], dtype=float)
-        mean, lo, hi = _bootstrap_mean_ci(
-            values, bootstrap_rng, fig_cfg.peak_diagnostic_bootstrap_repeats
-        )
-        summary_rows.append({
-            "quantity": "mean_nll",
-            "comparison": name,
-            "estimate": mean,
-            "ci95_low": lo,
-            "ci95_high": hi,
-            "fraction_below_zero": float(np.mean(values < 0)),
-            "fraction_method_wins": np.nan,
-        })
-    for label, (control, method) in comparisons.items():
-        delta = np.asarray(
-            [record[control] - record[method] for record in records], dtype=float
-        )
-        mean, lo, hi = _bootstrap_mean_ci(
-            delta, bootstrap_rng, fig_cfg.peak_diagnostic_bootstrap_repeats
-        )
-        summary_rows.append({
-            "quantity": "paired_delta_nll_control_minus_method",
-            "comparison": label,
-            "estimate": mean,
-            "ci95_low": lo,
-            "ci95_high": hi,
-            "fraction_below_zero": np.nan,
-            "fraction_method_wins": float(np.mean(delta > 0)),
-        })
-
-    summary_path = outdir / "peak_value_nll_summary.csv"
-    with summary_path.open("w", newline="", encoding="utf8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(summary_rows[0]))
-        writer.writeheader()
-        writer.writerows(summary_rows)
-
-    # Compare empirical TEST peak scale to the marginal slice predictions.
-    coord_um = _central_sagittal_coord_um(data, cfg.diagnostic_voxel_size_um)
-    peak_predictions = {}
-    for name in METHOD_ORDER:
-        method = methods[name]
-        peak_predictions[name] = publication_feature_slice_data(
-            bundle.autoencoder, data, bundle.latent_scaler, cfg,
-            feature_indices=peak_indices,
-            method_kind=method["method_kind"],
-            sagittal_coord_um=coord_um,
-            gmm=method.get("gmm"),
-            conditional_model=method.get("conditional_model"),
-            baseline=method.get("baseline"),
-            empirical_decoder=method.get("empirical_decoder"),
-        )
-    observed = _observed_test_feature_data(
-        data, cfg, peak_indices, coord_um, cfg.diagnostic_voxel_size_um
-    )
-    observed_peak = np.asarray(observed["all_test_features"][:, 0], dtype=float)
-    observed_peak = observed_peak[np.isfinite(observed_peak)]
-    obs_q25, obs_median, obs_q75 = np.quantile(observed_peak, [.25, .5, .75])
-    obs_iqr = max(float(obs_q75 - obs_q25), 1e-12)
-    obs_std = max(float(np.std(observed_peak)), 1e-12)
-
-    scale_rows = []
-    scale_sources = {"Observed TEST": observed_peak}
-    scale_sources.update({
-        name: np.asarray(peak_predictions[name]["features"][:, 0], dtype=float)
-        for name in METHOD_ORDER
-    })
-    for name, values in scale_sources.items():
-        values = values[np.isfinite(values)]
-        q01, q05, q25, median, q75, q95, q99 = np.quantile(
-            values, [.01, .05, .25, .5, .75, .95, .99]
-        )
-        scale_rows.append({
-            "method": name,
-            "n": len(values),
-            "mean": float(np.mean(values)),
-            "std": float(np.std(values)),
-            "median": float(median),
-            "iqr": float(q75 - q25),
-            "central90": float(q95 - q05),
-            "q01": float(q01),
-            "q99": float(q99),
-            "std_ratio_to_test": float(np.std(values) / obs_std),
-            "iqr_ratio_to_test": float((q75 - q25) / obs_iqr),
-            "median_shift_in_test_iqr": float((median - obs_median) / obs_iqr),
-            "scale_flag": (
-                "too_narrow" if (q75 - q25) / obs_iqr < 0.5 else
-                "too_wide" if (q75 - q25) / obs_iqr > 2.0 else
-                "shifted" if abs((median - obs_median) / obs_iqr) > 1.0 else
-                "approximately_calibrated"
-            ),
-        })
-    with (outdir / "peak_value_scale_calibration.csv").open(
-        "w", newline="", encoding="utf8"
-    ) as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(scale_rows[0]))
-        writer.writeheader()
-        writer.writerows(scale_rows)
-
-    # One diagnostic PDF combines absolute NLL, spatial-information deltas and
-    # peak-value scale calibration.
-    plot_names = list(METHOD_ORDER) + [
-        "Global feature Gaussian", "Global feature KDE", "Shuffled-latent KDE mean"
-    ]
-    nll_matrix = [np.asarray([record[name] for record in records]) for name in plot_names]
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
-    axes[0].boxplot(nll_matrix, tick_labels=plot_names, showfliers=False)
-    axes[0].axhline(0, color="0.4", lw=.8, ls="--")
-    axes[0].tick_params(axis="x", rotation=55)
-    axes[0].set_ylabel("Held-out peak_val NLL per probe")
-    axes[0].set_title("Absolute differential NLL")
-
-    delta_labels = list(comparisons)
-    delta_matrix = [
-        np.asarray([record[c] - record[m] for record in records])
-        for c, m in comparisons.values()
-    ]
-    axes[1].boxplot(delta_matrix, tick_labels=delta_labels, showfliers=False)
-    axes[1].axhline(0, color="0.4", lw=.8, ls="--")
-    axes[1].tick_params(axis="x", rotation=55)
-    axes[1].set_ylabel("Control NLL − method NLL")
-    axes[1].set_title("Positive means useful information")
-
-    scale_method_rows = [row for row in scale_rows if row["method"] != "Observed TEST"]
-    x = np.arange(len(scale_method_rows))
-    axes[2].bar(x - .18, [np.log2(max(row["std_ratio_to_test"], 1e-12)) for row in scale_method_rows],
-                width=.36, label="log2 SD ratio")
-    axes[2].bar(x + .18, [row["median_shift_in_test_iqr"] for row in scale_method_rows],
-                width=.36, label="median shift / TEST IQR")
-    axes[2].axhline(0, color="0.4", lw=.8)
-    axes[2].set_xticks(x, [row["method"] for row in scale_method_rows], rotation=55, ha="right")
-    axes[2].set_title("Peak-value scale calibration")
-    axes[2].legend(frameon=False, fontsize=7)
-    fig.tight_layout()
-    fig.savefig(outdir / "peak_value_diagnostics.pdf", dpi=250)
-    plt.close(fig)
-
-    print(f"[peak_val diagnostics] wrote {per_probe_path}")
-    print(f"[peak_val diagnostics] wrote {summary_path}")
-    print(f"[peak_val diagnostics] outputs completed in {outdir}")
 
 
 def _temporary_region_method_diagnostics(bundle, methods, feature_indices, feature_names, fig_cfg):
@@ -1035,10 +681,6 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
         fig_cfg,
     )
     feature_indices = choose_feature_slice_indices(data, cfg)
-    feature_indices = _remove_peak_value_feature(
-        data,
-        feature_indices,
-    )
     feature_names = [
         data.waveform_feature_names[int(i)]
         for i in feature_indices
@@ -1066,7 +708,6 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     if fig_cfg.run_diagnostics:
         _temporary_nll_sign_diagnostics(nll, feature_names)
         _temporary_scale_diagnostics(predictions, feature_indices, feature_names, fig_cfg)
-        _peak_value_diagnostics(bundle, methods, fig_cfg)
         _temporary_region_method_diagnostics(bundle, methods, feature_indices, feature_names, fig_cfg)
 
     fig.subplots_adjust(left=0.07, right=0.99, top=0.98, bottom=0.09)
