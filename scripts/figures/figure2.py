@@ -232,34 +232,10 @@ def _read_ablation_scores(path, feature_list):
             f"Missing {path}. Run the interpolation ablation analysis first."
         )
 
-    # CSV files created/saved on Windows or through Excel may be cp1252
-    # rather than UTF-8. Try the common encodings in a sensible order.
-    rows = None
-    used_encoding = None
-
-    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
-        try:
-            with path.open(
-                "r",
-                newline="",
-                encoding=encoding,
-            ) as f:
-                rows = list(csv.DictReader(f))
-
-            used_encoding = encoding
-            break
-
-        except UnicodeDecodeError:
-            continue
-
-    if rows is None:
-        raise UnicodeDecodeError(
-            "unknown",
-            b"",
-            0,
-            1,
-            f"Could not decode {path} using UTF-8, cp1252, or latin1.",
-        )
+    # supp_fig1.py writes UTF-8; "utf-8-sig" also accepts a byte-order mark (a spreadsheet re-save).
+    used_encoding = "utf-8-sig"
+    with path.open("r", newline="", encoding=used_encoding) as f:
+        rows = list(csv.DictReader(f))
 
     print(
         f"[Figure 2] loaded ablation scores from {path} "

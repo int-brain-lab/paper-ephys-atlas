@@ -63,6 +63,9 @@ COMBINED_METHOD = METHODS[-1]
 # Tokens of feature names written as abbreviations, and name suffixes the unit already states.
 _ABBREVIATIONS = {"psd": "PSD", "rms": "RMS", "lf": "LF", "ap": "AP", "csd": "CSD", "lfp": "LFP"}
 _UNIT_SUFFIXES = ("um", "secs", "s", "per", "m")
+# A longer row title puts its unit on a second line, so it stays within its row of slices and
+# clear of the panel letter.
+_ROW_TITLE_ONE_LINE_CHARS = 24
 
 
 def _feature_units() -> dict:
@@ -90,16 +93,17 @@ def _feature_units() -> dict:
 def feature_title(feature: str, units: dict) -> str:
     """Row title: readable feature name and, when it has one, its unit."""
     tokens = feature.split("_")
-    while len(tokens) > 1 and tokens[-1] in _UNIT_SUFFIXES:
-        tokens = tokens[:-1]
+    # Unit tokens anywhere after the first (spatial_spread_um_std -> "Spatial spread std").
+    tokens = tokens[:1] + [t for t in tokens[1:] if t not in _UNIT_SUFFIXES]
     words = [_ABBREVIATIONS.get(t, t) for t in tokens]
     name = " ".join(words)
     name = name[0].upper() + name[1:]
     unit = units.get(feature, "")
     if unit in ("", "dimensionless", "N/A"):
         return name
+    separator = " " if len(name) + len(unit) + 3 <= _ROW_TITLE_ONE_LINE_CHARS else "\n"
     unit = unit.replace("V**2", "$V^2$").replace("um", "µm")
-    return f"{name} [{unit}]"
+    return f"{name}{separator}[{unit}]"
 
 
 def select_display_features(score_map) -> tuple:
@@ -638,7 +642,9 @@ def train_or_load_ablation_model(
 
 
 def save_scores(path, score_map):
-    with Path(path).open("w", newline="") as f:
+    # UTF-8 explicitly: the method names carry "µ", and the platform default (cp1252 on Windows)
+    # would make the file unreadable as UTF-8 by figure2.py and pandas.
+    with Path(path).open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["method", "feature", "feature_index", "r2"])
         w.writeheader()
         for method, scores in score_map.items():
