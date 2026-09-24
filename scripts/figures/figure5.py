@@ -1258,7 +1258,7 @@ def plot_auto_alignment_figure(
 
     ax_dots = fig.add_subplot(gs_stripes[0, 7:])
     ax_dots.axis("off")
-    ax_dots.text(0.5, 0.5, "⋯", ha="center", va="center", fontsize=14)
+    ax_dots.text(0.5, 0.5, "…", ha="center", va="center", fontsize=14)
 
     # ==============================================================
     # Panel c: held-out test-set alignment evaluation
@@ -1470,7 +1470,7 @@ def _draw_panel_c_shift_schematic(ax, *, pred_vec, rec_vec, step=20):
                 facecolor=cmap(norm(val)), edgecolor=color, lw=1.0,
             ))
 
-    ax.text(0.28, 0.12, "⋯", fontsize=12, ha="center", va="center")
+    ax.text(0.28, 0.12, "…", fontsize=12, ha="center", va="center")
 
     mat_x, mat_y = 0.64, 0.30
     mat_w, mat_h = 0.30, 0.43
@@ -1532,7 +1532,7 @@ def _draw_panel_c_shift_schematic(ax, *, pred_vec, rec_vec, step=20):
     ax.text(
         mat_x + (n_shifts + 1.2) * cell_w,
         mat_y + mat_h / 2,
-        "⋯",
+        "…",
         fontsize=14,
         ha="center",
         va="center",
