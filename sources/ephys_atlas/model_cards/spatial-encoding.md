@@ -29,7 +29,10 @@ A published encoder is not the weights alone. `predict` cannot run without every
 
 - `{weights}` -- the trained network.
 - the context PCA volumes (`agea_vol_pca.npy`, `merfish_vol_pca.npy`) -- the anatomical context
-  it samples at each position.
+  it samples at each position: principal components of the AGEA gene-expression volume and of the
+  MERFISH subclass cell-type densities, denoised with `iblatlas.genomics.merfish.denoise_volume`
+  (NaNs filled, Gaussian-smoothed, renormalised within the brain; see `config.context.sources`
+  in `ephysatlas_model.json`).
 - `neighbor_bank.npz` -- the **neighbour bank**: the position, standardised feature vector and
   insertion id of every training channel. At inference the model gathers the nearest recorded
   channels from this bank and attends to them, so the bank *is* part of the model, the way the

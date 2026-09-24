@@ -297,14 +297,14 @@ PANEL_C_FEATURE_GROUPS = {
 }
 
 DISPLAY_FEATURE_NAMES = {
-    "rms_lf": "Root mean square\\nlocal field potential",
-    "psd_alpha": "Alpha-band power\\nspectral density",
-    "psd_gamma": "Gamma-band power\\nspectral density",
-    "rms_ap": "Root mean square\\naction potential",
-    "alpha_mean": "Mean spike\\nmagnitude",
-    "alpha_std": "Spike magnitude\\nSD",
+    "rms_lf": "Root mean square\nlocal field potential",
+    "psd_alpha": "Alpha-band power\nspectral density",
+    "psd_gamma": "Gamma-band power\nspectral density",
+    "rms_ap": "Root mean square\naction potential",
+    "alpha_mean": "Mean spike\nmagnitude",
+    "alpha_std": "Spike magnitude\nSD",
     "spike_width_secs": "Spike width",
-    "peak_to_trough_ratio_log": "Peak-to-trough\\nratio (log)",
+    "peak_to_trough_ratio_log": "Peak-to-trough\nratio (log)",
 }
 
 
@@ -1340,7 +1340,12 @@ def _draw_panel_d_alpha(ax):
 
 
 def _draw_panel_d_waveform(ax):
-    """Right: waveform features with explicit peak-value and peak-time annotations."""
+    """Right: waveform with its spike width and peak-to-trough ratio.
+
+    The peak-to-trough stretch runs from the spike's main (negative) peak to the largest rebound
+    after it, as in ibldsp: its width is the spike width and its height sets the peak-to-trough
+    ratio, each shown by a two-sided arrow.
+    """
     t = np.linspace(-0.75, 1.25, 260)
 
     waveform = (
@@ -1369,73 +1374,53 @@ def _draw_panel_d_waveform(ax):
         zorder=1,
     )
 
-    trough_idx = int(np.argmin(waveform))
-    post_indices = np.arange(
-        trough_idx + 1,
-        len(t),
-    )
-    peak_idx = int(
-        post_indices[
-            np.argmax(waveform[post_indices])
-        ]
-    )
-
-    trough_t = float(t[trough_idx])
-    peak_t = float(t[peak_idx])
-    peak_v = float(waveform[peak_idx])
+    peak_idx = int(np.argmin(waveform))
+    trough_idx = peak_idx + int(np.argmax(waveform[peak_idx:]))
+    peak_t, peak_v = float(t[peak_idx]), float(waveform[peak_idx])
+    trough_t, trough_v = float(t[trough_idx]), float(waveform[trough_idx])
 
     ax.scatter(
-        [peak_t],
-        [peak_v],
+        [peak_t, trough_t],
+        [peak_v, trough_v],
         s=14,
         color="black",
         zorder=5,
     )
 
-    # Left-pointing arrow from text on the right toward the peak.
-    ax.annotate(
-        "peak value",
-        xy=(peak_t + 0.012, peak_v),
-        xytext=(peak_t + 0.55, peak_v + 0.03),
-        arrowprops=dict(
-            arrowstyle="->",
-            lw=1.0,
-            color="black",
-        ),
+    guide = dict(color="0.55", lw=0.7, ls=":", zorder=1)
+    two_sided = dict(arrowstyle="<->", lw=1.0, color="black", shrinkA=0, shrinkB=0)
+
+    # Spike width: the time from the peak to the trough, below the waveform.
+    width_y = peak_v - 0.10
+    ax.plot([peak_t, peak_t], [peak_v, width_y], **guide)
+    ax.plot([trough_t, trough_t], [trough_v, width_y], **guide)
+    ax.annotate("", xy=(peak_t, width_y), xytext=(trough_t, width_y), arrowprops=two_sided, zorder=6)
+    ax.text(
+        0.5 * (peak_t + trough_t),
+        width_y - 0.05,
+        "spike width",
+        fontsize=7,
+        ha="center",
+        va="top",
+    )
+
+    # Peak-to-trough ratio: the height between the peak and the trough, right of the waveform.
+    height_x = trough_t + 0.30
+    ax.plot([peak_t, height_x], [peak_v, peak_v], **guide)
+    ax.plot([trough_t, height_x], [trough_v, trough_v], **guide)
+    ax.annotate("", xy=(height_x, peak_v), xytext=(height_x, trough_v), arrowprops=two_sided, zorder=6)
+    ax.text(
+        height_x + 0.05,
+        0.5 * (peak_v + trough_v),
+        "peak-to-trough\nratio",
         fontsize=7,
         ha="left",
         va="center",
-        zorder=6,
     )
 
-    # Diagonal peak-time arrow; text sits slightly right of the true peak time.
-    ax.annotate(
-        "peak time",
-        xy=(peak_t, -0.03),
-        xytext=(peak_t + 0.34, -0.25),
-        arrowprops=dict(
-            arrowstyle="->",
-            lw=1.0,
-            color="black",
-        ),
-        fontsize=7,
-        ha="left",
-        va="center",
-        zorder=6,
-    )
-
-    ax.plot(
-        [peak_t, peak_t],
-        [-0.01, peak_v - 0.035],
-        color="0.55",
-        lw=0.7,
-        ls=":",
-        zorder=1,
-    )
-
-    ax.set_xlim(-0.65, 1.18)
+    ax.set_xlim(-0.65, 1.25)
     ax.set_ylim(
-        min(waveform) - 0.12,
+        width_y - 0.22,
         max(waveform) + 0.22,
     )
     ax.set_title(
@@ -1463,7 +1448,7 @@ def _plot_feature_computation_cartoon(
       bottom = distribution of spike-localization brightness alpha
 
     Right:
-      average spike waveform with peak time and peak value
+      average spike waveform with its spike width and peak-to-trough ratio
     """
     outer = GridSpecFromSubplotSpec(
         1,
@@ -1509,10 +1494,10 @@ def _plot_feature_computation_cartoon(
     ]
 
 
-def _add_panel_label(ax, label: str):
+def _add_panel_label(ax, label: str, y: float = 1.04):
     ax.text(
         -0.08,
-        1.04,
+        y,
         label,
         transform=ax.transAxes,
         fontweight="bold",
@@ -1635,7 +1620,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         3,
         2,
         height_ratios=[0.82, 1.55, 0.90],
-        hspace=0.52,
+        hspace=0.36,
         wspace=0.18,
         figure=fig,
     )
@@ -1698,7 +1683,8 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
 
     _add_panel_label(ax_ch, "a")
     _add_panel_label(ax_unit, "b")
-    _add_panel_label(panel_c_axes[0], "c")
+    # Above the subplot titles, which start at the left edge of panel c.
+    _add_panel_label(panel_c_axes[0], "c", y=1.22)
     _add_panel_label(panel_d_axes[0], "d")
 
     fig.align_ylabels([ax_ch, ax_unit])

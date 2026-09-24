@@ -32,7 +32,7 @@ from ibl_style.style import figure_style
 
 from ephysatlas.spatial_encoder.utils import (
     AtlasPCAConfig, ContextAtlasManager, LoadInsertionData,
-    build_channels_plus_emptyvoxels_with_neighbors, FEATURE_LIST, get_device,
+    build_channels_plus_emptyvoxels_with_neighbors, FEATURE_GROUPS, FEATURE_LIST, get_device,
     region_ids_from_xyz,
 )
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid
@@ -58,8 +58,69 @@ METHODS = [
     "Interpolation: AGEA only",
     "Interpolation: MERFISH + AGEA",
 ]
-DISPLAY_FEATURES = ("psd_delta", "rms_ap", "peak_to_trough_ratio_log")
-DISPLAY_TITLES = (r"PSD delta [dB rel. $V^2$/Hz]", "RMS AP [dB rel. V]", "Peak-to-trough ratio (log)")
+COMBINED_METHOD = METHODS[-1]
+# Tokens of feature names written as abbreviations, and name suffixes the unit already states.
+_ABBREVIATIONS = {"psd": "PSD", "rms": "RMS", "lf": "LF", "ap": "AP", "csd": "CSD", "lfp": "LFP"}
+_UNIT_SUFFIXES = ("um", "secs", "s", "per", "m")
+
+
+def _feature_units() -> dict:
+    """Unit of every model feature, from the ephysatlas feature schemas' metadata."""
+    import inspect
+
+    import ephysatlas.features
+
+    units = {}
+    for _, schema in inspect.getmembers(ephysatlas.features, inspect.isclass):
+        if not hasattr(schema, "to_schema"):
+            continue
+        try:
+            columns = schema.to_schema().columns
+        except Exception:  # noqa: BLE001 - not every class there is a concrete schema
+            continue
+        for name, column in columns.items():
+            meta = column.metadata or {}
+            unit = meta.get("transformed_unit") or meta.get("raw_unit")
+            if unit:
+                units.setdefault(name, unit)
+    return units
+
+
+def feature_title(feature: str, units: dict) -> str:
+    """Row title: readable feature name and, when it has one, its unit."""
+    tokens = feature.split("_")
+    while len(tokens) > 1 and tokens[-1] in _UNIT_SUFFIXES:
+        tokens = tokens[:-1]
+    words = [_ABBREVIATIONS.get(t, t) for t in tokens]
+    name = " ".join(words)
+    name = name[0].upper() + name[1:]
+    unit = units.get(feature, "")
+    if unit in ("", "dimensionless", "N/A"):
+        return name
+    unit = unit.replace("V**2", "$V^2$").replace("um", "µm")
+    return f"{name} [{unit}]"
+
+
+def select_display_features(score_map) -> tuple:
+    """Per feature group (LF, AP, waveform), the feature MERFISH + AGEA predicts best relative to
+    every other method: the largest R2(MERFISH + AGEA) minus the best R2 of the other methods."""
+    combined = np.asarray(score_map[COMBINED_METHOD], dtype=float)
+    others = np.max(
+        np.stack([np.asarray(score_map[m], dtype=float) for m in METHODS if m != COMBINED_METHOD]),
+        axis=0,
+    )
+    margin = np.where(np.isfinite(combined - others), combined - others, -np.inf)
+    selected = []
+    for group, names in FEATURE_GROUPS.items():
+        indices = [FEATURE_LIST.index(name) for name in names]
+        best = max(indices, key=lambda i: margin[i])
+        selected.append(FEATURE_LIST[best])
+        agea = np.asarray(score_map["Interpolation: AGEA only"], dtype=float)[best]
+        print(
+            f"[display] {group}: {FEATURE_LIST[best]} -- R2 {combined[best]:.3f} with MERFISH + AGEA, "
+            f"{margin[best]:+.3f} over the best other method, {combined[best] - agea:+.3f} over AGEA only"
+        )
+    return tuple(selected)
 
 
 @dataclass
@@ -855,8 +916,10 @@ def plot_supplementary_view(
     coord_um,
     n_insertions,
     save_path,
+    display_features,
 ):
     figure_style()
+    units = _feature_units()
     grid = _build_slice_grid(
         brain_atlas=brain_atlas,
         view=view,
@@ -892,7 +955,7 @@ def plot_supplementary_view(
 
     fig = plt.figure(figsize=(15.5, 6.8))
     gs = fig.add_gridspec(
-        len(DISPLAY_FEATURES),
+        len(display_features),
         len(METHODS) + 2,
         width_ratios=[1] * len(METHODS) + [1, 0.05],
         hspace=0.13,
@@ -900,7 +963,8 @@ def plot_supplementary_view(
     )
 
     test_positions_left_um = _to_um(mirror_xyz_to_left(test_positions))
-    for row, (feature, row_title) in enumerate(zip(DISPLAY_FEATURES, DISPLAY_TITLES)):
+    for row, feature in enumerate(display_features):
+        row_title = feature_title(feature, units)
         fi = FEATURE_LIST.index(feature)
         obs = _observed_voxel_average_image_view(
             ephys=test_ephys,
@@ -1348,6 +1412,7 @@ def main():
         cfg.scores_csv,
         score_map,
     )
+    display_features = select_display_features(score_map)
 
     # Exact released test PIDs are authoritative for displayed observations.
     test_ids = np.asarray(
@@ -1387,6 +1452,7 @@ def main():
         coord_um=coronal_coord_um,
         n_insertions=coronal_n,
         save_path=cfg.coronal_figure_path,
+        display_features=display_features,
     )
 
     plot_supplementary_view(
@@ -1401,6 +1467,7 @@ def main():
         coord_um=sagittal_coord_um,
         n_insertions=sagittal_n,
         save_path=cfg.sagittal_figure_path,
+        display_features=display_features,
     )
 
     print(f"saved {cfg.scores_csv}")

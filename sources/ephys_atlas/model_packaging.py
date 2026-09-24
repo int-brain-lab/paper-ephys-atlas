@@ -248,6 +248,8 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
                 "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
                 "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
                 "voxel_um": 200,
+                # The atlas volumes the PCA was fitted on, when the trainer recorded them.
+                **({"sources": meta["CONTEXT_SOURCES"]} if meta.get("CONTEXT_SOURCES") else {}),
             },
             **_optional_config(meta),
         },

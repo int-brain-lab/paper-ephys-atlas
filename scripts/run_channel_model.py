@@ -330,6 +330,15 @@ def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None)
         ALLOW_SAME_PROBE=False,
         N_CELL_PCS=cfg.n_cell_pcs,
         N_GENE_PCS=cfg.n_gene_pcs,
+        CONTEXT_SOURCES=dict(
+            merfish=dict(
+                level=ctx_cfg.merfish_level,
+                volume="iblatlas.genomics.merfish.denoise_volume" if ctx_cfg.merfish_denoise else "raw",
+                n_drop_non_neuronal=ctx_cfg.merfish_n_drop_non_neuronal,
+                sigma_voxels=ctx_cfg.merfish_sigma,
+            ),
+            agea=dict(volume='iblatlas.genomics.agea.load(label="processed")'),
+        ),
         TRAINING=dict(
             training_size=len(split_info["p_tr_names"]),
             validation_size=len(split_info["p_va_names"]),
