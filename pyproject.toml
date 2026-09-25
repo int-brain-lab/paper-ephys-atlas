@@ -7,24 +7,13 @@ name = "paper-ephys-atlas"
 version = "0.0.0"
 description = "paper-ephys-atlas code"
 readme = "README.md"
-requires-python = ">=3.10"
+# Matches ibleatools, which requires >=3.11 (and this repo's own venv is 3.11). Declaring
+# >=3.10 made a fresh `uv` resolve unsatisfiable once the ibleatools pin was added.
+requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
-    "dartsort @ git+https://github.com/cwindolf/dartsort@iblsorter",
-    "dredge @ git+https://github.com/evarol/dredge@v0.2.2",
-    "h5py",
-    "hdbscan",
-    "iblatlas >= 0.3.0",
-    "ibllib",
-    "ibl-neuropixel",
-    "linear_operator",
-    "pandera",
-    "pydantic",
-    "pyyaml",
-    "spikeinterface",
-    "viewephys",
-    "xgboost",
+	"ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git",
 ]
 
 [project.urls]

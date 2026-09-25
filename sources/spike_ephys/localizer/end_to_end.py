@@ -15,6 +15,12 @@ from spike_ephys.localizer.model import (
     _xyz_to_continuous_dims,
 )
 
+# ProbeTransformer, and the RoPE stack it is built from, now live in ibleatools: one definition
+# shared by training here and public inference there, so the two can never drift apart.
+# Re-exported so existing `from spike_ephys.localizer.end_to_end import ProbeTransformer`
+# imports (predictor.py, the training scripts) keep working unchanged.
+from ephysatlas.models.probe_transformer import ProbeTransformer  # noqa: F401
+
 
 class ChannelClassifier(nn.Module):
     """Per-channel MLP: voltage features -> region logits."""
@@ -37,133 +43,6 @@ class ChannelClassifier(nn.Module):
     def forward(self, x):
         """x: (N, F) -> (N, C) raw logits."""
         return self.net(x)
-
-
-class RotaryPositionalEmbedding(nn.Module):
-    """Rotary Positional Embedding (RoPE) using physical channel positions.
-
-    Encodes the depth (z) position of each electrode into rotation
-    matrices applied to query/key vectors in self-attention.
-    """
-
-    def __init__(self, dim, base=10000.0):
-        super().__init__()
-        assert dim % 2 == 0
-        inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2).float() / dim))
-        self.register_buffer("inv_freq", inv_freq)
-
-    def forward(self, positions):
-        """
-        positions: (B, L) physical positions (e.g. depth in µm)
-        Returns: cos, sin each of shape (B, L, dim//2)
-        """
-        freqs = positions.unsqueeze(-1) * self.inv_freq.unsqueeze(0).unsqueeze(0)
-        return freqs.cos(), freqs.sin()
-
-
-def _apply_rope(x, cos, sin):
-    """Apply rotary embedding to tensor x. Splits last dim into pairs and rotates."""
-    d = x.shape[-1]
-    x1, x2 = x[..., :d // 2], x[..., d // 2:]
-    return torch.cat([x1 * cos - x2 * sin, x2 * cos + x1 * sin], dim=-1)
-
-
-class RoPEMultiHeadAttention(nn.Module):
-    """Multi-head attention with RoPE on Q and K."""
-
-    def __init__(self, d_model, n_heads, dropout=0.1):
-        super().__init__()
-        assert d_model % n_heads == 0
-        self.n_heads = n_heads
-        self.head_dim = d_model // n_heads
-        self.qkv = nn.Linear(d_model, 3 * d_model)
-        self.out_proj = nn.Linear(d_model, d_model)
-        self.dropout = nn.Dropout(dropout)
-        self.rope = RotaryPositionalEmbedding(self.head_dim)
-
-    def forward(self, x, positions, mask=None):
-        """
-        x: (B, L, D), positions: (B, L), mask: (B, L) bool True=padded
-        """
-        B, L, D = x.shape
-        qkv = self.qkv(x).reshape(B, L, 3, self.n_heads, self.head_dim)
-        q, k, v = qkv.unbind(dim=2)  # each (B, L, H, head_dim)
-
-        cos, sin = self.rope(positions)  # (B, L, head_dim//2)
-        cos = cos.unsqueeze(2)  # (B, L, 1, head_dim//2)
-        sin = sin.unsqueeze(2)
-        q = _apply_rope(q, cos, sin)
-        k = _apply_rope(k, cos, sin)
-
-        q, k, v = (t.transpose(1, 2) for t in (q, k, v))  # (B, H, L, head_dim)
-
-        attn = (q @ k.transpose(-2, -1)) / (self.head_dim ** 0.5)
-        if mask is not None:
-            attn = attn.masked_fill(mask.unsqueeze(1).unsqueeze(2), float("-inf"))
-        attn = self.dropout(attn.softmax(dim=-1))
-        out = (attn @ v).transpose(1, 2).reshape(B, L, D)
-        return self.out_proj(out)
-
-
-class RoPETransformerEncoderLayer(nn.Module):
-    """Pre-norm transformer encoder layer with RoPE attention."""
-
-    def __init__(self, d_model, n_heads, dim_feedforward, dropout=0.1):
-        super().__init__()
-        self.norm1 = nn.LayerNorm(d_model)
-        self.attn = RoPEMultiHeadAttention(d_model, n_heads, dropout)
-        self.norm2 = nn.LayerNorm(d_model)
-        self.ff = nn.Sequential(
-            nn.Linear(d_model, dim_feedforward),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(dim_feedforward, d_model),
-            nn.Dropout(dropout),
-        )
-
-    def forward(self, x, positions, mask=None):
-        x = x + self.attn(self.norm1(x), positions, mask)
-        x = x + self.ff(self.norm2(x))
-        return x
-
-
-class ProbeTransformer(nn.Module):
-    """Transformer classifier over full probes with RoPE positional encoding.
-
-    Uses physical channel depth positions (from probe geometry) as the
-    positional signal via Rotary Positional Embeddings, so the model
-    learns attention patterns based on actual spatial distances.
-
-    Input: (B, L, F) features + (B, L) depth positions
-    Output: (B, L, C) region logits, (B, L, n_merfish) MERFISH logits or None
-    """
-
-    def __init__(self, n_features, n_classes, d_model=128, n_heads=4,
-                 n_layers=4, dropout=0.1, n_merfish=0):
-        super().__init__()
-        self.input_proj = nn.Linear(n_features, d_model)
-        self.layers = nn.ModuleList([
-            RoPETransformerEncoderLayer(d_model, n_heads, d_model * 4, dropout)
-            for _ in range(n_layers)
-        ])
-        self.norm = nn.LayerNorm(d_model)
-        self.head = nn.Linear(d_model, n_classes)
-        self.merfish_head = nn.Linear(d_model, n_merfish) if n_merfish > 0 else None
-
-    def forward(self, x, positions, mask=None):
-        """
-        x: (B, L, F) probe features
-        positions: (B, L) channel depth in µm
-        mask: (B, L) bool, True = padded/invalid
-        Returns: (B, L, C) region logits, (B, L, n_merfish) MERFISH logits or None
-        """
-        x = self.input_proj(x)
-        for layer in self.layers:
-            x = layer(x, positions, mask)
-        x = self.norm(x)
-        region_logits = self.head(x)
-        merfish_logits = self.merfish_head(x) if self.merfish_head is not None else None
-        return region_logits, merfish_logits
 
 
 class UnrolledLocalizer(nn.Module):

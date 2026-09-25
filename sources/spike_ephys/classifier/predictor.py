@@ -1,5 +1,6 @@
 from collections import defaultdict
 from pathlib import Path
+import logging
 import random
 import pandas as pd
 import numpy as np
@@ -18,10 +19,13 @@ from iblutil.numerical import ismember
 import ephys_atlas.features
 import ephys_atlas.anatomy
 import ephys_atlas.data
+from ephysatlas.data import read_features_from_disk
 from spike_ephys.config import LOCAL_DATA_PATH, FEATURE_LIST, BAD_INSERTION_LIST_PATH
 from spike_ephys.localizer.data_synthesis import SyntheticDataGenerator
 from spike_ephys.localizer.end_to_end import ChannelClassifier, ProbeTransformer
 from anytree.importer import JsonImporter
+
+logger = logging.getLogger(__name__)
 
 
 def soft_cross_entropy(logits, soft_targets, class_weights=None):
@@ -56,6 +60,9 @@ class Predictor:
         self.save_dir = Path(hparams["save_dir"])
         self.save_dir.mkdir(parents=True, exist_ok=True)
         self.probe_geom = hparams["probe_geom"]
+        # Directory holding this vintage's feature tables. Optional: when set, load_data reads it
+        # with ephysatlas.data.read_features_from_disk instead of assembling the tables by hand.
+        self.features_dir = hparams.get("features_dir")
 
         self.add_depth = hparams["add_depth"]
         self.drop_feature = hparams.get("drop_feature", None)
@@ -192,38 +199,65 @@ class Predictor:
         """
         if feature_list is None:
             feature_list = list(FEATURE_LIST)
-        load_path = Path(local_data_path) / self.data_version
 
-        df_features = pd.read_parquet(load_path / "raw_ephys_features_denoised.pqt")
-
-        if self.filter_data:
-            with open(BAD_INSERTION_LIST_PATH, "r") as f:
-                bad_insertion_list = json.load(f)
-            df_features = df_features[
-                ~df_features.index.get_level_values(0).isin(bad_insertion_list)
-            ]
-
-        if self.tilt_correction:
-            channel_df_path = load_path / "channels_tilt.pqt"
+        if self.features_dir is not None:
+            # The caller resolved the vintage's feature directory, downloading it if it was not
+            # already on disk -- see scripts/train_and_package_probe_transformer.py.
+            # read_features_from_disk merges channels.pqt and channels_labels.pqt, derives the
+            # Allen/Cosmos/Beryl ids and applies the alpha outlier treatment, so the manual
+            # merges in the branch below are not needed on this path.
+            df_features = read_features_from_disk(
+                Path(self.features_dir), brain_atlas=self.ba
+            )
         else:
-            channel_df_path = load_path / "channels.pqt"
-        df_features = df_features.merge(
-            pd.read_parquet(channel_df_path),
-            how="inner",
-            right_index=True,
-            left_index=True,
-        )
-        df_features = df_features.merge(
-            pd.read_parquet(load_path / "channels_labels.pqt").fillna(0),
-            how="inner",
-            right_index=True,
-            left_index=True,
-        )
+            # The original loader, kept for callers that pass no `features_dir`. It is also the
+            # only path that honours `filter_data` and `tilt_correction`, which
+            # read_features_from_disk has no equivalent for.
+            load_path = Path(local_data_path) / self.data_version
+
+            df_features = pd.read_parquet(load_path / "raw_ephys_features_denoised.pqt")
+
+            if self.filter_data:
+                with open(BAD_INSERTION_LIST_PATH, "r") as f:
+                    bad_insertion_list = json.load(f)
+                df_features = df_features[
+                    ~df_features.index.get_level_values(0).isin(bad_insertion_list)
+                ]
+
+            if self.tilt_correction:
+                channel_df_path = load_path / "channels_tilt.pqt"
+            else:
+                channel_df_path = load_path / "channels.pqt"
+            df_features = df_features.merge(
+                pd.read_parquet(channel_df_path),
+                how="inner",
+                right_index=True,
+                left_index=True,
+            )
+            df_features = df_features.merge(
+                pd.read_parquet(load_path / "channels_labels.pqt").fillna(0),
+                how="inner",
+                right_index=True,
+                left_index=True,
+            )
 
         if self.add_target:
             feature_list.append("micro-manipulator")
 
         x_list = sorted(ephys_atlas.features.voltage_features_set(feature_list))
+
+        # Intersect with what the table actually holds: the feature schema evolves across
+        # vintages, and df_features.loc[:, x_list] raises a KeyError on any column this vintage
+        # does not carry. Logged rather than silent -- a shorter feature vector is a different
+        # model and is not comparable across runs.
+        absent = [feat for feat in x_list if feat not in df_features.columns]
+        if absent:
+            logger.warning(
+                f"{len(absent)} feature(s) declared by the schema are absent from the "
+                f"table and will be skipped: {absent}"
+            )
+            x_list = [feat for feat in x_list if feat in df_features.columns]
+        logger.info(f"n_features={len(x_list)}")
 
         if self.drop_feature is not None:
             drop_set = {s.strip() for s in str(self.drop_feature).split(",") if s.strip()}
@@ -251,10 +285,25 @@ class Predictor:
             df_features["depth"] = depths[df_features.index.get_level_values(1)]
             x_list.append("depth")
 
+        # x_list is final here (add_depth may have appended to it). Recorded on the instance so
+        # the published manifest can name the exact features, in order, the weights were fit on.
+        self.x_list = list(x_list)
+
         if self.laterality_correct and (not self.laterality_copy):
             x_target = df_features["x_target"].values
             x_target_corrected = -np.abs(x_target)
             df_features["x_target"] = x_target_corrected
+
+        # Drop channels carrying any non-finite feature. The z-scoring in the fit_fold methods
+        # uses ndarray.mean/std, which propagate NaN, so a single bad channel turns that feature
+        # column into NaN for *every* probe and the loss is NaN from the first epoch.
+        finite = np.isfinite(df_features.loc[:, x_list].to_numpy(dtype=float)).all(axis=1)
+        if not finite.all():
+            logger.warning(
+                f"dropping {int((~finite).sum())} channel(s) with NaN/Inf features "
+                f"({df_features.index.get_level_values(0)[~finite].nunique()} PIDs affected)"
+            )
+            df_features = df_features[finite]
 
         self.pids = df_features.index.get_level_values(0)
         self.X = df_features.loc[:, x_list].values
@@ -1188,9 +1237,15 @@ class Predictor:
         X_tr_s = (X_train - feat_mean) / feat_std
         X_v_s = (X_val - feat_mean) / feat_std
 
-        # Probe geometry for positions
-        geom = np.load(Path("/projects/bdeu/hyu12/data/ephys-atlas/NP1_geom.npy"))
-        channel_depths = geom[:, 1]
+        # Probe geometry for positions, taken from the data rather than a geometry file living on
+        # one particular cluster. `.first()` assumes axial_um is the same for a given channel
+        # index on every probe -- true for uniform NP1 geometry (probe_geom="NP1"). Inference
+        # (ephysatlas.models.probe_transformer) uses each row's own axial_um, which is identical
+        # under that assumption; to train on mixed geometries, replace the depths_t[chans_i]
+        # lookups below with a per-row depth array.
+        # geom = np.load(Path("/projects/bdeu/hyu12/data/ephys-atlas/NP1_geom.npy"))
+        # channel_depths = geom[:, 1]
+        channel_depths = self.df["axial_um"].groupby(level=1).first().to_numpy()
 
         # Group into probes
         train_probes = self._group_by_probe(X_tr_s, y_train, pids_train)
@@ -1691,10 +1746,12 @@ class Predictor:
         X_train_s = (X_train - feat_mean) / feat_std
         X_test_s = (X_test - feat_mean) / feat_std
 
-        # Load probe geometry for positions
-        geom_path = Path("/projects/bdeu/hyu12/data/ephys-atlas/NP1_geom.npy")
-        geom = np.load(geom_path)  # (384, 2): x, y(depth)
-        channel_depths = geom[:, 1]  # depth in µm
+        # Probe geometry for positions, from the data rather than a cluster-local geometry file.
+        # See the note in _optuna_tune_transformer on the uniform-NP1-geometry assumption.
+        # geom_path = Path("/projects/bdeu/hyu12/data/ephys-atlas/NP1_geom.npy")
+        # geom = np.load(geom_path)  # (384, 2): x, y(depth)
+        # channel_depths = geom[:, 1]  # depth in µm
+        channel_depths = self.df["axial_um"].groupby(level=1).first().to_numpy()
 
         # Group real data into probes
         train_probes = self._group_by_probe(X_train_s, y_train, pids_train)
@@ -2333,7 +2390,7 @@ class Predictor:
                 mean=self.feat_mean, std=self.feat_std,
             )
             if self.model_type == "nn":
-                config = {
+                model_config = {
                     "hidden_dims": self.hidden_dims,
                     "dropout": self.dropout,
                     "n_features": self.X.shape[1],
@@ -2342,7 +2399,7 @@ class Predictor:
                     "model_type": "nn",
                 }
             else:
-                config = {
+                model_config = {
                     "d_model": self.d_model,
                     "n_heads": self.n_heads,
                     "n_transformer_layers": self.n_transformer_layers,
@@ -2354,5 +2411,43 @@ class Predictor:
                     "model_type": "transformer",
                 }
             with open(self.save_dir / "config.json", "w") as f:
-                json.dump(config, f, indent=2)
+                json.dump(model_config, f, indent=2)
             print(f"  Saved {self.model_type} model to {self.save_dir}")
+
+            # Self-describing manifest: everything an inference run needs to rebuild this model
+            # and reproduce the training-time feature matrix. The packaging step in
+            # scripts/train_and_package_probe_transformer.py copies one of these per-seed
+            # manifests up into the release's root ephysatlas_model.json.
+            assert len(self.labels) == model_config["n_classes"], (
+                f"label count {len(self.labels)} != n_classes {model_config['n_classes']}"
+            )
+            assert len(self.x_list) == model_config["n_features"], (
+                f"feature count {len(self.x_list)} != n_features {model_config['n_features']}"
+            )
+
+            manifest = {
+                "model_config": model_config,
+                "weights_file": "best_model.pt",
+                "scaler_file": "feature_scaler.npz",
+                "features": list(self.x_list),
+                "mapping": self.mapping,
+                "labels": {
+                    "ids": [int(i) for i in self.labels],
+                    "acronyms": [
+                        str(a)
+                        for a in self.ba.regions.id2acronym(
+                            self.labels, mapping=self.mapping
+                        )
+                    ],
+                },
+                "seed": int(self.seed),
+                "preprocessing": {
+                    "data_version": self.data_version,
+                    "add_target": self.add_target,
+                    "add_depth": self.add_depth,
+                    "laterality_correct": self.laterality_correct,
+                    "drop_feature": self.drop_feature,
+                },
+            }
+            with open(self.save_dir / "ephysatlas_model.json", "w") as f:
+                json.dump(manifest, f, indent=2)
