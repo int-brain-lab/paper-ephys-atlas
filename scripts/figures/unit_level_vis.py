@@ -22,7 +22,12 @@ from ephysatlas.unit_level_encoder.gmm_models import (
     sample_conditional_for_context,
 )
 from ephysatlas.unit_level_encoder.knn_decoder import component_feature_expectations
-from ephysatlas.unit_level_encoder.pipeline import MODEL_SPACE_FEATURES_FILE, model_space_waveform_features
+from ephysatlas.unit_level_encoder.pipeline import (
+    MODEL_SPACE_FEATURES_FILE,
+    model_space_waveform_features,
+    phenotype_means,
+    sample_unit_exemplars,
+)
 from ephysatlas.unit_level_encoder.waveform_features import (
     FEATURE_NAMES,
     extract_generated_waveform_features,
@@ -257,11 +262,20 @@ def plot_region_distributions_single_method(
         if len(ids) > cfg.diagnostic_samples_per_region:
             ids = rng.choice(ids, cfg.diagnostic_samples_per_region, replace=False)
         n_each = max(1, int(cfg.feature_nll_samples_per_test_unit))
-        sampled = _sample_method(
-            method_kind, ids, n_each, rng, gmm=gmm, conditional_model=conditional_model,
-            baseline=baseline, data=data,
-        )
-        pred_z = np.concatenate(sampled, axis=0)
+        if method_kind == "experimental_knn":
+            if empirical_decoder is None:
+                raise RuntimeError("experimental_knn requires an empirical_decoder")
+            # Real TRAIN exemplars drawn by the released readout; their latents are plotted.
+            rows = sample_unit_exemplars(
+                ids, n_each, gmm, conditional_model, empirical_decoder, cfg, rng
+            ).ravel()
+            pred_z = empirical_decoder.z_train[rows]
+        else:
+            sampled = _sample_method(
+                method_kind, ids, n_each, rng, gmm=gmm, conditional_model=conditional_model,
+                baseline=baseline, data=data,
+            )
+            pred_z = np.concatenate(sampled, axis=0)
         obs_z = z_scaled[ids]
 
         for row in range(3):
@@ -277,12 +291,10 @@ def plot_region_distributions_single_method(
                 axes_lat[row, col].set_ylabel(f"z{row}")
 
         if method_kind == "experimental_knn":
-            if empirical_decoder is None:
-                raise RuntimeError("experimental_knn requires an empirical_decoder")
-            pred_feat = empirical_decoder.sample_features(pred_z, rng)
+            pred_feat = empirical_decoder.feature_train[rows]
             pred_report = {
-                "method": "distance-weighted empirical kNN retrieval",
-                "k": int(empirical_decoder.k),
+                "method": "real TRAIN exemplars drawn by the released phenotype readout",
+                "context_local_readout": bool(empirical_decoder.has_context_readout),
                 "note": "features come from real TRAIN exemplars; no neural waveform decoder",
             }
         else:
@@ -610,6 +622,11 @@ def _deterministic_mean_waveform_features_at_voxels(
         w = conditional_model.weights_for_context(context)
         if gmm_component_features is None:
             raise RuntimeError("Missing precomputed GMM component feature expectations")
+        if method_kind == "experimental_knn":
+            # The released readout (UnitEncoder.predict): context-local members, or for a model
+            # released before it the mixture weights times the kNN component expectations.
+            context_pc = conditional_model.transform.transform(context)
+            return phenotype_means(context_pc, w, empirical_decoder, gmm_component_features, cfg)
         return (w @ gmm_component_features).astype(np.float32)
 
     if method_kind in ("cosmos_gaussian", "beryl_gaussian"):
@@ -775,8 +792,11 @@ def plot_feature_brain_slices(
     sag_counts = make("sagittal", sagittal)
     if method_kind == "experimental_knn":
         expectation_definition = (
-            f"mixture weights times fixed per-component E[real TRAIN waveform feature | component] "
-            f"from distance-weighted kNN decoder (k={int(empirical_decoder.k)})"
+            "the released phenotype readout: mixture weights times each component's context-local "
+            "TRAIN member means"
+            if empirical_decoder.has_context_readout
+            else f"mixture weights times fixed per-component E[real TRAIN waveform feature | "
+            f"component] from distance-weighted kNN decoder (k={int(empirical_decoder.k)})"
         )
     elif method_kind == "experimental":
         expectation_definition = (
@@ -995,20 +1015,25 @@ def feature_nll_comparison(
     out = {}
     for name, spec in methods.items():
         kind = spec["method_kind"]
-        sampled = _sample_method(
-            kind,
-            test,
-            n_each,
-            rng,
-            gmm=spec.get("gmm"),
-            conditional_model=spec.get("conditional_model"),
-            baseline=spec.get("baseline"),
-            data=data,
-        )
-        pred_z = np.concatenate(sampled, axis=0)
         if kind == "experimental_knn":
-            pred_feat = spec["empirical_decoder"].sample_features(pred_z, rng)
+            # Real TRAIN exemplars drawn by the released readout (see sample_unit_exemplars).
+            knn = spec["empirical_decoder"]
+            rows = sample_unit_exemplars(
+                test, n_each, spec["gmm"], spec["conditional_model"], knn, cfg, rng
+            )
+            pred_feat = knn.feature_train[rows.ravel()]
         else:
+            sampled = _sample_method(
+                kind,
+                test,
+                n_each,
+                rng,
+                gmm=spec.get("gmm"),
+                conditional_model=spec.get("conditional_model"),
+                baseline=spec.get("baseline"),
+                data=data,
+            )
+            pred_z = np.concatenate(sampled, axis=0)
             pred_wave = _decode_waveform_scaled_latents(ae, scaler, pred_z, cfg)
             pred_feat, _ = extract_generated_waveform_features(
                 pred_wave,

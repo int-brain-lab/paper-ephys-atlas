@@ -40,7 +40,13 @@ class FigureConfig:
     seed: int = 0
     reconstruction_examples_per_modality: int = 2
     nll_samples_per_test_unit: int = 4
-    panel_b_color_quantiles: tuple[float, float] = (0.005, 0.995)
+    # Panel-b colour scale: per row, these quantiles of the observed TEST voxel-bin means (cubes of
+    # panel_b_bin_um with >= panel_b_min_units_per_bin units), centred on their median -- the
+    # spatial signal, not the unit-to-unit spread. The observed column shows the bins crossing the
+    # slice.
+    panel_b_color_quantiles: tuple[float, float] = (0.02, 0.98)
+    panel_b_bin_um: float = 250.0
+    panel_b_min_units_per_bin: int = 5
     panel_a_candidate_pool: int = 512
     # TEMPORARY diagnostics. Set False later to disable all extra outputs.
     run_diagnostics: bool = True
@@ -55,7 +61,7 @@ METHOD_ORDER = (
     "Beryl Gaussian",
     "KDE",
     "Conditional GMM",
-    "Conditional + kNN",
+    "Conditional + local exemplars",
 )
 
 PANEL_B_COLUMN_ORDER = ("Observed TEST",) + METHOD_ORDER
@@ -283,7 +289,7 @@ def _build_methods(bundle):
             "gmm": bundle.gmm,
             "conditional_model": bundle.context_model,
         },
-        "Conditional + kNN": {
+        "Conditional + local exemplars": {
             "method_kind": "experimental_knn",
             "gmm": bundle.gmm,
             "conditional_model": bundle.context_model,
@@ -314,12 +320,14 @@ def _empty_atlas(ax, ba, coord_um):
     )
 
 
-def _observed_test_feature_data(data, cfg, feature_indices, coord_um, slab_width_um):
-    """Return held-out observations, both globally and within the shown slice.
+def _observed_test_feature_data(data, cfg, feature_indices, coord_um, bin_um, min_units):
+    """Return held-out observations as voxel-bin means, over the brain and across the slice.
 
-    The global TEST values determine color scaling and distribution diagnostics.
-    The slice subset contains TEST units whose mediolateral coordinate lies in
-    the same voxel-width sagittal slab used for panel b.
+    TEST units are pooled in cubes of ``bin_um`` (a grid aligned on multiples of ``bin_um``); a
+    cube with at least ``min_units`` units contributes its mean. All such cubes set the colour
+    scale (``bin_means``); the ones whose mediolateral range contains the sagittal slice are shown
+    (``xyz_m`` at their AP/DV centres, ``features``). The per-unit TEST values
+    (``all_test_features``) feed the distribution diagnostics.
     """
     test = np.asarray(data.split) == 2
     xyz_m = np.asarray(data.xyz_m, dtype=float)
@@ -328,35 +336,34 @@ def _observed_test_feature_data(data, cfg, feature_indices, coord_um, slab_width
     # units and transformations before indices are selected.
     all_features = get_model_space_waveform_features(data, cfg)
     features = np.asarray(all_features, dtype=float)[:, feature_indices]
-    finite_xyz = np.all(np.isfinite(xyz_m), axis=1)
-    in_slab = (
-        test
-        & finite_xyz
-        & (np.abs(xyz_m[:, 0] * 1e6 - float(coord_um)) <= float(slab_width_um) / 2.0)
+    use = test & np.all(np.isfinite(xyz_m), axis=1)
+    cube, inv, count = np.unique(
+        np.floor(xyz_m[use] * 1e6 / float(bin_um)).astype(np.int64),
+        axis=0,
+        return_inverse=True,
+        return_counts=True,
     )
-
-    if not np.any(in_slab):
-        # Avoid a blank diagnostic column if no unit falls exactly in the voxel
-        # slab; use the nearest held-out probe/unit plane reproducibly.
-        test_ids = np.flatnonzero(test & finite_xyz)
-        nearest_distance = np.min(np.abs(xyz_m[test_ids, 0] * 1e6 - float(coord_um)))
-        in_slab[test_ids[np.isclose(
-            np.abs(xyz_m[test_ids, 0] * 1e6 - float(coord_um)),
-            nearest_distance,
-        )]] = True
-
+    inv = inv.ravel()
+    means = np.column_stack(
+        [np.bincount(inv, features[use, j]) / count for j in range(features.shape[1])]
+    )
+    keep = count >= int(min_units)
+    in_slice = keep & (cube[:, 0] == np.floor(float(coord_um) / float(bin_um)))
+    centres_m = (cube[in_slice] + 0.5) * float(bin_um) * 1e-6
+    centres_m[:, 0] = float(coord_um) * 1e-6
+    pids = np.asarray(data.pids)[use][np.isin(inv, np.flatnonzero(in_slice))]
+    n_probes = len(np.unique(pids))
     print(
-        "[Supp Fig. 2 panel b] observed TEST units in sagittal slab: "
-        f"{int(np.sum(in_slab))} / {int(np.sum(test))}"
+        f"[Supp Fig. 2 panel b] observed TEST {bin_um:.0f} um bins with >= {min_units} units: "
+        f"{int(keep.sum())} (colour scale), {int(in_slice.sum())} crossing the slice "
+        f"({n_probes} probes)"
     )
-    slab_pids = np.asarray(data.pids)[in_slab]
-    n_probes = len(np.unique(slab_pids))
-    print(f"[Supp Fig. 2 panel b] relevant TEST probes: {n_probes}")
     return {
-        "xyz_m": xyz_m[in_slab],
-        "features": features[in_slab],
+        "xyz_m": centres_m,
+        "features": means[in_slice],
+        "bin_means": means[keep],
         "all_test_features": features[test],
-        "pids": slab_pids,
+        "pids": pids,
         "n_probes": n_probes,
     }
 
@@ -392,7 +399,8 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         cfg,
         feature_indices,
         coord_um,
-        cfg.diagnostic_voxel_size_um,
+        fig_cfg.panel_b_bin_um,
+        fig_cfg.panel_b_min_units_per_bin,
     )
     predictions = {"Observed TEST": observed, **predictions}
 
@@ -409,10 +417,11 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
 
     for row, findex in enumerate(feature_indices):
         feature = _panel_feature(data, findex)
-        # The held-out TEST distribution is the reference scale: every method and the observed
-        # slice share one diverging colour scale per feature, centred on the observed median.
+        # The observed spatial signal is the reference scale: every method and the observed
+        # slice share one diverging colour scale per feature, spanning the observed TEST
+        # voxel-bin means and centred on their median.
         norm = _centred_norm(
-            np.asarray(observed["all_test_features"][:, row], dtype=float) * feature.scale,
+            np.asarray(observed["bin_means"][:, row], dtype=float) * feature.scale,
             fig_cfg.panel_b_color_quantiles,
         )
         for col, name in enumerate(PANEL_B_COLUMN_ORDER):
@@ -425,13 +434,17 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
             values = np.asarray(payload["features"][:, row], dtype=float) * feature.scale
 
             _empty_atlas(ax, ba, coord_um)
+            # Model voxels are cfg.diagnostic_voxel_size_um squares; observed bins are larger.
+            size = 4.0
+            if name == "Observed TEST":
+                size *= (fig_cfg.panel_b_bin_um / cfg.diagnostic_voxel_size_um) ** 2
             ax.scatter(
                 xyz_um[:, 1],
                 xyz_um[:, 2],
                 c=values,
                 cmap="seismic",
                 norm=norm,
-                s=4,
+                s=size,
                 marker="s",
                 linewidths=0,
                 rasterized=True,
@@ -442,14 +455,17 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
             ax.set_yticks([])
 
             if row == 0:
-                title = name
+                title = textwrap.fill(name, 18)
                 if name == "Observed TEST":
-                    title = f"Observed TEST probes\n(n={payload['n_probes']})"
+                    title = (
+                        f"Observed TEST probes\n(n={payload['n_probes']}, "
+                        f"{fig_cfg.panel_b_bin_um:.0f} µm bins)"
+                    )
                 ax.set_title(title, fontsize=6.5, pad=2)
             if col == 0:
                 ax.set_ylabel(_row_label(feature), fontsize=6.5)
 
-        # Compact colour bar right of the row: the observed 0.5th percentile, median, 99.5th.
+        # Compact colour bar right of the row: the scale's low quantile, median and high quantile.
         cell = fig.add_subplot(gs[row, len(PANEL_B_COLUMN_ORDER)])
         cell.axis("off")
         cax = cell.inset_axes([0.0, 0.12, 0.35, 0.76])
@@ -521,12 +537,13 @@ def draw_panel_c(fig, ax, nll, feature_names):
     )
     ax.set_ylabel("Held-out feature NLL")
 
+    # One row above the axes, clear of the tallest bars.
     ax.legend(
         frameon=False,
-        ncol=3,
+        ncol=len(methods),
         fontsize=5.8,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.07),
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.01),
         borderaxespad=0.0,
         columnspacing=1.0,
         handletextpad=0.4,

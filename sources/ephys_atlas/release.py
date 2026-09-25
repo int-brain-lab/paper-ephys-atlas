@@ -337,6 +337,9 @@ def write_unit_release(
         if not src.exists():
             raise FileNotFoundError(f"missing unit-model training artifact: {src}")
         shutil.copy2(src, path_model.joinpath(name))
+    # The fit of the context-local readout key (penalty chosen on VAL), when the model has one.
+    if root.joinpath("readout_summary.json").exists():
+        shutil.copy2(root.joinpath("readout_summary.json"), path_model.joinpath("readout_summary.json"))
     bundle.knn_decoder.save_bank(path_model.joinpath(model_registry.UNIT_KNN_BANK_FILE))
     component_features = bundle.component_features
     if component_features is None:
@@ -405,6 +408,34 @@ def unit_meta(bundle) -> dict:
             "mirror_x_sign": float(cfg.mirror_x_sign),
         },
         "TRAINING": training,
+        **_unit_readout_meta(bundle),
+    }
+
+
+def _unit_readout_meta(bundle) -> dict:
+    """``READOUT``: the settings of the context-local member readout, when the model has one."""
+    cfg = bundle.cfg
+    knn = bundle.knn_decoder
+    if not getattr(knn, "has_context_readout", False):
+        return {}
+    return {
+        "READOUT": {
+            "method": "context_local_members",
+            "description": (
+                "the molecular context sets the mixture weights gamma_k(x) and selects which "
+                "training exemplars represent each component: its members nearest to x in a "
+                "context key, shrunk toward all of its members -- further as the key leaves the "
+                "training data, and entirely without context"
+            ),
+            "key_dim": int(knn.key_coef.shape[0]),
+            "key_ridge_alpha": float(knn.key_alpha),
+            "neighbours": int(cfg.readout_neighbours),
+            "shrinkage": float(cfg.readout_shrinkage),
+            "off_data_quantile": cfg.readout_off_data_quantile,
+            "absent_context": (
+                "global member means" if knn.key_void is not None else "not handled"
+            ),
+        }
     }
 
 

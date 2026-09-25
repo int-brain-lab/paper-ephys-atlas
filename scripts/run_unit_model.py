@@ -101,6 +101,7 @@ def summary(bundle, test_metrics: dict) -> dict:
         return int(mask.sum()), len(np.unique(data.pids[mask]))
 
     (n_train, p_train), (n_val, p_val), (n_test, p_test) = (_count(c) for c in (0, 1, 2))
+    context_readout = bundle.knn_decoder.has_context_readout
     return {
         "model_name": f"context_weights_k{bundle.gmm.n_components}_knn{bundle.knn_decoder.k}",
         "vintage": cfg.vintage,
@@ -111,10 +112,28 @@ def summary(bundle, test_metrics: dict) -> dict:
             "gmm_components": int(bundle.gmm.n_components),
             "gmm_covariance_type": str(bundle.gmm.covariance_type),
             "gmm_geometry": "global means and covariance matrices",
-            "context_conditioning": "mixture weights gamma only",
+            "context_conditioning": (
+                "mixture weights gamma, and the TRAIN exemplars representing each component"
+                if context_readout
+                else "mixture weights gamma only"
+            ),
             "context_definition": f"{cfg.n_cell_pcs} MERFISH PCs + {cfg.n_gene_pcs} AGEA PCs",
             "knn_k": int(bundle.knn_decoder.k),
             "knn_policy": "distance-weighted empirical TRAIN-exemplar projection in standardized latent space",
+            "phenotype_readout": (
+                {
+                    "method": "context-local members: gamma_k(x) weights the mean of component k's "
+                    "TRAIN members nearest to x in a context key, shrunk toward all its members",
+                    "key_dim": int(bundle.knn_decoder.key_coef.shape[0]),
+                    "key_ridge_alpha": float(bundle.knn_decoder.key_alpha),
+                    "neighbours": int(cfg.readout_neighbours),
+                    "shrinkage": float(cfg.readout_shrinkage),
+                    "off_data_quantile": cfg.readout_off_data_quantile,
+                    "absent_context": "global member means",
+                }
+                if context_readout
+                else "gamma_k(x) weights each component's kNN-projected expected features"
+            ),
         },
         "split_counts": {
             "train_units": n_train,
@@ -128,7 +147,13 @@ def summary(bundle, test_metrics: dict) -> dict:
         "invariants": [
             "TEST PIDs are never used for AE/GMM/context training or as kNN retrieval exemplars.",
             "The GMM means and covariance matrices are global.",
-            "Molecular context changes only the GMM mixture weights gamma_k(x).",
+            (
+                "Molecular context sets the GMM mixture weights gamma_k(x) and selects which TRAIN "
+                "exemplars represent each component in the phenotype readout; the conditional "
+                "latent density depends on it only through gamma_k(x)."
+                if context_readout
+                else "Molecular context changes only the GMM mixture weights gamma_k(x)."
+            ),
             "The kNN stage changes phenotype projection only; it does not change the conditional latent density.",
             "All spatial modeling uses the configured single-hemisphere mirroring convention.",
         ],
@@ -141,8 +166,8 @@ def train(cfg, *, reuse_checkpoints: bool = False) -> Path:
     Args:
         cfg: Unit-model configuration from :func:`make_config`.
         reuse_checkpoints (bool, optional): Skip training and package the model already trained
-            under ``cfg.model_dir``. A kNN bank saved for other unit waveform features is rebuilt
-            on the current ones (the other stages do not depend on them).
+            under ``cfg.model_dir``. A kNN bank saved for other unit waveform features, or without
+            the context-local readout, is rebuilt with it (the other stages do not depend on them).
 
     Returns:
         Path: The release directory.

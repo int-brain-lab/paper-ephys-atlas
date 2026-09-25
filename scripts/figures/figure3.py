@@ -16,7 +16,7 @@ from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
 from iblatlas.regions import BrainRegions
 
-from ephysatlas.unit_level_encoder.gmm_models import sample_conditional
+from ephysatlas.unit_level_encoder.pipeline import sample_unit_exemplars
 
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
@@ -649,7 +649,7 @@ def _arrow(ax, start, end, color="black", lw=0.72):
 
 
 def draw_panel_c(fig, ax, seed=0):
-    """Cartoon of the released multimodal K25/context/kNN20 model."""
+    """Cartoon of the released multimodal K25 / context / context-local exemplar readout model."""
     from matplotlib.lines import Line2D
 
     ax.axis("off")
@@ -926,7 +926,7 @@ def draw_panel_c(fig, ax, seed=0):
     m_ax.set_ylabel("z2", fontsize=5, labelpad=-3)
     m_ax.set_zlabel("z3", fontsize=5, labelpad=-3)
     m_ax.tick_params(labelsize=4, pad=-2)
-    m_ax.set_title("kNN based latent projection", fontsize=7, pad=2)
+    m_ax.set_title("Context-local exemplar readout", fontsize=7, pad=2)
     m_ax.view_init(elev=34, azim=-121)
 
     legend_handles = [
@@ -938,7 +938,7 @@ def draw_panel_c(fig, ax, seed=0):
             markeredgecolor="black",
             markeredgewidth=0.7,
             markersize=5.5,
-            label="predicted latent",
+            label=r"draw from $\gamma_k(x)$",
         ),
         Line2D(
             [0], [0],
@@ -948,7 +948,7 @@ def draw_panel_c(fig, ax, seed=0):
             markeredgecolor="red",
             markeredgewidth=0.9,
             markersize=5.5,
-            label="kNN",
+            label="local exemplars",
         ),
     ]
     m_ax.legend(
@@ -1045,20 +1045,17 @@ def _panel_d_distributions(bundle, fig_cfg):
             out[region] = None
             continue
 
-        draws = sample_conditional(
+        # Real TRAIN exemplars drawn by the released readout at each held-out unit's position.
+        rows = sample_unit_exemplars(
             ids,
             int(fig_cfg.panel_d_samples_per_unit),
             bundle.gmm,
             bundle.context_model,
+            bundle.knn_decoder,
+            bundle.cfg,
             rng,
         )
-
-        if not draws:
-            out[region] = None
-            continue
-
-        pred_z = np.concatenate(draws, axis=0)
-        pred_feat = bundle.knn_decoder.sample_features(pred_z, rng)
+        pred_feat = bundle.knn_decoder.feature_train[rows.ravel()]
 
         obs = np.asarray(features[ids][:, selected], dtype=np.float32)
         pred = np.asarray(pred_feat[:, selected], dtype=np.float32)
@@ -1233,7 +1230,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
 
 def draw_panel_d(fig, spec, bundle, fig_cfg):
-    """Observed vs final conditional-GMM+kNN20 feature distributions.
+    """Observed vs final model (conditional GMM + context-local readout) feature distributions.
 
     Each feature row shares one y-axis range across brain regions so density
     magnitudes are directly comparable between columns.
@@ -1350,7 +1347,7 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
                 payload["predicted"],
                 lw=1.2,
                 ls="--",
-                label="K25 + context + kNN20",
+                label="K25 + context-local readout",
             )
 
             # Same density scale across all regions in this feature row.

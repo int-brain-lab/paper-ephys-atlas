@@ -341,11 +341,18 @@ def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
         "context": {
             "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
             "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
-            "conditions": "mixture weights only; component means/covariances are global",
+            "conditions": (
+                "mixture weights, and which training exemplars represent each component in the "
+                "phenotype readout; component means/covariances are global"
+                if meta.get("READOUT")
+                else "mixture weights only; component means/covariances are global"
+            ),
             "source_model": meta.get("CHANNEL_MODEL"),
         },
         **_optional_config(meta),
     }
+    if meta.get("READOUT"):
+        config["readout"] = dict(meta["READOUT"])
     return {
         "granularity": "unit",
         "artifacts": artifacts,

@@ -24,12 +24,11 @@ The model has three stages:
 2. a **{gmm_components}-component Gaussian mixture** over the standardised latents, whose
    components read as putative cell types. Component shapes are global; the **mixture weights
    depend on the molecular context** (MERFISH + AGEA PCA volumes) at the unit's position;
-3. a distance-weighted **k={knn_k} nearest-neighbour projection** onto training units maps latents
-   back to {n_features} interpretable waveform features: {features}.
+3. {readout_description}.
 
 > **The input is a position.** `predict` takes `x, y, z` (IBL/Allen frame, metres) and returns the
-> expected phenotype there: the local component weights times each component's expected features.
-> `mixture_weights` returns the local putative cell-type composition itself.
+> expected phenotype there: the local component weights times each component's expected features
+> there. `mixture_weights` returns the local putative cell-type composition itself.
 
 ## Quickstart
 
@@ -41,7 +40,7 @@ model = load_pretrained("{repo_id}", revision="{revision}")
 df = pd.read_parquet("example/positions_sample.parquet")   # positions (x, y, z)
 out = model.predict(df)                                     # one pred_<feature> column each
 weights = model.mixture_weights(df)                         # putative cell-type composition
-model.selftest()                                            # reproduces the shipped outputs
+{sample_quickstart}model.selftest()                                            # reproduces the shipped outputs
 ```
 
 Units you recorded yourself can be embedded with `model.encode(waveform, acg, stpc)` (arrays shaped
@@ -52,10 +51,9 @@ as in `config.json`), then assigned to a putative cell type with `model.assign(z
 - `autoencoder.pt`, `shared_latent_scaler.joblib` -- the phenotype encoder and its latent scaler.
 - `global_gmm.joblib` -- the mixture's component means and covariances.
 - `context_transform.joblib`, `context_weight_model_bundle.pt` -- context -> mixture weights.
-- `knn_bank.npz` -- standardised latents and phenotype features of the training units (the kNN
-  exemplars; part of the model, like the stored points of any nearest-neighbour model).
-- `component_feature_expectations.npz` -- each component's expected features, which `predict`
-  mixes with the local weights.
+- `knn_bank.npz` -- {bank_description}.
+- `component_feature_expectations.npz` -- each component's expected features over the whole
+  brain.
 - `agea_vol_pca.npy`, `merfish_vol_pca.npy` -- the molecular-context volumes, the same frozen
   volumes as the channel-level model `{channel_model}` of this vintage.
 - `split.json`, `config.json`, `preprocessing/unit_stats.npz`, `results/` -- the probe split, the

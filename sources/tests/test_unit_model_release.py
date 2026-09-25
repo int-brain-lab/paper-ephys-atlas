@@ -191,6 +191,14 @@ class TestUnitModelRelease(unittest.TestCase):
         self.assertEqual(index["inputs"]["columns"], ["x", "y", "z"])
         self.assertEqual(index["training"]["testing_size"], 4)
         self.assertTrue(model_packaging.validate_artifacts(self.release, index))
+        # The context-local member readout is recorded with its settings.
+        readout = index["config"]["readout"]
+        self.assertEqual(readout["method"], "context_local_members")
+        self.assertEqual(readout["neighbours"], self.bundle.cfg.readout_neighbours)
+        self.assertEqual(readout["off_data_quantile"], self.bundle.cfg.readout_off_data_quantile)
+        self.assertEqual(readout["absent_context"], "global member means")
+        self.assertEqual(readout["key_dim"], self.bundle.knn_decoder.key_coef.shape[0])
+        self.assertTrue(self.release.joinpath("readout_summary.json").exists())
 
     def test_release_holds_statistics_split_and_results_but_no_unit_data(self):
         self.assertTrue(self.release.joinpath("preprocessing", "unit_stats.npz").exists())
@@ -220,9 +228,19 @@ class TestUnitModelRelease(unittest.TestCase):
             positions = pd.read_parquet(self.release.joinpath("example", "positions_sample.parquet"))
             out = model.predict(positions)
             weights = model.mixture_weights(positions).to_numpy()
+            context_pc = model.context_model.transform.transform(
+                model._raw_context(model._coordinates(positions))
+            )
+            draws = model.sample(positions.iloc[:2], n_samples=8)
         self.assertEqual(list(out.columns), [f"pred_{f}" for f in FEATURES])
-        # predict() mixes the published component expectations with the local weights.
-        np.testing.assert_allclose(out.to_numpy(), weights @ model.component_features, rtol=1e-5, atol=1e-5)
+        # predict() mixes the local weights with each component's context-local member means.
+        from ephysatlas.unit_level_encoder.pipeline import readout_settings
+
+        expected = model.knn_decoder.context_local_means(context_pc, weights, **readout_settings(model.cfg))
+        np.testing.assert_allclose(out.to_numpy(), expected, rtol=1e-5, atol=1e-5)
+        # sample() draws real training units.
+        self.assertEqual(len(draws), 16)
+        self.assertTrue(np.isin(draws["spike_width_secs"], model.knn_decoder.feature_train[:, 5]).all())
 
 
 if __name__ == "__main__":
