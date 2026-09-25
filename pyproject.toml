@@ -13,11 +13,7 @@ requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
-    # Public inference API. Interim pin to the TOP of the ibleatools 3-PR stack, which is the
-    # only branch carrying the full public surface (region + spatial + unit). The stack is
-    # inference-api-1-region -> -2-spatial -> -3-unit; the lower two lack the encoder wrappers
-    # paper imports. Repoint to @main once the stack is merged.
-    "ibleatools @ git+https://github.com/int-brain-lab/ibleatools.git",
+	"ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git",
 ]
 
 [project.urls]
