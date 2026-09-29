@@ -112,6 +112,29 @@ def _panel_label_left(fig, y, label, *, x=None):
     )
 
 
+def _align_panel_labels_left(fig, labels=("a", "c", "d")):
+    """Move the panel letters ``labels`` to the left edge of the leftmost plot element.
+
+    Run after the final layout: the edge is the leftmost extent of any axes including its tick
+    and axis labels, so no subplot starts left of a letter. The letters stay inside the figure.
+    """
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    edges = []
+    for ax in fig.axes:
+        if not ax.get_visible():
+            continue
+        bbox = ax.get_tightbbox(renderer)
+        if bbox is not None and np.isfinite(bbox.x0):
+            edges.append(bbox.x0)
+    x = fig.transFigure.inverted().transform((min(edges), 0.0))[0]
+    x = max(0.0, float(x))
+    for text in fig.texts:
+        if text.get_text() in labels and text.get_fontweight() == "bold":
+            text.set_x(x)
+    return x
+
+
 def _panel_label_figure(fig, ax, label, *, x=None, dy=0.004):
     """Place a panel label slightly above a plot at the left edge of the figure."""
     bbox = ax.get_position()
@@ -1410,6 +1433,8 @@ def make_figure3(fig_cfg=FigureConfig()):
     draw_panel_d(fig, outer[2], bundle, fig_cfg)
 
     fig.subplots_adjust(left=0.062, right=0.988, top=0.989, bottom=0.055)
+    # Letters a, c and d at least as far left as the leftmost plot (panel d's y labels).
+    _align_panel_labels_left(fig)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.004)
     plt.close(fig)

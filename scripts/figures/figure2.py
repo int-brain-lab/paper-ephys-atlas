@@ -67,7 +67,7 @@ from _release import (
 #
 # LF = channel-level LF / PSD / CSD / residual / aperiodic features and cor_ratio.
 # AP = AP-band RMS, spike-detection amplitude statistics and spike count.
-# Spike = spike waveform-shape features.
+# Waveform = spike waveform-shape features.
 LF_FEATURES = tuple(FEATURE_GROUPS["lf"])
 
 AP_FEATURES = tuple(FEATURE_GROUPS["ap"])
@@ -78,7 +78,7 @@ SPIKE_FEATURES = tuple(FEATURE_GROUPS["waveform"])
 GROUP_COLORS = {
     "LF": "#1b5e20",     # green
     "AP": "#7b1fa2",     # purple
-    "Spike": "#1565c0",  # blue
+    "Waveform": "#1565c0",  # blue
 }
 
 
@@ -304,11 +304,11 @@ def _feature_group_indices(feature_list, names, group_name):
 def _r2_stats_by_feature_group(scores, feature_list):
     """
     Convert [n_methods, n_features] per-feature R² scores into
-    mean and standard deviation for AP, LF, and Spike groups.
+    mean and standard deviation for AP, LF, and Waveform groups.
     """
     scores = np.asarray(scores, dtype=float)
 
-    group_names = ("AP", "LF", "Spike")
+    group_names = ("AP", "LF", "Waveform")
     group_features = (
         AP_FEATURES,
         LF_FEATURES,
@@ -371,7 +371,7 @@ def _plot_panel_d_group_bars(
     feature_list,
 ):
     """
-    Panel d: mean held-out R² for AP, LF, and Spike features
+    Panel d: mean held-out R² for AP, LF, and Waveform features
     for each interpolation method.
 
     Bar height = mean R² across features in each group.
@@ -379,7 +379,7 @@ def _plot_panel_d_group_bars(
     Colors:
         AP    = purple
         LF    = green
-        Spike = blue
+        Waveform = blue
     """
     group_means, _ = _r2_stats_by_feature_group(
         method_scores,
@@ -396,13 +396,13 @@ def _plot_panel_d_group_bars(
     group_order = (
         "AP",
         "LF",
-        "Spike",
+        "Waveform",
     )
 
     offsets = {
         "AP": -width,
         "LF": 0.0,
-        "Spike": width,
+        "Waveform": width,
     }
 
     for group_name in group_order:
@@ -628,7 +628,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="MERFISH cellular densities",
+        title="Cellular densities",
         cmap="coolwarm",
         vmin=vmin,
         vmax=vmax,
@@ -645,7 +645,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="AGEA molecular densities",
+        title="Molecular densities",
         cmap="coolwarm",
         vmin=vmin,
         vmax=vmax,
@@ -902,7 +902,7 @@ def plot_ephys_atlas_interpolation_summary(
     # Each method has three bars:
     #   green  = AP
     #   purple = LF
-    #   blue   = Spike
+    #   blue   = Waveform
     #
     # Bar height = mean R² across features in that group.
     # Error bar  = standard deviation across those feature R² values.
@@ -942,7 +942,7 @@ def plot_ephys_atlas_interpolation_summary(
             f"  {method}: "
             f"AP={group_means['AP'][mi]:.4f}, "
             f"LF={group_means['LF'][mi]:.4f}, "
-            f"Spike={group_means['Spike'][mi]:.4f}"
+            f"Waveform={group_means['Waveform'][mi]:.4f}"
         )
 
     fig.subplots_adjust(

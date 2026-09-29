@@ -1103,13 +1103,17 @@ def _draw_panel_d_lfp_psd(ax):
         label="Power spectral density",
     )
 
+    # Above the axes: the alpha band sits against the y axis, where a label inside the plot
+    # overlapped the tick labels.
     ax.text(
-        10,
-        np.interp(10, freq, psd) * 1.18,
+        8,
+        1.02,
         "Alpha-band PSD",
+        transform=ax.get_xaxis_transform(),
         fontsize=6.3,
-        ha="center",
+        ha="left",
         va="bottom",
+        clip_on=False,
     )
     ax.text(
         58,
@@ -1287,52 +1291,57 @@ def _draw_panel_d_alpha(ax):
         np.max(counts)
     )
 
-    ax.axvline(
-        mean,
+    # The mean line stops below its label, which sits above the distribution.
+    line_top = ymax * 1.10
+    ax.plot(
+        [mean, mean],
+        [0, line_top],
         color="black",
         lw=0.9,
         ls="--",
     )
-
-    # Mean label directly above the mean itself.
     ax.text(
         mean,
-        ymax * 1.05,
+        line_top + ymax * 0.03,
         "Mean spike magnitude",
         fontsize=6.2,
         ha="center",
         va="bottom",
     )
 
-    # Two-sided arrow explicitly showing one standard deviation on either side.
-    arrow_y = ymax * 0.38
+    # One standard deviation either side of the mean, at the height where a normal density
+    # falls to exp(-1/2) of its peak, so the arrow tips meet the flanks of the distribution.
+    # Its label is on the right side, level with the arrow.
+    arrow_y = ymax * np.exp(-0.5)
     ax.annotate(
         "",
-        xy=(
-            mean - std,
-            arrow_y,
-        ),
-        xytext=(
-            mean + std,
-            arrow_y,
-        ),
+        xy=(mean - std, arrow_y),
+        xytext=(mean + std, arrow_y),
         arrowprops=dict(
             arrowstyle="<->",
             lw=0.9,
+            color="black",
+            shrinkA=0,
+            shrinkB=0,
         ),
+        zorder=6,
     )
     ax.text(
-        mean,
-        arrow_y * 0.83,
-        "Spike magnitude SD",
+        mean + std + 0.06,
+        arrow_y,
+        "Spike\nmagnitude SD",
         fontsize=6.2,
-        ha="center",
-        va="top",
+        ha="left",
+        va="center",
     )
 
+    ax.set_xlim(
+        bins[0],
+        bins[-1] + 0.25,
+    )
     ax.set_ylim(
         0,
-        ymax * 1.20,
+        ymax * 1.30,
     )
     ax.set_xlabel("Spike magnitude")
     ax.set_ylabel("Density")
