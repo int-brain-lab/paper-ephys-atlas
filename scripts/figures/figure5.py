@@ -34,6 +34,7 @@ from _release import (
     check_features,
     data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
+    reconstructed_track,
 )
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
@@ -822,12 +823,12 @@ def prepare_auto_alignment_debug_for_pid(
     pidx = int(idx[0])
 
     recorded_full = np.asarray(ephys[pidx], dtype=np.float32)
+    # The manually aligned channel positions: the reference the alignment is scored against.
     xyz_histology = np.asarray(probe_positions[pidx], dtype=np.float32)
 
-    xyz_traj_ext = extend_xyz_samples_to_brain(
-        xyz_histology,
-        brain_atlas=brain_atlas,
-    )
+    # The alignment searches along the reconstructed histology track (xyz_picks), not along the
+    # manual positions, which would already encode the alignment being evaluated.
+    xyz_traj_ext = reconstructed_track(pid, brain_atlas)
 
     out = align(
         model,
@@ -936,23 +937,30 @@ def _region_indices_for_xyz(
     return np.asarray(mapped, dtype=float).reshape(-1)
 
 
-def _true_region_ids_on_full_trace(
+def _true_region_ids_on_trace(
     *,
     out,
+    xyz_manual,
     brain_atlas,
     mapping="Cosmos",
 ):
     """
-    Ground-truth Cosmos anatomy along the ENTIRE histological trace.
+    Ground-truth (manually aligned) Cosmos anatomy on the histological-trace axis.
 
-    The histological trace itself defines the ground-truth anatomical path, so
-    every position in ``xyz_samples_ext`` receives its atlas region identity.
+    Each manually aligned channel is placed at its nearest trace sample and keeps
+    the region of its own manual position (which need not lie on the
+    reconstructed trace). As for the prediction, positions outside the manually
+    aligned probe extent remain NaN.
     """
-    return _region_indices_for_xyz(
-        np.asarray(out["xyz_samples_ext"]),
-        brain_atlas=brain_atlas,
-        mapping=mapping,
-    )
+    from scipy.spatial import cKDTree
+
+    trace = np.asarray(out["xyz_samples_ext"], dtype=np.float64)
+    xyz = np.asarray(xyz_manual, dtype=np.float64)
+    ok = np.isfinite(xyz).all(axis=1) & ~np.all(xyz == 0.0, axis=1)
+    rids = _region_indices_for_xyz(xyz[ok], brain_atlas=brain_atlas, mapping=mapping)
+    true_on_trace = np.full(len(trace), np.nan, dtype=float)
+    true_on_trace[cKDTree(trace).query(xyz[ok])[1]] = rids
+    return _nearest_fill_internal_nans_only(true_on_trace)
 
 
 def _predicted_region_ids_on_probe_only(
@@ -1173,10 +1181,11 @@ def plot_auto_alignment_figure(
         wspace=0.48,
     )
 
-    # Ground truth spans the complete histological trace; the prediction is
-    # displayed only over the aligned physical probe extent.
-    true_rids_trace = _true_region_ids_on_full_trace(
+    # Ground truth (manual alignment) and prediction are each displayed over
+    # their probe extent on the histological-trace axis.
+    true_rids_trace = _true_region_ids_on_trace(
         out=out,
+        xyz_manual=debug["xyz_histology"],
         brain_atlas=brain_atlas,
         mapping="Cosmos",
     )
@@ -1739,7 +1748,11 @@ def compute_single_alignment_metrics(
     valid_true &= ~np.all(true_xyz == 0.0, axis=1)
 
     valid_pred = np.isfinite(pred_xyz).all(axis=1)
-    valid = valid_true & valid_pred
+    # Only channels that recorded a signal are scored, as in ephysatlas.alignment.metrics (the
+    # offline runs and Figures 6 / S6).
+    from ephysatlas.alignment.histology import valid_channels
+
+    valid = valid_true & valid_pred & valid_channels(debug["recorded_full"])
 
     if valid.sum() == 0:
         raise RuntimeError(
@@ -1778,11 +1791,12 @@ def compute_single_alignment_metrics(
         )
     ).reshape(-1)
 
+    # Channels whose manual position is in the brain; an estimate outside the
+    # brain counts as an error.
     valid_region = valid.copy()
     valid_region &= np.isfinite(true_cosmos)
     valid_region &= np.isfinite(pred_cosmos)
     valid_region &= true_cosmos != 0
-    valid_region &= pred_cosmos != 0
 
     if valid_region.any():
         region_correct = pred_cosmos == true_cosmos

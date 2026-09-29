@@ -229,6 +229,33 @@ def check_features(release_features, expected) -> None:
         )
 
 
+_HISTOLOGY_TRACES = None
+
+
+def reconstructed_track(pid, brain_atlas):
+    """The histology trace the auto-alignment figures search along, for one insertion.
+
+    This is the reconstructed probe track as an experimenter has it before the manual alignment:
+    the insertion's registered track points (Alyx ``xyz_picks``) ordered dorsal to ventral,
+    resampled every 10 µm and extended linearly to the brain boundary
+    (``ephysatlas.alignment.data.HistologyTraces``; cached under ``data_dir``, ONE credentials for
+    insertions not cached yet). The manually aligned channel positions are only the reference the
+    alignment is scored against: a trace built from them would already encode the alignment.
+
+    Returns:
+        np.ndarray: ``[N, 3]`` trace (m), top first.
+    """
+    global _HISTOLOGY_TRACES
+    if _HISTOLOGY_TRACES is None:
+        from ephysatlas.alignment.data import HistologyTraces
+
+        _HISTOLOGY_TRACES = HistologyTraces()
+    trace = _HISTOLOGY_TRACES.trace(str(pid), brain_atlas)
+    if trace is None:
+        raise RuntimeError(f"insertion {pid} has no reconstructed histology track (xyz_picks)")
+    return np.asarray(trace, dtype=np.float32)
+
+
 # -- pure atlas helpers, shared by the unit-level figures -----------------------------------------
 
 

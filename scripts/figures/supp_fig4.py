@@ -33,6 +33,7 @@ from _release import (
     check_features,
     data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
+    reconstructed_track,
 )
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
@@ -830,12 +831,12 @@ def prepare_auto_alignment_debug_for_pid(
     pidx = int(idx[0])
 
     recorded_full = np.asarray(ephys[pidx], dtype=np.float32)
+    # The manually aligned channel positions: the reference the alignment is scored against.
     xyz_histology = np.asarray(probe_positions[pidx], dtype=np.float32)
 
-    xyz_traj_ext = extend_xyz_samples_to_brain(
-        xyz_histology,
-        brain_atlas=brain_atlas,
-    )
+    # The alignment searches along the reconstructed histology track (xyz_picks), not along the
+    # manual positions, which would already encode the alignment being evaluated.
+    xyz_traj_ext = reconstructed_track(pid, brain_atlas)
 
     out = align(
         model,
