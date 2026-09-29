@@ -13,6 +13,7 @@ import torch
 from iblatlas.atlas import AllenAtlas
 from iblatlas.plots import plot_points_on_slice
 from iblatlas.regions import BrainRegions
+from scipy.special import logsumexp
 from sklearn.neighbors import KernelDensity
 
 from ephysatlas.unit_level_encoder.data import infer_training_hemisphere_sign, mirror_xyz_to_hemisphere
@@ -983,6 +984,158 @@ def publication_feature_slice_data(
         "feature_indices": np.asarray(feature_indices, int),
         "features": features[:, np.asarray(feature_indices, int)],
     }
+
+
+def voxel_ids(xyz_m, voxel_um):
+    """``[n, 3]`` integer cube of each position: cubes of ``voxel_um`` centred on its multiples."""
+    return np.round(np.asarray(xyz_m, np.float64) * 1e6 / float(voxel_um)).astype(np.int64)
+
+
+def sample_method_features(ae, data, scaler, cfg, spec, units, n_each, rng, *, chunk=16384):
+    """``[len(units), n_each, n_features]`` model-space features one method predicts at ``units``.
+
+    ``spec`` is a method of :func:`feature_nll_comparison`. The draws are made at each unit's own
+    position (region, coordinates or molecular context); the latents of the neural-decoded methods
+    are decoded and their features extracted in chunks of ``chunk``.
+    """
+    units = np.asarray(units, int)
+    kind = spec["method_kind"]
+    if kind == "train_marginal":
+        # Location-agnostic reference: TRAIN units drawn at random, whatever the position.
+        rows = rng.choice(np.flatnonzero(data.split == 0), size=len(units) * int(n_each))
+        pred = _get_model_space_waveform_features(data, cfg)[rows]
+    elif kind == "experimental_knn":
+        knn = spec["empirical_decoder"]
+        rows = sample_unit_exemplars(
+            units, n_each, spec["gmm"], spec["conditional_model"], knn, cfg, rng
+        )
+        pred = knn.feature_train[rows.ravel()]
+    else:
+        sampled = _sample_method(
+            kind,
+            units,
+            n_each,
+            rng,
+            gmm=spec.get("gmm"),
+            conditional_model=spec.get("conditional_model"),
+            baseline=spec.get("baseline"),
+            data=data,
+        )
+        pred_z = np.concatenate(sampled, axis=0)
+        layout = _decoded_channel_layout(data)
+        pred = np.concatenate(
+            [
+                extract_generated_waveform_features(
+                    _decode_waveform_scaled_latents(ae, scaler, pred_z[i:i + chunk], cfg),
+                    layout,
+                    sampling_rate_hz=cfg.waveform_sampling_rate_hz,
+                )[0]
+                for i in range(0, len(pred_z), int(chunk))
+            ]
+        )
+    return np.asarray(pred, np.float64).reshape(len(units), int(n_each), -1)
+
+
+def _kde_logpdf(samples, x, min_bandwidth):
+    """Log density at ``x`` of a 1-D Gaussian KDE on ``samples`` (Silverman bandwidth, floored).
+
+    The bandwidth rule of :func:`_feature_kde_nll`.
+    """
+    samples = samples[np.isfinite(samples)]
+    if len(samples) < 2:
+        return np.full(len(x), np.nan)
+    sd = float(np.std(samples))
+    bw = max(1.06 * max(sd, 1e-12) * len(samples) ** -0.2, float(min_bandwidth), 1e-9)
+    z = (np.asarray(x, np.float64)[:, None] - samples[None, :]) / bw
+    return logsumexp(-0.5 * z * z, axis=1) - np.log(len(samples) * bw * np.sqrt(2.0 * np.pi))
+
+
+def voxel_conditional_feature_nll(
+    ae,
+    data,
+    scaler,
+    cfg,
+    *,
+    feature_indices,
+    methods,
+    voxel_um,
+    min_units,
+    samples_per_test_unit,
+    seed=None,
+):
+    """Held-out NLL of every TEST unit's features under each method's prediction at its voxel.
+
+    TEST units are pooled in cubes of ``voxel_um`` (:func:`voxel_ids`). In every cube holding at
+    least ``min_units`` TEST units, a method's predictive draws for those units --
+    ``samples_per_test_unit`` each, made at each unit's own position -- form one 1-D Gaussian KDE per
+    feature, which scores the observed features of the same units. So a method is rewarded only for
+    predicting what is recorded *where* it is recorded, unlike the pooled NLL of
+    :func:`feature_nll_comparison`, whose one KDE over all TEST units scores the marginal
+    distribution. Features are TRAIN-standardized; the polarity feature gets the categorical NLL.
+
+    Returns:
+        dict: ``units`` (scored dataset indices), ``voxels`` (their cube index, ``[n, 3]``),
+        ``pids`` and ``nll`` (method name -> ``[n_units, n_features]`` per-unit NLL).
+    """
+    rng = np.random.default_rng(int(cfg.seed) + 8871 if seed is None else int(seed))
+    test = np.flatnonzero(data.split == 2)
+    cube = voxel_ids(data.xyz_m[test], voxel_um)
+    _, inverse, counts = np.unique(cube, axis=0, return_inverse=True, return_counts=True)
+    inverse = inverse.ravel()
+    keep = counts[inverse] >= int(min_units)
+    units, groups = test[keep], inverse[keep]
+    order = np.argsort(groups, kind="stable")
+    units, groups = units[order], groups[order]
+    bounds = np.flatnonzero(np.diff(np.r_[-1, groups, -1]))
+
+    feature_indices = np.asarray(feature_indices, int)
+    polarity = len(data.waveform_feature_names) - 1
+    mu, sd, polarity_categories = _feature_eval_transform(data, cfg)
+    observed = np.asarray(_get_model_space_waveform_features(data, cfg)[units], np.float64)
+    n_each = int(samples_per_test_unit)
+    min_bw = float(cfg.feature_nll_min_bandwidth_fraction)
+
+    out = {}
+    for name, spec in methods.items():
+        pred = sample_method_features(ae, data, scaler, cfg, spec, units, n_each, rng)
+        nll = np.full((len(units), len(feature_indices)), np.nan)
+        for start, stop in zip(bounds[:-1], bounds[1:]):
+            for j, idx in enumerate(feature_indices):
+                p = pred[start:stop, :, idx].ravel()
+                o = observed[start:stop, idx]
+                if idx == polarity:
+                    cats = np.asarray(polarity_categories, np.float64)
+                    pi = np.argmin(np.abs(p[:, None] - cats[None, :]), axis=1)
+                    oi = np.argmin(np.abs(o[:, None] - cats[None, :]), axis=1)
+                    prob = np.bincount(pi, minlength=len(cats)) + float(cfg.feature_categorical_alpha)
+                    nll[start:stop, j] = -np.log(prob[oi] / prob.sum())
+                else:
+                    nll[start:stop, j] = -_kde_logpdf(
+                        (p - mu[idx]) / sd[idx], (o - mu[idx]) / sd[idx], min_bw
+                    )
+        out[name] = nll
+    print(
+        f"[voxel NLL] {len(units)} of {len(test)} TEST units in {len(bounds) - 1} cubes of "
+        f"{float(voxel_um):.0f} um with >= {int(min_units)} TEST units; {n_each} draws per unit"
+    )
+    return {
+        "units": units,
+        "voxels": cube[keep][order],
+        "pids": np.asarray(data.pids)[units],
+        "nll": out,
+    }
+
+
+def probe_clustered_mean_se(values, pids):
+    """Mean over units of ``values`` ``[n, ...]`` and its standard error clustered by probe."""
+    values = np.asarray(values, np.float64)
+    mean = np.nanmean(values, axis=0)
+    _, probe = np.unique(np.asarray(pids).astype(str), return_inverse=True)
+    resid = np.nan_to_num(values - mean)
+    sums = np.zeros((probe.max() + 1,) + values.shape[1:])
+    np.add.at(sums, probe.ravel(), resid)
+    n = np.sum(np.isfinite(values), axis=0)
+    return mean, np.sqrt(np.sum(sums**2, axis=0)) / np.maximum(n, 1)
 
 
 def feature_nll_comparison(

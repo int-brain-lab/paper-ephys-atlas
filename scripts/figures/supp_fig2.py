@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from pathlib import Path
 import textwrap
@@ -23,9 +24,12 @@ from ephysatlas.unit_level_encoder.baselines import RegionalGaussianBaseline, Sp
 from _release import UNIT_MODEL_REPO_ID, VINTAGE, data_dir, figures_dir, unit_release
 from unit_level_vis import (
     feature_nll_comparison,
+    probe_clustered_mean_se,
     publication_feature_slice_data,
     reconstruction_examples_all_modalities,
     get_model_space_waveform_features,
+    voxel_conditional_feature_nll,
+    voxel_ids,
 )
 
 
@@ -39,19 +43,28 @@ class FigureConfig:
     dpi: int = 600
     seed: int = 0
     reconstruction_examples_per_modality: int = 2
-    nll_samples_per_test_unit: int = 4
-    # Panel-b colour scale: per row, these quantiles of the observed TEST voxel-bin means (cubes of
-    # panel_b_bin_um with >= panel_b_min_units_per_bin units), centred on their median -- the
-    # spatial signal, not the unit-to-unit spread. The observed column shows the bins crossing the
-    # slice.
+    # Spatial resolution of the figure. Panel b predicts the model maps on a grid of this step and
+    # pools the observed TEST units in cubes of this size centred on the grid points; panel c scores
+    # every TEST unit against each method's predictions pooled over its cube. Only cubes holding at
+    # least min_units_per_voxel TEST units are shown (b) and scored (c).
+    voxel_um: float = 200.0
+    min_units_per_voxel: int = 5
+    # Panel c: draws of each method's predictive distribution per TEST unit.
+    nll_samples_per_test_unit: int = 16
+    # Panel-b colour scale: per row, these quantiles of the observed TEST voxel means, centred on
+    # their median -- the spatial signal, not the unit-to-unit spread. The observed column shows
+    # the voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel at print
+    # size, so their colour stays visible; smaller than the former 5 pt boxes, so they overlap less).
     panel_b_color_quantiles: tuple[float, float] = (0.02, 0.98)
-    panel_b_bin_um: float = 250.0
-    panel_b_min_units_per_bin: int = 5
-    panel_a_candidate_pool: int = 512
+    panel_b_cmap: str = "berlin"
+    panel_b_dot_diameter_pt: float = 3.0
+    # Panel a: per modality, candidates are drawn from this many random TEST units and kept when
+    # their reconstruction error of that modality is in this best quantile.
+    panel_a_candidate_pool: int = 2048
+    panel_a_quality_quantile: float = 0.2
     # TEMPORARY diagnostics. Set False later to disable all extra outputs.
     run_diagnostics: bool = True
     diagnostics_dir: Path = figures_dir / "supp_fig2_diagnostics"
-    panel_a_quality_quantile: float = 0.35
     region_diagnostic_max_units: int = 120
     region_diagnostic_samples_per_unit: int = 2
 
@@ -65,6 +78,9 @@ METHOD_ORDER = (
 )
 
 PANEL_B_COLUMN_ORDER = ("Observed TEST",) + METHOD_ORDER
+
+# Reference scored in the diagnostics only: random TRAIN units, ignoring position.
+LOCATION_AGNOSTIC = "Location-agnostic (TRAIN units)"
 
 
 class PanelFeature(NamedTuple):
@@ -81,7 +97,6 @@ class PanelFeature(NamedTuple):
 PANEL_FEATURES = (
     PanelFeature("spike_width_secs", "Spike width", "ms", 1e3),
     PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0),
-    PanelFeature("spatial_spread_um", "Spatial spread", "µm", 1.0),
     PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3),
     PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3),
 )
@@ -151,17 +166,47 @@ def _panel_label_figure(fig, ax, label, *, x=None, dy=0.006):
     )
 
 
-def _dominant_trace(waveform):
-    waveform = np.asarray(waveform)
-    return waveform[int(np.argmax(np.ptp(waveform, axis=1)))]
+# Panel a: (key in reconstruction_examples_all_modalities, column title).
+PANEL_A_MODALITIES = (
+    ("waveform", "Waveform"),
+    ("acg", "ACG"),
+    ("stpc", "Pop. coupling"),
+)
+
+
+def _displayed(key, original, reconstruction):
+    """The arrays panel a draws: a waveform's channel of largest amplitude (the same channel for
+    the reconstruction), the ACG image, the population-coupling trace."""
+    original = np.asarray(original, dtype=np.float64)
+    reconstruction = np.asarray(reconstruction, dtype=np.float64)
+    if key == "waveform":
+        rows = np.arange(len(original))
+        channel = np.argmax(np.ptp(original, axis=2), axis=1)
+        return original[rows, channel], reconstruction[rows, channel]
+    return original, reconstruction
+
+
+def _nmse(original, reconstruction):
+    """Per-example mean squared error over the mean squared original."""
+    axes = tuple(range(1, original.ndim))
+    return np.mean((original - reconstruction) ** 2, axis=axes) / np.maximum(
+        np.mean(original**2, axis=axes), 1e-12
+    )
 
 
 def _choose_good_reconstruction_examples(bundle, fig_cfg):
-    """Choose TEST examples that are both well reconstructed and morphologically diverse.
+    """Per modality, held-out TEST examples that are faithfully reconstructed and differ in shape.
 
-    We first keep the best-reconstructed fraction of a reproducible candidate pool,
-    then greedily maximize distance in a joint waveform/ACG/stPC morphology space.
-    This avoids choosing two nearly identical "easy" examples.
+    For each modality separately, a reproducible pool of TEST units is ranked by the reconstruction
+    error of what the panel draws: the mean squared error over signal energy of the signal plus
+    that of its first difference along time, so a reconstruction that follows the signal but is
+    jagged does not count as faithful; the best ``panel_a_quality_quantile`` are eligible. The
+    examples start from the best reconstruction and greedily add the eligible unit whose normalized
+    shape is farthest from those already chosen, so each modality shows diverse, visually faithful
+    reconstructions.
+
+    Returns:
+        dict: modality key -> ``indices``, ``original``, ``reconstruction``, ``nmse`` of its examples.
     """
     data = bundle.data
     cfg = bundle.cfg
@@ -174,95 +219,68 @@ def _choose_good_reconstruction_examples(bundle, fig_cfg):
         bundle.autoencoder, data, cfg, n_examples=n_pool, seed=int(fig_cfg.seed) + 811
     )
     candidate_ids = np.asarray(cand["indices"])
-
-    pairs = (("waveform", "waveform_reconstruction"),
-             ("acg", "acg_reconstruction"),
-             ("stpc", "stpc_reconstruction"))
-    nmse_cols = []
-    morphology = []
-    for original_key, reconstruction_key in pairs:
-        original = np.asarray(cand[original_key], dtype=np.float32)
-        reconstruction = np.asarray(cand[reconstruction_key], dtype=np.float32)
-        reduce_axes = tuple(range(1, original.ndim))
-        mse = np.mean((original - reconstruction) ** 2, axis=reduce_axes)
-        energy = np.mean(original ** 2, axis=reduce_axes)
-        nmse_cols.append(mse / np.maximum(energy, 1e-8))
-
-        flat = original.reshape(len(original), -1).astype(np.float64)
-        flat -= np.mean(flat, axis=1, keepdims=True)
-        flat /= np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-12)
-        # Random projection keeps diversity computation light while preserving shape differences.
-        rng = np.random.default_rng(int(fig_cfg.seed) + 991 + len(morphology))
-        n_proj = min(24, flat.shape[1])
-        proj = rng.normal(size=(flat.shape[1], n_proj)) / np.sqrt(n_proj)
-        morphology.append(flat @ proj)
-
-    score = np.mean(np.column_stack(nmse_cols), axis=1)
-    q = float(np.clip(fig_cfg.panel_a_quality_quantile, 0.05, 1.0))
-    cutoff = np.quantile(score, q)
-    eligible = np.flatnonzero(score <= cutoff)
-    n_keep = min(int(fig_cfg.reconstruction_examples_per_modality), len(eligible))
-    morph = np.column_stack(morphology)
-    morph = (morph - np.mean(morph, axis=0, keepdims=True)) / np.maximum(
-        np.std(morph, axis=0, keepdims=True), 1e-8
-    )
-
-    # Start from the best reconstruction, then choose the most different good example.
-    chosen = [int(eligible[np.argmin(score[eligible])])]
-    while len(chosen) < n_keep:
-        remaining = np.asarray([i for i in eligible if i not in chosen], dtype=int)
-        d = np.linalg.norm(morph[remaining, None, :] - morph[np.asarray(chosen)][None, :, :], axis=2)
-        min_d = np.min(d, axis=1)
-        chosen.append(int(remaining[np.argmax(min_d)]))
-    keep = np.asarray(chosen, dtype=int)
+    q = float(np.clip(fig_cfg.panel_a_quality_quantile, 0.02, 1.0))
 
     examples = {}
-    for key, value in cand.items():
-        if key == "indices":
-            examples[key] = np.asarray(value)[keep]
-        else:
-            arr = np.asarray(value)
-            examples[key] = arr[keep] if len(arr) == len(candidate_ids) else value
-
     print("[Supp Fig. 2 panel a] diverse, well-reconstructed TEST units:")
-    for j, idx in enumerate(keep):
-        print(f"  example {j+1}: unit={candidate_ids[idx]}, mean_NMSE={score[idx]:.4g}, "
-              f"per_modality={[float(x[idx]) for x in nmse_cols]}")
+    for key, title in PANEL_A_MODALITIES:
+        original, reconstruction = _displayed(key, cand[key], cand[f"{key}_reconstruction"])
+        nmse = _nmse(original, reconstruction) + _nmse(
+            np.diff(original, axis=-1), np.diff(reconstruction, axis=-1)
+        )
+        shape = original.reshape(len(original), -1).copy()
+        shape -= shape.mean(axis=1, keepdims=True)
+        shape /= np.maximum(np.linalg.norm(shape, axis=1, keepdims=True), 1e-12)
+
+        eligible = np.flatnonzero(nmse <= np.quantile(nmse, q))
+        n_keep = min(int(fig_cfg.reconstruction_examples_per_modality), len(eligible))
+        chosen = [int(eligible[np.argmin(nmse[eligible])])]
+        while len(chosen) < n_keep:
+            remaining = np.setdiff1d(eligible, chosen)
+            distance = np.linalg.norm(
+                shape[remaining, None, :] - shape[np.asarray(chosen)][None, :, :], axis=2
+            ).min(axis=1)
+            chosen.append(int(remaining[np.argmax(distance)]))
+        chosen = np.asarray(chosen, dtype=int)
+        examples[key] = {
+            "indices": candidate_ids[chosen],
+            "original": original[chosen],
+            "reconstruction": reconstruction[chosen],
+            "nmse": nmse[chosen],
+        }
+        for j, idx in enumerate(chosen):
+            print(
+                f"  {title} {j + 1}: unit={candidate_ids[idx]}, NMSE={nmse[idx]:.4g} "
+                f"(pool median {np.median(nmse):.4g})"
+            )
     return examples
 
 
 def draw_panel_a(fig, spec, examples):
-    """Two examples per modality; top row observed, bottom row reconstructed."""
-    n = min(2, len(examples["indices"]))
-    gs = GridSpecFromSubplotSpec(2, 6, subplot_spec=spec, hspace=0.22, wspace=0.28)
-    modalities = ["Waveform", "ACG", "stPC"]
+    """Examples chosen per modality; top row observed, bottom row reconstructed."""
+    n = min(len(examples[key]["indices"]) for key, _ in PANEL_A_MODALITIES)
+    gs = GridSpecFromSubplotSpec(
+        2, n * len(PANEL_A_MODALITIES), subplot_spec=spec, hspace=0.22, wspace=0.28
+    )
     first = None
 
-    for modality_idx, modality in enumerate(modalities):
+    for modality_idx, (key, title) in enumerate(PANEL_A_MODALITIES):
         for ex in range(n):
-            col = 2 * modality_idx + ex
-            for row, reconstructed in enumerate((False, True)):
+            col = n * modality_idx + ex
+            for row, which in enumerate(("original", "reconstruction")):
                 ax = fig.add_subplot(gs[row, col])
                 if first is None:
                     first = ax
-                if modality == "Waveform":
-                    key = "waveform_reconstruction" if reconstructed else "waveform"
-                    ax.plot(_dominant_trace(examples[key][ex]), lw=0.9)
-                    ax.set_xticks([])
-                    ax.set_yticks([])
-                elif modality == "ACG":
-                    key = "acg_reconstruction" if reconstructed else "acg"
-                    ax.imshow(examples[key][ex], aspect="auto", origin="lower", interpolation="nearest")
-                    ax.set_xticks([])
-                    ax.set_yticks([])
+                values = examples[key][which][ex]
+                if key == "acg":
+                    ax.imshow(values, aspect="auto", origin="lower", interpolation="nearest")
                 else:
-                    key = "stpc_reconstruction" if reconstructed else "stpc"
-                    ax.plot(np.asarray(examples[key][ex]).reshape(-1), lw=0.9)
-                    ax.set_xticks([])
-                    ax.set_yticks([])
+                    ax.plot(np.asarray(values).reshape(-1), lw=0.9)
+                ax.set_xticks([])
+                ax.set_yticks([])
                 ax.spines[["top", "right", "left", "bottom"]].set_visible(False)
                 if row == 0:
-                    ax.set_title(f"{modality} {ex + 1}", fontsize=7, pad=2)
+                    ax.set_title(f"{title} {ex + 1}", fontsize=7, pad=2)
                 if col == 0:
                     ax.set_ylabel("Original" if row == 0 else "Recon.", fontsize=7)
     _panel_label_figure(fig, first, "a")
@@ -320,13 +338,13 @@ def _empty_atlas(ax, ba, coord_um):
     )
 
 
-def _observed_test_feature_data(data, cfg, feature_indices, coord_um, bin_um, min_units):
-    """Return held-out observations as voxel-bin means, over the brain and across the slice.
+def _observed_test_feature_data(data, cfg, feature_indices, coord_um, voxel_um, min_units):
+    """Return held-out observations as voxel means, over the brain and across the slice.
 
-    TEST units are pooled in cubes of ``bin_um`` (a grid aligned on multiples of ``bin_um``); a
-    cube with at least ``min_units`` units contributes its mean. All such cubes set the colour
-    scale (``bin_means``); the ones whose mediolateral range contains the sagittal slice are shown
-    (``xyz_m`` at their AP/DV centres, ``features``). The per-unit TEST values
+    TEST units are pooled in cubes of ``voxel_um`` centred on the multiples of ``voxel_um`` (the
+    grid of the model maps); a cube with at least ``min_units`` units contributes its mean. All
+    such cubes set the colour scale (``bin_means``); the ones centred on the sagittal slice are
+    shown (``xyz_m`` at their centres, ``features``). The per-unit TEST values
     (``all_test_features``) feed the distribution diagnostics.
     """
     test = np.asarray(data.split) == 2
@@ -338,7 +356,7 @@ def _observed_test_feature_data(data, cfg, feature_indices, coord_um, bin_um, mi
     features = np.asarray(all_features, dtype=float)[:, feature_indices]
     use = test & np.all(np.isfinite(xyz_m), axis=1)
     cube, inv, count = np.unique(
-        np.floor(xyz_m[use] * 1e6 / float(bin_um)).astype(np.int64),
+        voxel_ids(xyz_m[use], voxel_um),
         axis=0,
         return_inverse=True,
         return_counts=True,
@@ -348,14 +366,14 @@ def _observed_test_feature_data(data, cfg, feature_indices, coord_um, bin_um, mi
         [np.bincount(inv, features[use, j]) / count for j in range(features.shape[1])]
     )
     keep = count >= int(min_units)
-    in_slice = keep & (cube[:, 0] == np.floor(float(coord_um) / float(bin_um)))
-    centres_m = (cube[in_slice] + 0.5) * float(bin_um) * 1e-6
+    in_slice = keep & (cube[:, 0] == int(np.round(float(coord_um) / float(voxel_um))))
+    centres_m = cube[in_slice] * float(voxel_um) * 1e-6
     centres_m[:, 0] = float(coord_um) * 1e-6
     pids = np.asarray(data.pids)[use][np.isin(inv, np.flatnonzero(in_slice))]
     n_probes = len(np.unique(pids))
     print(
-        f"[Supp Fig. 2 panel b] observed TEST {bin_um:.0f} um bins with >= {min_units} units: "
-        f"{int(keep.sum())} (colour scale), {int(in_slice.sum())} crossing the slice "
+        f"[Supp Fig. 2 panel b] observed TEST {voxel_um:.0f} um voxels with >= {min_units} units: "
+        f"{int(keep.sum())} (colour scale), {int(in_slice.sum())} on the slice "
         f"({n_probes} probes)"
     )
     return {
@@ -368,14 +386,30 @@ def _observed_test_feature_data(data, cfg, feature_indices, coord_um, bin_um, mi
     }
 
 
+def _points_per_um(ax):
+    """Display points per micrometre of an atlas-slice axes, after its equal aspect is applied."""
+    ax.apply_aspect()
+    x0, x1 = ax.get_xlim()
+    return ax.get_window_extent().width * 72.0 / ax.figure.dpi / abs(x1 - x0)
+
+
+def _size_voxel_markers(markers):
+    """Set scatter marker sizes in micrometres: ``(collection, ax, diameter_um)`` triplets.
+
+    Called once the figure layout is final, so a model voxel's square spans exactly one grid step.
+    """
+    for collection, ax, diameter_um in markers:
+        collection.set_sizes([(diameter_um * _points_per_um(ax)) ** 2])
+
+
 def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
+    """Returns the per-method predictions and the scatter markers to size once laid out."""
     data = bundle.data
-    cfg = bundle.cfg
+    # The model maps are predicted on the figure's voxel grid.
+    cfg = copy.copy(bundle.cfg)
+    cfg.diagnostic_voxel_size_um = float(fig_cfg.voxel_um)
     ba = AllenAtlas()
-    coord_um = _central_sagittal_coord_um(
-        data,
-        cfg.diagnostic_voxel_size_um,
-    )
+    coord_um = _central_sagittal_coord_um(data, fig_cfg.voxel_um)
 
     predictions = {}
     for name in METHOD_ORDER:
@@ -399,8 +433,8 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         cfg,
         feature_indices,
         coord_um,
-        fig_cfg.panel_b_bin_um,
-        fig_cfg.panel_b_min_units_per_bin,
+        fig_cfg.voxel_um,
+        fig_cfg.min_units_per_voxel,
     )
     predictions = {"Observed TEST": observed, **predictions}
 
@@ -414,12 +448,13 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         wspace=0.05,
     )
     first = None
+    markers = []
 
     for row, findex in enumerate(feature_indices):
         feature = _panel_feature(data, findex)
         # The observed spatial signal is the reference scale: every method and the observed
         # slice share one diverging colour scale per feature, spanning the observed TEST
-        # voxel-bin means and centred on their median.
+        # voxel means and centred on their median.
         norm = _centred_norm(
             np.asarray(observed["bin_means"][:, row], dtype=float) * feature.scale,
             fig_cfg.panel_b_color_quantiles,
@@ -434,32 +469,33 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
             values = np.asarray(payload["features"][:, row], dtype=float) * feature.scale
 
             _empty_atlas(ax, ba, coord_um)
-            # Model voxels are cfg.diagnostic_voxel_size_um squares; observed bins are larger.
-            size = 4.0
-            if name == "Observed TEST":
-                size *= (fig_cfg.panel_b_bin_um / cfg.diagnostic_voxel_size_um) ** 2
-            ax.scatter(
+            # Model voxels are squares filling the grid (sized once laid out); observed voxels are
+            # dots of a fixed size.
+            observed_column = name == "Observed TEST"
+            collection = ax.scatter(
                 xyz_um[:, 1],
                 xyz_um[:, 2],
                 c=values,
-                cmap="seismic",
+                cmap=fig_cfg.panel_b_cmap,
                 norm=norm,
-                s=size,
-                marker="s",
+                s=float(fig_cfg.panel_b_dot_diameter_pt) ** 2,
+                marker="o" if observed_column else "s",
                 linewidths=0,
                 rasterized=True,
                 zorder=3,
             )
+            if not observed_column:
+                markers.append((collection, ax, float(fig_cfg.voxel_um)))
             ax.set_aspect("equal", adjustable="box")
             ax.set_xticks([])
             ax.set_yticks([])
 
             if row == 0:
                 title = textwrap.fill(name, 18)
-                if name == "Observed TEST":
+                if observed_column:
                     title = (
                         f"Observed TEST probes\n(n={payload['n_probes']}, "
-                        f"{fig_cfg.panel_b_bin_um:.0f} µm bins)"
+                        f"{fig_cfg.voxel_um:.0f} µm voxels)"
                     )
                 ax.set_title(title, fontsize=6.5, pad=2)
             if col == 0:
@@ -469,7 +505,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         cell = fig.add_subplot(gs[row, len(PANEL_B_COLUMN_ORDER)])
         cell.axis("off")
         cax = cell.inset_axes([0.0, 0.12, 0.35, 0.76])
-        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap="seismic"), cax=cax)
+        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=fig_cfg.panel_b_cmap), cax=cax)
         cbar.set_ticks([norm.vmin, norm.vcenter, norm.vmax])
         cbar.ax.tick_params(labelsize=5.5, length=2, pad=1)
         cbar.ax.yaxis.set_major_formatter(plt.FormatStrFormatter("%.3g"))
@@ -489,13 +525,15 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         va="bottom",
     )
     _panel_label_figure(fig, first, "b", dy=0.025)
-    return predictions
+    return predictions, markers
 
 
-def draw_panel_c(fig, ax, nll, feature_names):
-    """Held-out feature NLL with features on x and methods as grouped bars.
+def draw_panel_c(fig, ax, nll_mean, nll_se, feature_names, voxel_um):
+    """Held-out voxel-conditional feature NLL: features on x, methods as grouped bars.
 
-    ``feature_names`` are the tick labels (the readable :data:`PANEL_FEATURES` labels).
+    ``nll_mean`` / ``nll_se``: method -> per-feature mean over TEST units and its probe-clustered
+    standard error. ``feature_names`` are the tick labels (the readable :data:`PANEL_FEATURES`
+    labels).
     """
     methods = list(METHOD_ORDER)
     feature_names = list(feature_names)
@@ -518,12 +556,12 @@ def draw_panel_c(fig, ax, nll, feature_names):
     )[:n_methods]
 
     for method_idx, method_name in enumerate(methods):
-        values = np.asarray(nll[method_name], dtype=float)
-
         ax.bar(
             x + offsets[method_idx],
-            values,
+            np.asarray(nll_mean[method_name], dtype=float),
             width=0.92 * bar_width,
+            yerr=np.asarray(nll_se[method_name], dtype=float),
+            error_kw=dict(elinewidth=0.6, capsize=0, ecolor="black"),
             label=method_name,
             color=colors[method_idx],
             edgecolor="none",
@@ -535,7 +573,7 @@ def draw_panel_c(fig, ax, nll, feature_names):
         rotation=22,
         ha="right",
     )
-    ax.set_ylabel("Held-out feature NLL")
+    ax.set_ylabel(f"Held-out NLL\n({voxel_um:.0f} µm voxels)")
 
     # One row above the axes, clear of the tallest bars.
     ax.legend(
@@ -551,7 +589,6 @@ def draw_panel_c(fig, ax, nll, feature_names):
 
     ax.spines[["top", "right"]].set_visible(False)
     _panel_label_figure(fig, ax, "c", dy=0.025)
-
 
 
 def _temporary_scale_diagnostics(predictions, feature_indices, feature_names, fig_cfg):
@@ -737,6 +774,30 @@ def _temporary_region_method_diagnostics(bundle, methods, feature_indices, featu
           f"{fig_cfg.region_diagnostic_max_units} TEST units/region; see evaluated counts in console.")
     for name,n in zip(region_names,evaluated): print(f"  {name}: n_unit_winner_evaluated={n}")
 
+def _voxel_nll_summary(voxel_nll, feature_names, reference=None):
+    """Per-method mean voxel-conditional NLL, its probe-clustered SE, and printed paired contrasts.
+
+    ``reference`` names an extra entry of ``voxel_nll["nll"]`` (not plotted) that is reported too.
+    """
+    pids = voxel_nll["pids"]
+    mean, se = {}, {}
+    for name, values in voxel_nll["nll"].items():
+        mean[name], se[name] = probe_clustered_mean_se(values, pids)
+    best = METHOD_ORDER[-1]
+    print()
+    print(f"[Supp Fig. 2 panel c] held-out NLL in the unit's voxel (mean +- probe-clustered SE; "
+          f"{len(voxel_nll['units'])} TEST units, {len(np.unique(pids))} probes)")
+    for name in list(METHOD_ORDER) + ([reference] if reference else []):
+        diff_mean, diff_se = probe_clustered_mean_se(
+            voxel_nll["nll"][name] - voxel_nll["nll"][best], pids
+        )
+        print(f"  {name:32s} " + ", ".join(
+            f"{f}={m:.3f}+-{s:.3f} (vs {best}: {d:+.3f}+-{e:.3f})"
+            for f, m, s, d, e in zip(feature_names, mean[name], se[name], diff_mean, diff_se)
+        ))
+    return mean, se
+
+
 def make_supp_figure2(fig_cfg=FigureConfig()):
     figure_style()
     bundle = unit_release(
@@ -759,31 +820,55 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
         for i in feature_indices
     ]
     methods = _build_methods(bundle)
-    nll = feature_nll_comparison(
+    # Scored with a location-agnostic reference that is not plotted: TRAIN units drawn at random.
+    scored = dict(methods)
+    if fig_cfg.run_diagnostics:
+        scored[LOCATION_AGNOSTIC] = {"method_kind": "train_marginal"}
+    voxel_nll = voxel_conditional_feature_nll(
         bundle.autoencoder,
         data,
-        bundle.z_scaled,
         bundle.latent_scaler,
         cfg,
         feature_indices=feature_indices,
-        methods=methods,
+        methods=scored,
+        voxel_um=fig_cfg.voxel_um,
+        min_units=fig_cfg.min_units_per_voxel,
         samples_per_test_unit=fig_cfg.nll_samples_per_test_unit,
+    )
+    nll_mean, nll_se = _voxel_nll_summary(
+        voxel_nll,
+        feature_names,
+        reference=LOCATION_AGNOSTIC if fig_cfg.run_diagnostics else None,
     )
 
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0] * 1.10, 9.8)
-    outer = fig.add_gridspec(3, 1, height_ratios=[1.8, 4.45, 1.85], hspace=0.26)
+    fig.set_size_inches(fig.get_size_inches()[0] * 1.10, 9.4)
+    outer = fig.add_gridspec(3, 1, height_ratios=[1.8, 3.65, 1.85], hspace=0.26)
     draw_panel_a(fig, outer[0], examples)
-    predictions = draw_panel_b(fig, outer[1], bundle, methods, feature_indices, fig_cfg)
+    predictions, markers = draw_panel_b(fig, outer[1], bundle, methods, feature_indices, fig_cfg)
     ax_c = fig.add_subplot(outer[2])
-    draw_panel_c(fig, ax_c, nll, [f.label for f in PANEL_FEATURES])
+    draw_panel_c(fig, ax_c, nll_mean, nll_se, [f.label for f in PANEL_FEATURES], fig_cfg.voxel_um)
 
     if fig_cfg.run_diagnostics:
-        _temporary_nll_sign_diagnostics(nll, feature_names)
+        # The previous panel-c metric, one KDE over all TEST units: it scores only the marginal.
+        pooled = feature_nll_comparison(
+            bundle.autoencoder,
+            data,
+            bundle.z_scaled,
+            bundle.latent_scaler,
+            cfg,
+            feature_indices=feature_indices,
+            methods=methods,
+            samples_per_test_unit=4,
+        )
+        print()
+        print("[TEMP diagnostics] pooled (marginal) NLL, for comparison with panel c:")
+        _temporary_nll_sign_diagnostics(pooled, feature_names)
         _temporary_scale_diagnostics(predictions, feature_indices, feature_names, fig_cfg)
         _temporary_region_method_diagnostics(bundle, methods, feature_indices, feature_names, fig_cfg)
 
     fig.subplots_adjust(left=0.07, right=0.99, top=0.98, bottom=0.09)
+    _size_voxel_markers(markers)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.02)
     plt.close(fig)
@@ -793,7 +878,18 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
         feature_indices=np.asarray(feature_indices, int),
         feature_names=np.asarray(feature_names, dtype="U"),
         method_names=np.asarray(METHOD_ORDER, dtype="U"),
-        nll=np.vstack([nll[name] for name in METHOD_ORDER]),
+        nll=np.vstack([nll_mean[name] for name in METHOD_ORDER]),
+        nll_se=np.vstack([nll_se[name] for name in METHOD_ORDER]),
+        voxel_um=np.asarray(float(fig_cfg.voxel_um)),
+        scored_units=np.asarray(voxel_nll["units"], int),
+        scored_pids=np.asarray(voxel_nll["pids"], dtype="U"),
+        scored_voxels=np.asarray(voxel_nll["voxels"], int),
+        unit_nll=np.stack([voxel_nll["nll"][name] for name in METHOD_ORDER]),
+        **(
+            {"unit_nll_location_agnostic": voxel_nll["nll"][LOCATION_AGNOSTIC]}
+            if LOCATION_AGNOSTIC in voxel_nll["nll"]
+            else {}
+        ),
     )
     print(f"saved: {fig_cfg.save_path}")
 
