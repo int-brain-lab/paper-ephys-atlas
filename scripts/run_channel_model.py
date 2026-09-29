@@ -80,6 +80,9 @@ class TrainConfig:
     nhead: int = 8
     depth: int = 2
     drop: float = 0.15
+    # Feed the query and neighbour positions to the network. Off: they did not improve the
+    # held-out scores (space still enters through the context and the choice of neighbours).
+    use_positions: bool = False
     epochs: int = 50
     lr: float = 1e-4
     weight_decay: float = 1e-2
@@ -229,6 +232,7 @@ def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None)
         nhead=cfg.nhead,
         depth=cfg.depth,
         drop=cfg.drop,
+        use_positions=cfg.use_positions,
     ).to(device)
     optimizer = torch.optim.AdamW(base_model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     base_model, base_meters, best_epoch, best_value = train_hybrid(
@@ -325,6 +329,7 @@ def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None)
         NHEAD=cfg.nhead,
         DEPTH=cfg.depth,
         DROP=cfg.drop,
+        USE_POSITIONS=bool(cfg.use_positions),
         RADIUS_UM=float(cfg.radius_um),
         M_MAX=cfg.m_max,
         ALLOW_SAME_PROBE=False,

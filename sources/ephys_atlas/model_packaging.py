@@ -217,6 +217,9 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
         "depth": int(meta.get("DEPTH", 2)),
         "drop": float(meta.get("DROP", 0.1)),
     }
+    if "USE_POSITIONS" in meta:
+        # Recorded for readers; the loader reads it off the weights.
+        architecture["use_positions"] = bool(meta["USE_POSITIONS"])
     return {
         "granularity": "channel",
         "artifacts": artifacts,

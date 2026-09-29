@@ -138,6 +138,7 @@ def write_spatial_release(
         nhead=int(meta["NHEAD"]),
         depth=int(meta["DEPTH"]),
         drop=float(meta["DROP"]),
+        use_positions=bool(getattr(base_model, "use_positions", True)),
     )
     torch.save(
         {

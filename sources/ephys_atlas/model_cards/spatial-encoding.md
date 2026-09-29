@@ -12,8 +12,8 @@ tags:
 # Ephys Atlas spatial encoder ({vintage})
 
 Predicts the **electrophysiological feature vector expected at a channel's position** -- from
-that position plus anatomical context and the recorded features of nearby channels on other
-insertions. Trained by the
+the anatomical context at that position and the recorded features of nearby channels on other
+insertions (the position selects both; the network itself is not given coordinates). Trained by the
 [International Brain Laboratory](https://www.internationalbrainlab.com/) on the Ephys Atlas
 feature release `{vintage}`.
 

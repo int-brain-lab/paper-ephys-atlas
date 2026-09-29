@@ -161,6 +161,8 @@ class Config:
     nhead: int = 8
     depth: int = 2
     drop: float = 0.15
+    # Set from the released model in main(): the ablations share its architecture.
+    use_positions: bool = False
     epochs: int = 50
     lr: float = 1e-4
     weight_decay: float = 1e-2
@@ -465,6 +467,7 @@ def build_base_model(cfg, f_ctx, f_e, e_mean_t, e_std_t, ctx_mean, ctx_std):
         f_ctx=f_ctx, f_ephys=f_e, f_out=f_e,
         e_mean=e_mean_t, e_std=e_std_t, ctx_mean=ctx_mean, ctx_std=ctx_std,
         d_model=cfg.d_model, nhead=cfg.nhead, depth=cfg.depth, drop=cfg.drop,
+        use_positions=cfg.use_positions,
     ).to(cfg.device)
 
 
@@ -629,6 +632,7 @@ def train_or_load_ablation_model(
                 "nhead": cfg.nhead,
                 "depth": cfg.depth,
                 "drop": cfg.drop,
+                "use_positions": cfg.use_positions,
                 "epochs": cfg.epochs,
                 "lr": cfg.lr,
                 "weight_decay": cfg.weight_decay,
@@ -1030,7 +1034,8 @@ def plot_supplementary_view(
                     va="center",
                 )
                 if row == 0:
-                    _panel_label(ax, "a")
+                    # The two views form one supplementary figure: coronal a, sagittal b.
+                    _panel_label(ax, "a" if view == "coronal" else "b")
 
         ax_obs = fig.add_subplot(gs[row, len(METHODS)])
         last = _draw_slice_heatmap_view(
@@ -1097,6 +1102,7 @@ def main():
         preprocessing_stats=release_preprocessing_stats,
         device=cfg.device,
     )
+    cfg.use_positions = bool(released_combined.use_positions)
 
     # ================================================================
     # Frozen PCA volumes from the release.
