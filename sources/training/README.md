@@ -83,6 +83,42 @@ pointing at the **spatial encoder's** `split.json` so both models hold out the s
 figures check this agreement before combining the two families. Extras: `--project`, `--device`.
 See `--help` on both commands.
 
+## 4. Unit-level region decoder (Point Transformer, figure 4)
+
+Not a published family yet: no release directory and no `--help`. The scripts are `#%%` cell
+scripts configured by environment variables (defaults live at the top of each file), so they can
+also be stepped through interactively. Each probe's good units are one point cloud; the model
+predicts a Cosmos region per unit from waveform, 3D ACG, stPC and the planned target location.
+
+```bash
+# a. train/val/test PIDs — reproduces the committed splits/2026_W37 byte for byte
+python sources/training/make_train_val_test_split.py \
+    --path_features ~/data/ephys-atlas/features/ea_active/2026_W37/agg_full \
+    --out_dir <split dir>
+
+# b. one training run (needs a GPU). Without PT_RUN_TRAINING=1 the script only builds the
+#    data and model and runs its smoke checks.
+PT_RUN_TRAINING=1 \
+PT_SPLIT_DIR=sources/training/splits/2026_W37 \
+PT_CELL_AGG_DIR=<...>/cells_aggregates \
+PT_CHANNELS_PQT=<...>/2026_W37/agg_full/channels.pqt \
+PT_SAVE_DIR=<output dir> \
+python sources/training/train_point_transformer.py
+
+# c. the figure-4 grid: {PT, MLP} x {+target, no target} x 5 seeds, ~30 min a run
+PT_SWEEP_DIR=<sweep dir> python sources/training/run_class_mode_sweep.py
+
+# d. the figure, from the sweep's test_predictions.npz files
+PT_SWEEP_DIR=<sweep dir> PT_FIG_DIR=<figure dir> python sources/figures/figure4.py --panels all
+```
+
+Run options for `train_point_transformer.py`: `PT_MODEL_VARIANT=pt|mlp` (the MLP baseline drops
+the point-cloud U-Net), `PT_USE_TARGET_LOC=1|0`, `PT_SEED`, `PT_EPOCHS`, and
+`PT_CLASS_MODE=mask_metric|all13|drop11`. The sweep sets these per run, launches each one with
+`$PT_REPO/.venv/bin/python`, and passes the path variables through. The splits depend on
+`ephysatlas.fixtures.misaligned_pids` and `spike_ephys.config.FEATURE_LIST`: if either changes,
+step a gives different splits, so train on the committed ones.
+
 ## Publishing a trained model
 
 Each release directory is ready for `scripts/publish_model_to_hf.py`, which adds the model card, a
