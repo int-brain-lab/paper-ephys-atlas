@@ -119,6 +119,19 @@ the point-cloud U-Net), `PT_USE_TARGET_LOC=1|0`, `PT_SEED`, `PT_EPOCHS`, and
 `ephysatlas.fixtures.misaligned_pids` and `spike_ephys.config.FEATURE_LIST`: if either changes,
 step a gives different splits, so train on the committed ones.
 
+## 5. Channel-only transformer (draft)
+
+Not a published family yet: no release directory or manifest. Predicts a Cosmos region per channel
+from the channel voltage features alone (no spike sorting), with one probe as one point cloud. It
+uses the latest `ea_active` vintage that has an `agg_full` under `~/data/ephys-atlas/features` and
+downloads one through ONE if none is found.
+
+```bash
+python sources/training/train_channel_transformer.py --epochs 100 --out_dir ~/runs/chan_transformer
+```
+
+Extras: `--lr`, `--seed`, `--val_frac`, `--test_frac`, `--device cpu|cuda`. See `--help`.
+
 ## Publishing a trained model
 
 Each release directory is ready for `scripts/publish_model_to_hf.py`, which adds the model card, a

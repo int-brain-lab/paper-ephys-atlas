@@ -13,8 +13,8 @@ Output (per probe):
     logits  (384, n_classes)  per-channel Cosmos region class scores
 
 Usage:
-    python 2026-06-21_channel_transformer.py
-    python 2026-06-21_channel_transformer.py --epochs 100 --out_dir ~/runs/chan_transformer
+    python sources/training/train_channel_transformer.py
+    python sources/training/train_channel_transformer.py --epochs 100 --out_dir ~/runs/chan_transformer
 """
 from __future__ import annotations
 
