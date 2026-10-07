@@ -32,7 +32,7 @@ from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL_REPO_ID, VINTAGE, figures
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
-EXAMPLE_PID = "9793c99d-f918-4931-8bba-fdb978bd8e0a"
+EXAMPLE_PID = "e92f8734-2c06-4168-9271-d00b3bf57c02"  # held-out insertion whose channel-level cost is ambiguous along the trace
 RUN_MISSING = True  # align held-out insertions missing from ALIGNMENT_DIR before plotting
 METHODS = ("histology", "histology_unit")
 LABELS = {"histology": "Channel only", "histology_unit": "Channel + unit"}

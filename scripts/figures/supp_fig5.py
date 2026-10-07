@@ -2300,7 +2300,7 @@ SUPP5_FEATURE_GROUPS = {
         "alpha_mean",
         "alpha_std",
     ],
-    "Spike detection": [
+    "Waveform": [
         "repolarisation_slope",
         "peak_to_trough_ratio_log",
         "spike_width_secs",
@@ -3137,13 +3137,26 @@ def main():
     # ------------------------------------------------------------------
     # 3. Load the channel-level Ephys Atlas data.
     # ------------------------------------------------------------------
-    pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
-        project=cfg.project,
-        agg=cfg.agg,
-        VINTAGE=cfg.vintage,
-        path_data=cfg.data_dir,
-    )
+    # The example is misaligned by design, so it is in ephysatlas.fixtures.misaligned_pids, which
+    # LoadInsertionData drops. Load it anyway: the release's split manifest (step 4) lists only
+    # the model's insertions, so it stays out of the neighbour bank and never predicts itself.
+    import ephysatlas.fixtures
+    from unittest import mock
+
+    with mock.patch.object(
+        ephysatlas.fixtures,
+        "misaligned_pids",
+        [p for p in ephysatlas.fixtures.misaligned_pids if p != TARGET_PID],
+    ):
+        pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
+            project=cfg.project,
+            agg=cfg.agg,
+            VINTAGE=cfg.vintage,
+            path_data=cfg.data_dir,
+        )
     pid_names = [str(x) for x in pid_names]
+    if TARGET_PID in set(map(str, release["split_manifest"].get("train_pids", []))):
+        raise RuntimeError(f"{TARGET_PID} is a training insertion of the release; pick another example.")
 
     # ------------------------------------------------------------------
     # 4. Reconstruct the exact train-neighbor bank from the frozen release
