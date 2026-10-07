@@ -40,7 +40,7 @@ from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL_REPO_ID, VINTAGE, figures
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
-EXAMPLE_PID = "2d2cdf86-4a0c-42d8-aed3-5b187f160013"  # None: the median ephys-only Cosmos accuracy
+EXAMPLE_PID = None  # None: the held-out insertion with the median ephys-only Cosmos accuracy
 RUN_MISSING = True  # localize / align held-out insertions missing from ALIGNMENT_DIR first
 METHODS = ("histology", "ephys_only")
 LABELS = {"histology": "Histology-based", "ephys_only": "Ephys-only", "planned": "Planned"}

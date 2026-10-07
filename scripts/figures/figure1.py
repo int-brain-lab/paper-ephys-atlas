@@ -74,7 +74,7 @@ def load_channel_interpolation_model_from_registry(
 # Unit-level metadata download / preparation for panel b
 # -----------------------------------------------------------------------------
 
-UNIT_PROJECT_DEFAULT = "ibl_neuropixel_brainwide_01"
+UNIT_PROJECT_DEFAULT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"  # unit tables refreshed for the vintage (refresh_alignments.py)
 
 
 def _first_existing_column(
@@ -290,7 +290,7 @@ PANEL_C_FEATURE_GROUPS = {
         "alpha_mean",
         "alpha_std",
     ],
-    "Spike waveform features": [
+    "Waveform features": [
         "spike_width_secs",
         "peak_to_trough_ratio_log",
     ],

@@ -55,9 +55,9 @@ METHODS = [
     "Gaussian KDE 200 µm",
     "Gaussian KDE 500 µm",
     "Ridge regression",
-    "Interpolation: MERFISH only",
-    "Interpolation: AGEA only",
-    "Interpolation: MERFISH + AGEA",
+    "Interpolation: cellular only",
+    "Interpolation: molecular only",
+    "Interpolation: molecular + cellular",
 ]
 COMBINED_METHOD = METHODS[-1]
 # Tokens of feature names written as abbreviations, and name suffixes the unit already states.
@@ -120,10 +120,10 @@ def select_display_features(score_map) -> tuple:
         indices = [FEATURE_LIST.index(name) for name in names]
         best = max(indices, key=lambda i: margin[i])
         selected.append(FEATURE_LIST[best])
-        agea = np.asarray(score_map["Interpolation: AGEA only"], dtype=float)[best]
+        agea = np.asarray(score_map["Interpolation: molecular only"], dtype=float)[best]
         print(
-            f"[display] {group}: {FEATURE_LIST[best]} -- R2 {combined[best]:.3f} with MERFISH + AGEA, "
-            f"{margin[best]:+.3f} over the best other method, {combined[best] - agea:+.3f} over AGEA only"
+            f"[display] {group}: {FEATURE_LIST[best]} -- R2 {combined[best]:.3f} with molecular + cellular, "
+            f"{margin[best]:+.3f} over the best other method, {combined[best] - agea:+.3f} over molecular only"
         )
     return tuple(selected)
 

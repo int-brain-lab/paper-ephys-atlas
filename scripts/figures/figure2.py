@@ -699,7 +699,7 @@ def plot_ephys_atlas_interpolation_summary(
     ax_in.text(
         0.5,
         0.78,
-        "AGEA/MERFISH PCs",
+        "Molecular/cellular PCs",
         ha="center",
         va="center",
         color="red",

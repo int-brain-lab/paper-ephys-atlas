@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # The published interpolation models, and the vintage the figures are made from.
 CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W39"
+VINTAGE = "2026_W41"
 
 # Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
 data_dir = DATA_DIR
