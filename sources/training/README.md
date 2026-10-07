@@ -1,6 +1,6 @@
 # Model training
 
-Three entry points, one per published model family. Each trains **from scratch** and writes a
+Four entry points, one per published model family. Each trains **from scratch** and writes a
 **publish-ready release directory** — the canonical artifact filenames at the root plus the
 `ephysatlas_model.json` manifest as the single source of truth (no `meta.yaml`, no staging step).
 That directory loads through `ephysatlas.load_pretrained` unchanged and is ready for
@@ -11,6 +11,7 @@ That directory loads through `ephysatlas.load_pretrained` unchanged and is ready
 | Region classifier | `train_region_classifier.py` | `int-brain-lab/ea-decoder-channel-xgboost` | `xgboost` |
 | Spatial encoder | `train_spatial_encoder.py` | `int-brain-lab/ea-encoder-channel` | `transformer` |
 | Unit encoder | `train_unit_encoder.py` | `int-brain-lab/ea-encoder-unit` | `gmm` |
+| Channel transformer (ProbeTransformer) | `train_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | — |
 
 > Every command below takes `--help` for the **full, always-current** flag list. This README is a
 > map — it shows the happy path and the flags you must pass, not an exhaustive parameter reference.
@@ -119,18 +120,35 @@ the point-cloud U-Net), `PT_USE_TARGET_LOC=1|0`, `PT_SEED`, `PT_EPOCHS`, and
 `ephysatlas.fixtures.misaligned_pids` and `spike_ephys.config.FEATURE_LIST`: if either changes,
 step a gives different splits, so train on the committed ones.
 
-## 5. Channel-only transformer (draft)
+## 5. Channel transformer (ProbeTransformer)
 
-Not a published family yet: no release directory or manifest. Predicts a Cosmos region per channel
-from the channel voltage features alone (no spike sorting), with one probe as one point cloud. It
-uses the latest `ea_active` vintage that has an `agg_full` under `~/data/ephys-atlas/features` and
-downloads one through ONE if none is found.
+Predicts a Cosmos region per channel from the channel voltage features alone (no spike sorting).
+A transformer reads a whole probe at once, with each channel's depth (`axial_um`) as position.
+It trains one model per seed (5 by default) and packages them as one ensemble release.
+
+Two steps. The train/val/test split is **not** drawn by the trainer: it reads the folder written
+by `make_train_val_test_split.py`, so run that first, once per vintage. Commit the split
+(`sources/training/splits/<vintage>`) so the run can be reproduced.
 
 ```bash
-python sources/training/train_channel_transformer.py --epochs 100 --out_dir ~/runs/chan_transformer
+# a. the split (70/15/15 by probe, seed 42, misaligned and NaN-feature probes excluded)
+python sources/training/make_train_val_test_split.py \
+    --path_features ~/data/ephys-atlas/features/ea_active/2026_W39/agg_full \
+    --out_dir sources/training/splits/2026_W39
+
+# b. train the seeds and package the release (needs a GPU)
+python sources/training/train_probe_transformer.py \
+    --vintage 2026_W39 \
+    --data-dir ~/data/ephys-atlas/features
 ```
 
-Extras: `--lr`, `--seed`, `--val_frac`, `--test_frac`, `--device cpu|cuda`. See `--help`.
+Required: `--vintage`, `--data-dir` (features root; tables are read from, or downloaded to,
+`<data-dir>/ea_active/<vintage>/agg_full`). `--split-dir` defaults to
+`sources/training/splits/<vintage>`; the trainer stops with the command to run if it is missing.
+Output goes to `--out-dir` (default `<data-dir>/models/<vintage>_probe_transformer`): one
+`SEED0k/` per run (predictions, confusion matrix, training curves) and the release in
+`ea-decoder-channel-transformer/`. Extras: `--seeds`, `--epochs` (for a quick smoke test),
+`--project`. Hyperparameters are the `HPARAMS` block at the top of the script. See `--help`.
 
 ## Publishing a trained model
 

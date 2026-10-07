@@ -31,7 +31,8 @@ Usage:
 
 Then point a trainer at the directory, e.g.
     PT_SPLIT_DIR=$DATA/splits/70_15_15 python sources/training/train_point_transformer.py
-or the "split_dir" entry of scripts/train_and_package_probe_transformer.py.
+or the --split-dir option of sources/training/train_probe_transformer.py (which defaults to
+sources/training/splits/<vintage>).
 """
 
 from __future__ import annotations

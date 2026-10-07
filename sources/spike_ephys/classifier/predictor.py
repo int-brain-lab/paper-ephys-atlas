@@ -202,7 +202,7 @@ class Predictor:
 
         if self.features_dir is not None:
             # The caller resolved the vintage's feature directory, downloading it if it was not
-            # already on disk -- see scripts/train_and_package_probe_transformer.py.
+            # already on disk -- see sources/training/train_probe_transformer.py.
             # read_features_from_disk merges channels.pqt and channels_labels.pqt, derives the
             # Allen/Cosmos/Beryl ids and applies the alpha outlier treatment, so the manual
             # merges in the branch below are not needed on this path.
@@ -2416,7 +2416,7 @@ class Predictor:
 
             # Self-describing manifest: everything an inference run needs to rebuild this model
             # and reproduce the training-time feature matrix. The packaging step in
-            # scripts/train_and_package_probe_transformer.py copies one of these per-seed
+            # sources/training/train_probe_transformer.py copies one of these per-seed
             # manifests up into the release's root ephysatlas_model.json.
             assert len(self.labels) == model_config["n_classes"], (
                 f"label count {len(self.labels)} != n_classes {model_config['n_classes']}"
