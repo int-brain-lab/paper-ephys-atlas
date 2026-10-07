@@ -20,6 +20,7 @@ VINTAGE = "2026_W41"
 PROJECT = "ea_active"
 CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"  # for split.json
 UNIT_PREPARED = None  # prepared unit data directory; None: the unit model's default for VINTAGE
+REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
 MIN_CHANNELS_PER_REGION = 100  # a region counts as covered with at least this many channels
 ALYX = "https://alyx.internationalbrainlab.org"
 # -------------------------------------------------------------------------------------------------
@@ -74,8 +75,8 @@ def main():
     channels = channels[channels.index.get_level_values("pid").isin(pids)]
 
     br = BrainRegions()
-    beryl = br.id2acronym(br.remap(channels["atlas_id"].to_numpy(), source_map="Allen", target_map="Beryl"))
-    per_region = pd.Series(beryl).value_counts().drop(["root", "void"], errors="ignore")
+    regions = br.id2acronym(br.remap(channels["atlas_id"].to_numpy(), source_map="Allen", target_map=REGION_MAPPING))
+    per_region = pd.Series(regions).value_counts().drop(["root", "void"], errors="ignore")
     ses = sessions_and_labs(pids)
 
     out = {
@@ -87,6 +88,7 @@ def main():
         "NLabCount": int(ses["lab"].nunique()),
         "NChannelCount": int(len(channels)),
         "NRegionCount": int((per_region >= MIN_CHANNELS_PER_REGION).sum()),
+        "region_count_definition": f"{REGION_MAPPING} regions with >= {MIN_CHANNELS_PER_REGION} channels",
     }
 
     if (CHANNEL_RELEASE / "merfish_vol_pca.npy").exists():
