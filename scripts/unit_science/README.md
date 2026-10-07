@@ -1,0 +1,31 @@
+# Putative cell types of the unit-level model (paper Figure 5)
+
+Figure 5 relates the 25 putative cell types (mixture components) of the released unit-level model to
+the transcriptomic classes of the cellular atlas (MERFISH) and to the ground-truth cerebellar neurons
+of the C4 database (Beau et al., 2025). The unit model is loaded from the Hugging Face Hub at the tag
+`VINTAGE` of `scripts/figures/_release.py`; intermediate arrays go to
+`RESULTS_DIR/unit_science/data`, the C4 arrays to `RESULTS_DIR/unit_science/c4` and the figure to
+`RESULTS_DIR/unit_science/figs/putative_merfish_c4.pdf`.
+
+Run from this folder, in order:
+
+1. MERFISH correspondence (panel a)
+   - `s00_build_unit_table.py` -- every unit's split, position, responsibilities and context gate.
+   - `s05_unit_acg_features.py` -- ACG and population-coupling summaries per unit.
+   - `s10_merfish_deconvolution.py` -- MERFISH class composition at each unit (and the subclass fits).
+   - `s13_class_deconvolution_neuronal.py` -- the latent-class model on the 29 neuronal classes,
+     penalties chosen on the validation units.
+   - `s14_putative_type_purity.py` -- posterior class of every unit and each type's main region.
+2. C4 ground truth (panels b-f); the C4 databases (`C4_database_hull_labelled.h5`,
+   `C4_database_hausser.h5`) are read from `~/ephys-atlas/data/c4`
+   - `c4/c4_00_condense.py` -- condenses the databases to the units and spikes that are used.
+   - `c4/c4_01_extract_labelled.py` -- waveforms and spike trains in the IBL conventions.
+   - `c4/c4_02_acg3d_linear.py` -- 3D ACGs (an environment with spikeinterface).
+   - `c4/c4_05_stpc.py` -- population coupling where a population was recorded (most units have
+     none, so the figure uses the waveform and ACG latents).
+   - `c4/c4_03_encode_analyze.py` -- encodes the units with the released model and classifies them
+     (leave-one-unit-out, as in C4).
+   - `c4/c4_04_umap_figure.py` -- UMAP of the latents (an environment with umap-learn).
+3. `fig_merfish_c4.py` -- the figure.
+
+Steps 1 and 2 take a few minutes each, except `c4_00` and `c4_02` (about an hour each, once).
