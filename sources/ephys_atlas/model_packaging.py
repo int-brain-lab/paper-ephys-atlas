@@ -288,7 +288,7 @@ def _optional_config(meta: dict) -> dict:
 def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
     """Return the task-specific manifest blocks for the unit-level model.
 
-    The model encodes a spike-sorted unit's waveform, 3D ACG and spike-triggered population
+    The model encodes a spike-sorted unit's waveform, 3D ACG and population
     coupling into a joint latent, fits a Gaussian mixture of putative cell types over the latents
     with mixture weights conditioned on the molecular context at the unit's position, and maps
     latents back to phenotype features through a kNN bank of training units. ``predict`` takes

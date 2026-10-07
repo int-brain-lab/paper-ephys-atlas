@@ -19,11 +19,12 @@ the Ephys Atlas release `{vintage}` ({training_units} training units).
 The model has three stages:
 
 1. a multimodal autoencoder embeds each unit's multi-channel **waveform**, 3D
-   **autocorrelogram** and **spike-triggered population coupling** ({modalities}) into a
+   **autocorrelogram** and **population coupling** ({modalities}) into a
    {latent_dim}-d latent -- its phenotype;
 2. a **{gmm_components}-component Gaussian mixture** over the standardised latents, whose
    components read as putative cell types. Component shapes are global; the **mixture weights
-   depend on the molecular context** (MERFISH + AGEA PCA volumes) at the unit's position;
+   depend on the molecular and cellular context** (PCA volumes of the molecular and cellular
+   atlases) at the unit's position;
 3. {readout_description}.
 
 > **The input is a position.** `predict` takes `x, y, z` (IBL/Allen frame, metres) and returns the
@@ -54,7 +55,7 @@ as in `config.json`), then assigned to a putative cell type with `model.assign(z
 - `knn_bank.npz` -- {bank_description}.
 - `component_feature_expectations.npz` -- each component's expected features over the whole
   brain.
-- `agea_vol_pca.npy`, `merfish_vol_pca.npy` -- the molecular-context volumes, the same frozen
+- `agea_vol_pca.npy`, `merfish_vol_pca.npy` -- the molecular and cellular context volumes, the same frozen
   volumes as the channel-level model `{channel_model}` of this vintage.
 - `split.json`, `config.json`, `preprocessing/unit_stats.npz`, `results/` -- the probe split, the
   training configuration, the training-data statistics and held-out evaluation summaries.
