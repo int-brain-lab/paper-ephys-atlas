@@ -135,7 +135,7 @@ def plot_gmm_components(ae, gmm, scaler, cfg, out_dir: Path):
         axes.flat[j].set_title(f"component {j}", fontsize=7)
     for ax in axes.flat[k:]:
         ax.axis("off")
-    fig.suptitle("Global GMM component centroids decoded to stPC")
+    fig.suptitle("Global GMM component centroids decoded to population coupling")
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     fig.savefig(out_dir / "gmm_component_stpc.png", dpi=220)
     plt.close(fig)
@@ -899,7 +899,7 @@ get_model_space_waveform_features = _get_model_space_waveform_features
 
 
 def reconstruction_examples_all_modalities(ae, data, cfg, *, n_examples=2, seed=0):
-    """Return held-out observation/reconstruction pairs for waveform, ACG and stPC."""
+    """Return held-out observation/reconstruction pairs for waveform, ACG and population coupling."""
     test = np.flatnonzero(data.split == 2)
     rng = np.random.default_rng(int(seed))
     ids = rng.choice(test, size=min(int(n_examples), len(test)), replace=False)

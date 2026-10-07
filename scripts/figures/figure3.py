@@ -679,7 +679,7 @@ def draw_panel_c(fig, ax, seed=0):
     rng = np.random.default_rng(int(seed) + 100)
 
     modality_colors = ["tab:blue", "tab:orange", "tab:green"]
-    names = ["waveform", "ACG", "stPC"]
+    names = ["waveform", "ACG", "pop. coupling"]
     ys = [0.78, 0.52, 0.26]
 
     # ------------------------------------------------------------------
