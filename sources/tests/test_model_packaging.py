@@ -658,7 +658,7 @@ def _make_seed_ensemble_dir(path_models: Path, n_seeds: int = 2) -> Path:
     ``validate_artifacts`` only ever asks whether a path exists, so the weights here are
     placeholder bytes rather than real checkpoints -- keeping the fixture fast and focused on
     the layout, which is the thing under test. The manifest mirrors what
-    ``scripts/train_and_package_probe_transformer.py`` writes: ``weights`` and ``scaler`` are
+    ``sources/training/train_probe_transformer.py`` writes: ``weights`` and ``scaler`` are
     per-seed *basenames*, and ``seeds`` lists the directories they live in.
     """
     path_model = path_models.joinpath("ea-decoder-channel-transformer")

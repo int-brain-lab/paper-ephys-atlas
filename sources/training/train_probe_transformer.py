@@ -4,11 +4,15 @@ publishable ephysatlas model directory.
 
 Replaces the long ``python -m spike_ephys.classifier.cli ...`` command line with a checked-in
 recipe: every hyperparameter lives in the CAPITAL block below, the script runs one
-``Predictor(...).fit()`` per entry of ``SEEDS``, and then assembles the per-seed outputs into a
-single release directory that ``ephysatlas.load_pretrained`` can open. One file, one run.
+``Predictor(...).fit()`` per seed, and then assembles the per-seed outputs into a single release
+directory that ``ephysatlas.load_pretrained`` can open. One file, one run.
 
-Each run gets its own output directory, ``SAVE_DIR/SEED<index>`` numbered by the seed's position
-in ``SEEDS`` (``SEED00``, ``SEED01``, ...), so repeated seeds never overwrite each other.
+The vintage, the features directory, the split and the output directory come from the command
+line (``--help``). The train/val/test split is **not** drawn here: it is read from the folder
+written by ``make_train_val_test_split.py``, which must be run first for the vintage.
+
+Each run gets its own output directory, ``<out-dir>/SEED<index>`` numbered by the seed's position
+in ``--seeds`` (``SEED00``, ``SEED01``, ...), so repeated seeds never overwrite each other.
 
 A fresh ``Predictor`` is built per seed on purpose: ``Predictor.__init__`` reads ``seed`` and
 ``save_dir`` at construction time and immediately ``mkdir``s the output directory, and bakes
@@ -18,12 +22,13 @@ table is re-read from disk once per seed.
 
 Outputs
 -------
-``SAVE_DIR/SEED<index>/`` -- one per training run:
+``<out-dir>/SEED<index>/`` -- one per training run:
     best_model.pt, feature_scaler.npz, ephysatlas_model.json, config.json,
     <mapping>_predictions_*.pqt, <mapping>_confusion_matrix_*.png,
     training_curves.png, training_history.npz
 
-``RELEASE_DIR/`` -- the publishable model, written by :func:`package_release`:
+``<out-dir>/ea-decoder-channel-transformer/`` -- the publishable model, written by
+:func:`package_release` (the folder name becomes the manifest's ``model_id``):
     ephysatlas_model.json   root manifest, ``model_class: "ProbeTransformer"``
     checksums.json          sha1 over everything above
     SEED00/, SEED01/, ...   best_model.pt + feature_scaler.npz per seed
@@ -33,10 +38,18 @@ so the root manifest describes them all and only the weights and scaler differ p
 ``predict(estimator="ensemble")`` averages every seed; ``estimator="global"`` uses SEED00 alone.
 
 Usage:
-    python scripts/train_and_package_probe_transformer.py
+    # 1. the split, once per vintage
+    python sources/training/make_train_val_test_split.py \\
+        --path_features ~/data/ephys-atlas/features/ea_active/2026_W39/agg_full \\
+        --out_dir sources/training/splits/2026_W39
+
+    # 2. train the seeds and package the release
+    python sources/training/train_probe_transformer.py \\
+        --vintage 2026_W39 --data-dir ~/data/ephys-atlas/features
 """
 
 # %% imports
+import argparse
 import json
 import logging
 import shutil
@@ -54,21 +67,20 @@ from ephysatlas.data import download_tables
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-# %% configuration -- edit here, nothing else
-DATA_ROOT = Path.home() / "ephys-atlas-data"
-# Root under which the feature tables live as <PROJECT>/<data_version>/agg_full. Downloaded
-# there on first use if absent, so nothing here points at one particular machine.
-FEATURES_ROOT = DATA_ROOT / "features"
+# %% configuration -- hyperparameters here; paths and vintage come from the command line
 PROJECT = "ea_active"
-SPLIT_DIR = DATA_ROOT / "splits"
-SAVE_DIR = DATA_ROOT / "outputs" / "probe_transformer"
-RELEASE_DIR = DATA_ROOT / "releases" / "ea-decoder-channel-transformer"
+# Committed split folders, one per vintage, as written by make_train_val_test_split.py.
+SPLITS_ROOT = Path(__file__).resolve().parent / "splits"
+# Name of the release folder inside --out-dir; package_release records it as the model_id, so it
+# matches the Hugging Face repo name.
+RELEASE_NAME = "ea-decoder-channel-transformer"
+SPLIT_FILES = ("train.txt", "val.txt", "test.txt")
 
 # The per-channel depth column the transformer uses as its positional signal. Recorded in the
 # manifest so inference reads the same column instead of assuming a name.
 POSITION_COLUMN = "axial_um"
 
-# One training run per seed; index in this list names the output subdirectory.
+# Default seeds (--seeds): one training run per seed; index in this list names the output subdirectory.
 SEEDS = [42, 43, 44, 45, 46]
 
 # Every key Predictor reads, except `seed`, `save_dir` and `features_dir`, which vary per run.
@@ -76,10 +88,10 @@ SEEDS = [42, 43, 44, 45, 46]
 # points train the identical model.
 HPARAMS = {
     # -- data and split ----------------------------------------------------
-    "data_version": "2026_W37",
+    "data_version": None,  # set from --vintage
     "mapping": "Cosmos",
-    "use_preset_split": True,  # train/val/test from SPLIT_DIR, not CV folds
-    "split_dir": str(SPLIT_DIR),
+    "use_preset_split": True,  # train/val/test from --split-dir, not CV folds
+    "split_dir": None,  # set from --split-dir
     "n_folds": 5,  # unused while use_preset_split is True
     "filter_data": False,
     "probe_geom": "NP1",
@@ -168,25 +180,54 @@ def resolve_features_dir(
     return download_tables(Path(features_root), label=vintage, project=project, one=one)
 
 
+def check_split_dir(split_dir: Path) -> None:
+    """Fail early unless ``split_dir`` holds the train/val/test files of a preset split.
+
+    ``Predictor.load_preset_split`` keeps only the probes listed in these files, so a missing or
+    wrong folder would not crash -- it would train on nothing, or on the wrong probes. The split
+    is produced by ``make_train_val_test_split.py``, which has to be run first for the vintage.
+
+    Args:
+        split_dir (Path): Folder expected to contain ``train.txt``, ``val.txt`` and ``test.txt``.
+
+    Raises:
+        FileNotFoundError: If any of the three files is missing, naming the command to run.
+    """
+    missing = [name for name in SPLIT_FILES if not Path(split_dir).joinpath(name).exists()]
+    if missing:
+        raise FileNotFoundError(
+            f"split files {missing} not found in {split_dir}. Create the split first with: "
+            f"python sources/training/make_train_val_test_split.py "
+            f"--path_features <data-dir>/{PROJECT}/<vintage>/agg_full --out_dir {split_dir}"
+        )
+
+
 # %% per-run hparams
-def hparams_for_seed(index: int, seed: int, features_dir: Path = None) -> dict:
+def hparams_for_seed(
+    index: int, seed: int, save_dir: Path, features_dir: Path = None, **overrides
+) -> dict:
     """Build the Predictor hparams for one run of the seed sweep.
 
     Args:
-        index (int): Position of the seed in ``SEEDS``; names the output subdirectory.
+        index (int): Position of the seed in the seed list; names the output subdirectory.
         seed (int): The random seed itself, passed through to Predictor.
+        save_dir (Path): Training output root (``--out-dir``); the run writes to
+            ``save_dir/SEED<index>``.
         features_dir (Path, optional): Resolved feature directory, from
             :func:`resolve_features_dir`. Predictor reads it with
             ``ephysatlas.data.read_features_from_disk``.
+        **overrides: ``HPARAMS`` entries to replace for this run, e.g. ``data_version``,
+            ``split_dir`` or ``nn_epochs`` from the command line.
 
     Returns:
-        dict: A copy of ``HPARAMS`` with ``seed``, ``save_dir`` (``SAVE_DIR/SEED<index>``,
-        zero-padded to two digits) and ``features_dir`` set.
+        dict: A copy of ``HPARAMS`` updated with ``overrides``, plus ``seed``, ``save_dir``
+        (``save_dir/SEED<index>``, zero-padded to two digits) and ``features_dir``.
     """
     return {
         **HPARAMS,
+        **overrides,
         "seed": seed,
-        "save_dir": str(SAVE_DIR / f"SEED{index:02d}"),
+        "save_dir": str(Path(save_dir) / f"SEED{index:02d}"),
         "features_dir": None if features_dir is None else str(features_dir),
     }
 
@@ -300,24 +341,83 @@ def package_release(save_dir: Path, release_dir: Path) -> Path:
     return release_dir
 
 
+# %% command line
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse the command line; ``--split-dir`` and ``--out-dir`` default from the vintage.
+
+    Args:
+        argv (list, optional): Arguments to parse instead of ``sys.argv`` (used by the tests).
+
+    Returns:
+        argparse.Namespace: With ``split_dir`` and ``out_dir`` always resolved to a Path.
+    """
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--vintage", required=True, help="feature vintage to train on, e.g. 2026_W39")
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        required=True,
+        help="features root: tables are read from (or downloaded to) "
+        "<data-dir>/<project>/<vintage>/agg_full",
+    )
+    parser.add_argument("--project", default=PROJECT, help=f"feature project (default {PROJECT})")
+    parser.add_argument(
+        "--split-dir",
+        type=Path,
+        default=None,
+        help="folder with train.txt/val.txt/test.txt from make_train_val_test_split.py "
+        "(default: sources/training/splits/<vintage>)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="where the SEED* runs and the release go "
+        "(default: <data-dir>/models/<vintage>_probe_transformer)",
+    )
+    parser.add_argument(
+        "--seeds", type=int, nargs="+", default=SEEDS, help=f"one run per seed (default {SEEDS})"
+    )
+    parser.add_argument(
+        "--epochs",
+        type=int,
+        default=None,
+        help=f"override nn_epochs (default {HPARAMS['nn_epochs']}); handy for a quick smoke test",
+    )
+    args = parser.parse_args(argv)
+    if args.split_dir is None:
+        args.split_dir = SPLITS_ROOT / args.vintage
+    if args.out_dir is None:
+        args.out_dir = args.data_dir / "models" / f"{args.vintage}_probe_transformer"
+    return args
+
+
 # %% run the sweep, then package
 if __name__ == "__main__":
     from spike_ephys.classifier.predictor import Predictor
 
-    features_dir = resolve_features_dir(
-        FEATURES_ROOT, PROJECT, HPARAMS["data_version"]
-    )
-    for index, seed in enumerate(SEEDS):
-        hparams = hparams_for_seed(index, seed, features_dir)
+    args = parse_args()
+    # Check the split before touching the features, so a missing split fails in seconds, not
+    # after a download.
+    check_split_dir(args.split_dir)
+    features_dir = resolve_features_dir(args.data_dir, args.project, args.vintage)
+
+    overrides = {"data_version": args.vintage, "split_dir": str(args.split_dir)}
+    if args.epochs is not None:
+        overrides["nn_epochs"] = args.epochs
+    for index, seed in enumerate(args.seeds):
+        hparams = hparams_for_seed(index, seed, args.out_dir, features_dir, **overrides)
         logger.info(
             "Run %d/%d: seed=%d -> %s",
             index + 1,
-            len(SEEDS),
+            len(args.seeds),
             seed,
             hparams["save_dir"],
         )
         # No try/except: a failing seed aborts the sweep with its real traceback rather than
         # silently leaving a gap in the ensemble.
         Predictor(hparams).fit()
-    logger.info("Finished %d run(s) under %s", len(SEEDS), SAVE_DIR)
-    package_release(SAVE_DIR, RELEASE_DIR)
+    logger.info("Finished %d run(s) under %s", len(args.seeds), args.out_dir)
+    package_release(args.out_dir, args.out_dir / RELEASE_NAME)

@@ -97,7 +97,7 @@ MODEL_CLASS_TASKS = {
     # loads the PT-GMM and scaler beside it.
     "MultimodalAutoencoder": TASK_UNIT_ENCODING,
     # The channel transformer writes its own manifest in
-    # scripts/train_and_package_probe_transformer.py rather than going through write_manifest, so
+    # sources/training/train_probe_transformer.py rather than going through write_manifest, so
     # this entry is for completeness and for anyone inferring the task from a model_class.
     "ProbeTransformer": TASK_CHANNEL_TRANSFORMER,
 }

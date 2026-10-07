@@ -1,4 +1,4 @@
-"""Tests for scripts/train_and_package_probe_transformer.py.
+"""Tests for sources/training/train_probe_transformer.py.
 
 Covers the two things in that script that are not training: the per-seed hparams, and
 ``package_release`` -- which turns a directory of finished training runs into a release that
@@ -18,10 +18,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-# scripts/ is not an installed package (no __init__.py), so load the module from its path.
-SCRIPT_PATH = (
-    Path(__file__).parents[2] / "scripts" / "train_and_package_probe_transformer.py"
-)
+# sources/training/ is not an installed package (no __init__.py), so load the module from its path.
+SCRIPT_PATH = Path(__file__).parents[1] / "training" / "train_probe_transformer.py"
 
 # Keys Predictor.__init__ reads with [...] rather than .get(), i.e. the ones whose absence is a
 # KeyError at construction time.
@@ -52,7 +50,7 @@ MODEL_CONFIG = {
 def script():
     """Import the training script as a module, by file path."""
     spec = importlib.util.spec_from_file_location(
-        "train_and_package_probe_transformer", SCRIPT_PATH
+        "train_probe_transformer", SCRIPT_PATH
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -137,27 +135,75 @@ def _features_frame() -> pd.DataFrame:
 
 
 def test_save_dir_is_seed_indexed_subdirectory(script):
-    """Each run gets its own SEED<index> subdir, so runs never overwrite."""
-    assert script.hparams_for_seed(0, 42)["save_dir"].endswith("SEED00")
-    assert script.hparams_for_seed(1, 43)["save_dir"].endswith("SEED01")
-    assert script.hparams_for_seed(0, 42)["save_dir"].startswith(str(script.SAVE_DIR))
+    """Each run gets its own SEED<index> subdir under the given save_dir, so runs never overwrite."""
+    save_dir = Path("/tmp/outputs")
+    assert script.hparams_for_seed(0, 42, save_dir)["save_dir"] == str(save_dir / "SEED00")
+    assert script.hparams_for_seed(1, 43, save_dir)["save_dir"] == str(save_dir / "SEED01")
 
 
 def test_seed_value_is_the_seed_not_the_index(script):
     """The directory is named by index; the seed passed to Predictor is the seed."""
-    assert script.hparams_for_seed(1, 43)["seed"] == 43
+    assert script.hparams_for_seed(1, 43, Path("/tmp/outputs"))["seed"] == 43
 
 
 def test_hparams_carry_every_key_predictor_requires(script):
     """Catch a missing key here rather than mid-run with a KeyError."""
-    hparams = script.hparams_for_seed(0, 42)
+    hparams = script.hparams_for_seed(0, 42, Path("/tmp/outputs"))
     missing = [key for key in REQUIRED_KEYS if key not in hparams]
     assert not missing, f"hparams missing keys Predictor requires: {missing}"
 
 
 def test_features_dir_is_passed_through_to_predictor(script):
     """Predictor reads the feature directory from hparams; nothing is hardcoded."""
-    assert script.hparams_for_seed(0, 42, Path("/tmp/feats"))["features_dir"] == "/tmp/feats"
+    hparams = script.hparams_for_seed(0, 42, Path("/tmp/outputs"), Path("/tmp/feats"))
+    assert hparams["features_dir"] == "/tmp/feats"
+
+
+def test_overrides_reach_predictor(script):
+    """The vintage, split and epoch count from the command line override the HPARAMS defaults."""
+    hparams = script.hparams_for_seed(
+        0, 42, Path("/tmp/outputs"), data_version="2026_W39", split_dir="/tmp/split", nn_epochs=2
+    )
+    assert hparams["data_version"] == "2026_W39"
+    assert hparams["split_dir"] == "/tmp/split"
+    assert hparams["nn_epochs"] == 2
+
+
+# -- command line -------------------------------------------------------------------------
+
+
+def test_cli_derives_split_and_output_dirs_from_the_vintage(script):
+    """Only --vintage and --data-dir are needed; the split and output folders follow from them."""
+    args = script.parse_args(["--vintage", "2026_W39", "--data-dir", "/tmp/features"])
+    assert args.split_dir == SCRIPT_PATH.parent / "splits" / "2026_W39"
+    assert args.out_dir == Path("/tmp/features") / "models" / "2026_W39_probe_transformer"
+    assert args.seeds == script.SEEDS
+    assert args.epochs is None  # keep the HPARAMS epoch count unless asked otherwise
+
+
+def test_cli_requires_vintage_and_data_dir(script):
+    """A run without a vintage or a features directory is ambiguous, so it is refused."""
+    with pytest.raises(SystemExit):
+        script.parse_args(["--vintage", "2026_W39"])
+    with pytest.raises(SystemExit):
+        script.parse_args(["--data-dir", "/tmp/features"])
+
+
+# -- split --------------------------------------------------------------------------------
+
+
+def test_check_split_dir_accepts_the_three_split_files(script, tmp_path):
+    """The folder make_train_val_test_split.py writes passes the check."""
+    for name in ("train", "val", "test"):
+        (tmp_path / f"{name}.txt").write_text("pid_a\npid_b\n")
+    script.check_split_dir(tmp_path)
+
+
+def test_check_split_dir_points_at_the_split_script_when_missing(script, tmp_path):
+    """Without the split, Predictor would silently drop every probe, so fail early and say why."""
+    (tmp_path / "train.txt").write_text("pid_a\npid_b\n")
+    with pytest.raises(FileNotFoundError, match="make_train_val_test_split.py"):
+        script.check_split_dir(tmp_path)
 
 
 # -- packaging ----------------------------------------------------------------------------
