@@ -45,7 +45,7 @@ GRID_PID = "dense_atlas_voxel"
 
 @dataclass
 class ExportConfig:
-    vintage: str = "2026_W39"
+    vintage: str = "2026_W41"
 
     # Released model: a Hugging Face repo id (at revision=vintage) or a local release directory.
     hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
