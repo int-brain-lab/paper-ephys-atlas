@@ -51,7 +51,7 @@ _logger = logging.getLogger("run_channel_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
-VINTAGE = "2026_W39"  # feature release to train on, and the Hub tag the model is published under
+VINTAGE = "2026_W41"  # feature release to train on, and the Hub tag the model is published under
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 

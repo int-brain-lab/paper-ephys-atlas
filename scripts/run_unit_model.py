@@ -1,10 +1,11 @@
 """Train and publish, or try out, the unit-level interpolation model.
 
 The unit-level model describes the spike-sorted units found at a brain position: a multimodal
-autoencoder embeds each unit's waveform, 3D autocorrelogram and spike-triggered population coupling
+autoencoder embeds each unit's waveform, 3D autocorrelogram and population coupling
 into a 60-D latent, a K=25 Gaussian mixture of putative cell types -- whose mixture weights depend
-on the molecular context at the position -- models those latents, and a k=20 nearest-neighbour
-projection onto training units maps latents back to waveform features. Its source code lives in
+on the molecular and cellular context at the position -- models those latents, and the training
+units of each component whose context is close to the position's (context-local exemplars) express
+the prediction in waveform features. Its source code lives in
 ``ibleatools`` (``ephysatlas.unit_level_encoder``); this script is the user-facing driver.
 
 Three modes:
@@ -60,8 +61,11 @@ _logger = logging.getLogger("run_unit_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W39"  # release tag; must match the channel-level model the unit model builds on
+VINTAGE = "2026_W41"  # release tag; must match the channel-level model the unit model builds on
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
+# Unit tables under DATA_DIR: the cells aggregates whose unit positions follow the alignments of
+# VINTAGE (scripts/refresh_alignments.py derives them from the previous release's aggregates).
+UNIT_PROJECT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
 DEVICE = None  # None: cuda if available, else cpu
 
@@ -78,6 +82,7 @@ def make_config(vintage: str, channel_model: str, device=None):
     cfg = Config(
         vintage=vintage,
         channel_model=str(channel_model),
+        project=UNIT_PROJECT,
         data_dir=data_dir,
         prepared_data_dir=data_dir.joinpath("unit_level_model_data", "prepared_data"),
         model_dir=results_dir.joinpath("training_runs", "unit_model", vintage),
