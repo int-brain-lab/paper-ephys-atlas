@@ -1,0 +1,127 @@
+"""The dataset counts quoted in the paper, for one feature release.
+
+Prints the values of the LaTeX macros of the main text (insertions, sessions, laboratories, regions,
+channels, units) and the split sizes, for the insertions the models use: the insertions of the
+release minus ``ephysatlas.fixtures.misaligned_pids``. Sessions and laboratories are read from Alyx
+(REST, one query per insertion, cached under DATA_DIR/alignment/). The unit counts need the prepared
+unit data of the release (``scripts/run_unit_model.py`` prepares it).
+
+Settings at the top; about a minute on the first run (Alyx queries), seconds afterwards.
+"""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
+
+# --- user-editable settings ---------------------------------------------------------------------
+VINTAGE = "2026_W41"
+PROJECT = "ea_active"
+CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"  # for split.json
+UNIT_PREPARED = None  # prepared unit data directory; None: the unit model's default for VINTAGE
+MIN_CHANNELS_PER_REGION = 100  # a region counts as covered with at least this many channels
+ALYX = "https://alyx.internationalbrainlab.org"
+# -------------------------------------------------------------------------------------------------
+
+
+def sessions_and_labs(pids: list[str]) -> pd.DataFrame:
+    """pid -> session (eid) and laboratory, from Alyx; cached between runs."""
+    cache = DATA_DIR / "alignment" / "insertion_sessions.pqt"
+    known = pd.read_parquet(cache) if cache.exists() else pd.DataFrame(columns=["pid", "eid", "lab"])
+    missing = sorted(set(pids) - set(known["pid"]))
+    if missing:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from one.api import ONE
+
+        one = ONE(base_url=ALYX)
+
+        def query(pid):
+            ins = one.alyx.rest("insertions", "list", id=pid, no_cache=True)[0]
+            return {"pid": pid, "eid": str(ins["session"]), "lab": ins["session_info"]["lab"]}
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rows = list(pool.map(query, missing))
+        known = pd.concat([known, pd.DataFrame(rows)], ignore_index=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        known.to_parquet(cache)
+    return known.set_index("pid").loc[pids]
+
+
+def sampled_voxels(xyz_m: np.ndarray) -> dict:
+    """Voxels of the release's 200 um context grid inside the brain, and those holding a channel
+    (channels at their own position, not mirrored; both hemispheres)."""
+    from ephysatlas.spatial_encoder.utils import AtlasPCAConfig, ContextAtlasManager
+
+    ctx = ContextAtlasManager(AtlasPCAConfig(), regenerate_context=False, output_dir=CHANNEL_RELEASE)
+    brain = np.any(ctx.cell_pca != 0, axis=0)  # [X, Z, Y]
+    ind = ctx.bc.xyz2i(xyz_m, mode="clip")
+    xi, yi, zi = (np.clip(np.round(ind[:, a] / 8).astype(int), 0, n - 1) for a, n in ((0, brain.shape[0]), (1, brain.shape[2]), (2, brain.shape[1])))
+    sampled = np.zeros_like(brain)
+    sampled[xi, zi, yi] = True
+    return {"brain_voxels_200um": int(brain.sum()), "sampled_brain_voxels_200um": int((sampled & brain).sum())}
+
+
+def main():
+    import ephysatlas.fixtures
+    from iblatlas.regions import BrainRegions
+
+    channels = pd.read_parquet(DATA_DIR / PROJECT / VINTAGE / "agg_full" / "channels.pqt")
+    all_pids = channels.index.get_level_values("pid").unique()
+    excluded = set(ephysatlas.fixtures.misaligned_pids)
+    pids = sorted(set(all_pids) - excluded)
+    channels = channels[channels.index.get_level_values("pid").isin(pids)]
+
+    br = BrainRegions()
+    beryl = br.id2acronym(br.remap(channels["atlas_id"].to_numpy(), source_map="Allen", target_map="Beryl"))
+    per_region = pd.Series(beryl).value_counts().drop(["root", "void"], errors="ignore")
+    ses = sessions_and_labs(pids)
+
+    out = {
+        "release": VINTAGE,
+        "insertions_in_release": int(len(all_pids)),
+        "excluded_misaligned": int(len(excluded & set(all_pids))),
+        "NInsertionCount": len(pids),
+        "NSessionCount": int(ses["eid"].nunique()),
+        "NLabCount": int(ses["lab"].nunique()),
+        "NChannelCount": int(len(channels)),
+        "NRegionCount": int((per_region >= MIN_CHANNELS_PER_REGION).sum()),
+    }
+
+    if (CHANNEL_RELEASE / "merfish_vol_pca.npy").exists():
+        out.update(sampled_voxels(channels[["x", "y", "z"]].to_numpy()))
+
+    split_file = CHANNEL_RELEASE / "split.json"
+    if split_file.exists():
+        split = json.loads(split_file.read_text())
+        test = set(split["test_pids"])
+        train_eids = set(ses.loc[[p for p in split["train_pids"] if p in ses.index], "eid"])
+        out["split"] = {k: len(split[k]) for k in ("train_pids", "validation_pids", "test_pids")}
+        out["test_channels"] = int(channels.index.get_level_values("pid").isin(test).sum())
+        out["test_insertions_sharing_a_session_with_training"] = int(
+            sum(ses.loc[p, "eid"] in train_eids for p in test if p in ses.index)
+        )
+
+    prepared = Path(UNIT_PREPARED) if UNIT_PREPARED else None
+    if prepared is None:
+        from ephysatlas.unit_level_encoder import Config
+
+        prepared = Path(Config(vintage=VINTAGE).prepared_data_dir)
+    if (prepared / "pids.npy").exists():
+        unit_pids = np.load(prepared / "pids.npy", allow_pickle=True).astype(str)
+        out["NUnitCount"] = int(len(unit_pids))
+        out["unit_insertions"] = int(len(np.unique(unit_pids)))
+        if split_file.exists():
+            for name, key in (("train", "train_pids"), ("validation", "validation_pids"), ("test", "test_pids")):
+                sel = np.isin(unit_pids, split[key])
+                out[f"units_{name}"] = [int(sel.sum()), int(len(np.unique(unit_pids[sel])))]
+    print(json.dumps(out, indent=1))
+    path = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{VINTAGE}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=1))
+    print(f"-> {path}")
+
+
+if __name__ == "__main__":
+    main()
