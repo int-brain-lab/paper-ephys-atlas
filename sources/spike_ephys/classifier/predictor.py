@@ -19,6 +19,7 @@ from iblutil.numerical import ismember
 import ephys_atlas.features
 import ephys_atlas.anatomy
 import ephys_atlas.data
+import ephysatlas.features
 from ephysatlas.data import read_features_from_disk
 from spike_ephys.config import LOCAL_DATA_PATH, FEATURE_LIST, BAD_INSERTION_LIST_PATH
 from spike_ephys.localizer.data_synthesis import SyntheticDataGenerator
@@ -241,10 +242,26 @@ class Predictor:
                 left_index=True,
             )
 
-        if self.add_target:
-            feature_list.append("micro-manipulator")
+        if "spike_width_secs" in df_features.columns:
+            # Recent denoised tables (e.g. 2026_W39) went through remap_waveform_shape_features
+            # and carry extra LF/CSD columns, so the old schema names 6 waveform columns that no
+            # longer exist. Take the names from the installed ephysatlas schema for those tables,
+            # minus the probe-layout columns: channel position is a separate model input.
+            x_list = [
+                c for c in ephysatlas.features.ModelDenoisedFeatures.to_schema().columns
+                if c not in ("channel", "axial_um", "lateral_um", "channel_labels")
+            ]
+            if self.add_target:
+                x_list += ephys_atlas.features.voltage_features_set(["micro-manipulator"])
+        else:
+            # Older vintages: the original schema-based list
+            if self.add_target:
+                feature_list.append("micro-manipulator")
+            x_list = ephys_atlas.features.voltage_features_set(feature_list)
 
-        x_list = sorted(ephys_atlas.features.voltage_features_set(feature_list))
+        # Channel outside the brain (channel_labels == 3, from read_features_from_disk), as the
+        # XGBoost region classifier uses it
+        x_list = sorted(set(x_list) | {"outside"})
 
         # Intersect with what the table actually holds: the feature schema evolves across
         # vintages, and df_features.loc[:, x_list] raises a KeyError on any column this vintage
@@ -306,7 +323,7 @@ class Predictor:
             df_features = df_features[finite]
 
         self.pids = df_features.index.get_level_values(0)
-        self.X = df_features.loc[:, x_list].values
+        self.X = df_features.loc[:, x_list].to_numpy(dtype=float)
         self.xyz_m = df_features.loc[:, ["x", "y", "z"]].values.copy()  # metres
         self.x_target_idx = x_list.index("x_target") if "x_target" in x_list else None
         self.allen_aids = self.ba.get_labels(
