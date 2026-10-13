@@ -329,6 +329,29 @@ front/back/edge camera poses, each feature/mode, and two transparent draw orders
 Their scientific hashes and masks are prepared now; native order-reversal,
 shared-WBOIT and depth/cutout comparisons are explicitly pending.
 
+Generate a reviewable CPU acceptance report around those same 72 cases:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m media.acceptance_report \
+  --bundle build/media/w39-allen-root/manifest.json \
+  --output build/media/my-acceptance-report
+```
+
+Open `report.md` for the two contact sheets and profile statuses. `report.json`
+contains all 72 cases, their shared slice reference IDs, scientific provenance,
+bundle/source hashes and image hashes. Twelve slice images are shared across
+the camera and draw-order cases; the CPU images do not render those inputs.
+The report verifies that each reference matches the case's exact slice and plane
+hashes. It rejects existing output directories and aborts without `report.json`
+if source, manifest or generated image bytes change during the run.
+
+The default `--profile cpu-reference` completes reference preparation with exit
+code 0 while native acceptance stays pending. `--profile shared-wboit` or
+`--profile plane-depth-cutout` writes the same CPU evidence with an explicit
+`pending-unsupported-profile` result and exits 2. These profiles perform no native
+capture or acceptance comparison. Use a new output destination for each run;
+`--dpi 50` provides smaller contact sheets for a quick check.
+
 Recording needs the component-enabled ibl-datoviz checkout, NumPy, jsonschema
 and Pillow in the configured environment. The workstation has a separate ignored
 `build/media/video-runtime` environment and `runtime-video-candidate.json` receipt;
