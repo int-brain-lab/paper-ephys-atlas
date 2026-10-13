@@ -132,19 +132,44 @@ columns left to right. Planes use voxel centers for AP and voxel edges for
 their extents. The full 50 µm annotation supports every AP section; sampled
 registered SVG assets are unnecessary here.
 
-The display envelope is a closed marching-cubes surface of that verified
-annotation's nonzero mask, with no smoothing or decimation. The native D070
-regional mesh remains a separately verified resource and supplies the shared
-world-to-display transform. The envelope does not replace its scientific
-geometry or alter any published anatomy pack.
+The default display envelope is the original smooth Allen root-997 surface,
+provided by `ibl-anatomy` as a hash-pinned companion asset. It contains 49,324
+vertices and 98,638 source triangles, with transformed source normals and no
+additional smoothing or decimation. It has six open boundary edges and is a
+display reference; scientific slices and masks remain annotation-based.
+The native D070 regional mesh remains a separately verified resource. The
+`ibl-datoviz.AtlasEnvelope` adapter gives the shell the same world-to-display
+transform as channels and planes, without changing regional geometry or identity.
+
+`--envelope annotation-boundary` explicitly selects the previous unsmoothed
+50 µm marching-cubes shell. It is an alternative for examining the sampled mask,
+not a fallback when the Allen reference is unavailable. Older prepared bundles
+retain their recorded surface; selecting another envelope requires preparation.
 
 ## Prepare a bundle
 
 Run from the paper repository with Python 3.11 or newer. Preparation needs
-NumPy, pandas, PyArrow and scikit-image; downloading additionally needs ONE.
+NumPy, pandas, PyArrow and the pinned `ibl-anatomy` envelope loader; the explicit
+annotation-boundary alternative additionally needs scikit-image. The
+`media-prepare` extra declares these dependencies. Downloading channel data
+additionally needs ONE.
 Use an existing scientific environment, or an isolated environment under
 ignored `build/`. Do not alter shared environments or install system packages.
-The existing paper `.venv` satisfies preparation dependencies on this workstation.
+The existing paper scientific environment supplies the data dependencies on
+this workstation; the new envelope loader must also be available through the
+pinned dependency or an explicit source environment.
+
+Prepare the shared reference envelope explicitly in an environment with the
+new `ibl-anatomy` loader:
+
+```python
+from ibl_anatomy import materialize_surface_asset
+materialize_surface_asset("build/media/allen-root")
+```
+
+This downloads and checks the pinned Allen OBJ. Supply `source_path=` to use an
+existing local copy. Numeric bytes stay outside Git. Missing or changed bytes
+fail explicitly; there is no runtime download.
 
 Supply the website checkout with the pinned release artifacts, the complete
 50 µm anatomy pack, and a native D070 mesh pack explicitly:
@@ -155,12 +180,15 @@ PYTHONPATH=sources .venv/bin/python -m media.prepare \
   --channel-source build/media/source \
   --anatomy-pack /path/to/complete-50um-anatomy-pack \
   --mesh-pack /path/to/native-d070-pack \
+  --envelope-source build/media/allen-root \
   --output build/media/w39 \
   --download-source
 ```
 
 Omit `--download-source` when the two checksummed parquets are present. This
-command reads the website and anatomy repositories without modifying them.
+command reads the website and prepared anatomy inputs without modifying them.
+For the diagnostic voxel shell, replace `--envelope-source ...` with
+`--envelope annotation-boundary` and write to a separate output directory.
 Numeric arrays, source bytes and the bundle manifest belong in ignored `build/`.
 The manifest records input hashes, preparation code hashes, scientific and
 presentation policies, unit overlay and dependency versions. Runtime needs no

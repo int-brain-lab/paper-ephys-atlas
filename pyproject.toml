@@ -16,6 +16,14 @@ dependencies = [
 	"ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git",
 ]
 
+[project.optional-dependencies]
+media-prepare = [
+    "ibl-anatomy @ git+https://github.com/int-brain-lab/ibl-anatomy.git@0bd6a63c7c46d4ef0fdd710934e059135b342d7b",
+    "pandas",
+    "pyarrow",
+    "scikit-image",
+]
+
 [project.urls]
 Homepage = "https://github.com/int-brain-lab/paper-ephys-atlas"
 Issues = "https://github.com/int-brain-lab/paper-ephys-atlas/issues"

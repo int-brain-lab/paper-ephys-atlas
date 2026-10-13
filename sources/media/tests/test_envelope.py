@@ -4,6 +4,30 @@ import numpy as np
 import pytest
 
 from media.envelope import brain_envelope
+from media.prepare import prepare_envelope
+
+
+def test_default_requires_reference_source_without_voxel_fallback():
+    with pytest.raises(ValueError, match="requires --envelope-source"):
+        prepare_envelope(np.ones((2, 2, 2)), np.eye(4))
+
+
+def test_voxel_envelope_requires_explicit_selection():
+    pytest.importorskip("skimage.measure")
+    mask, affine = np.ones((2, 2, 2)), np.eye(4)
+    arrays, metadata = prepare_envelope(mask, affine, variant="annotation-boundary")
+    assert metadata["variant"] == "annotation-boundary"
+    assert metadata["reference_space_id"] == "allen-ccf-2017"
+    assert len(arrays[2]) > 0
+    with pytest.raises(ValueError, match="only to source-native"):
+        prepare_envelope(
+            mask, affine, variant="annotation-boundary", source="unneeded.obj"
+        )
+
+
+def test_unknown_surface_policy_fails():
+    with pytest.raises(ValueError, match="unsupported"):
+        prepare_envelope(np.ones((2, 2, 2)), np.eye(4), variant="smoothed")
 
 
 def test_envelope_closes_at_grid_edge_and_transforms_axes():

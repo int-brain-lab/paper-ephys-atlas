@@ -3,6 +3,40 @@
 **Current status:** post-reboot GPU validation and fixes are complete below.
 The pre-reboot sections are retained as historical evidence.
 
+## Shared Allen envelope default — October 13 2026
+
+Preparation now defaults to the original smooth Allen root-997 reference
+surface from `ibl-anatomy`; the renderer uses `ibl-datoviz.AtlasEnvelope` to
+share D070's exact world-to-display transform. Root geometry and its source
+normals are hash-verified, with no additional smoothing, decimation or repairs.
+The default contains 49,324 vertices and 98,638 triangles. Its six open edges
+are recorded by the shared lock; scientific masks still use the annotation.
+
+`--envelope-source` supplies the verified local OBJ or materialized surface
+directory. Missing/changed source fails explicitly. The former 50 µm shell is
+available only through `--envelope annotation-boundary`. Existing prepared
+bundles retain their recorded geometry and can still be loaded explicitly.
+
+The local default runtime now points at the newly prepared
+`build/media/w39-allen-root/manifest.json`; the original voxel bundle remains
+at `build/media/w39/manifest.json`. Its previous runtime is preserved as
+`build/media/runtime-annotation-boundary.json`. Normal interactive review uses
+the same `just media-features` and `just media-sweep` commands. To compare the
+previous shell explicitly:
+
+```sh
+just media-sweep --config build/media/runtime-annotation-boundary.json
+```
+
+Only `brain_positions_um`, `brain_normals` and `brain_indices` changed between
+bundles. Every scientific array, range and regional mesh identity is identical.
+Native captures in `build/media/surface-review/default-{features,sweep}.png`
+were inspected; both apps render the smooth envelope without render errors.
+The scientific media suite passes 54 tests, zero skips; Ruff and whitespace
+checks pass. Shared anatomy passes 136 tests and package builds, including real
+root-source checks; the native adapter suite passes 274 tests, zero skips.
+The exact validation assets remain ignored local evidence.
+
 The pre-reboot implementation is on `feature/datoviz-media`. All code changes
 are confined to this repository. Datoviz, ibl-datoviz, ibl-anatomy, iblatlas,
 ibleatools, ibl-media and the concurrently edited website are unchanged by this

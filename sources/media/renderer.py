@@ -163,7 +163,7 @@ class MediaRenderer:
         self._last_camera = (state.camera_eye, state.camera_up)
 
     def _prepare(self):
-        from ibl_datoviz.atlas import AtlasMesh
+        from ibl_datoviz import AtlasEnvelope, AtlasMesh
 
         dvz = self.dvz
         self.mesh = AtlasMesh.from_pack(self.controller.data.mesh_path)
@@ -178,9 +178,17 @@ class MediaRenderer:
         self.brain = self._required(dvz.dvz_mesh(self.scene, 0), "brain mesh")
         shell_positions = getattr(self.controller.data, "brain_positions_um", None)
         if shell_positions is not None:
-            self.brain_positions = self.mesh.normalize_points(shell_positions)
-            normals = self.controller.data.brain_normals
-            indices = self.controller.data.brain_indices
+            metadata = self.controller.data.provenance.get("brain_envelope", {})
+            self.envelope = AtlasEnvelope.from_world_arrays(
+                shell_positions,
+                self.controller.data.brain_normals,
+                self.controller.data.brain_indices,
+                self.mesh,
+                reference_space=metadata.get("reference_space_id", "allen-ccf-2017"),
+                variant=metadata.get("variant", "annotation-boundary"),
+            )
+            self.brain_positions = self.envelope.positions
+            normals, indices = self.envelope.normals, self.envelope.indices
         else:
             # Legacy prepared bundles can still use the regional mesh pack.
             self.brain_positions = self.mesh.positions

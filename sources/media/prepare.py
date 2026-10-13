@@ -242,6 +242,53 @@ def palette_from_web(web_root):
     ).copy(), sha256(path)
 
 
+def prepare_envelope(
+    annotation, anatomy_affine, *, variant="source-native", source=None
+):
+    """Select the shared Allen display default or an explicit voxel diagnostic."""
+    if variant == "source-native":
+        if source is None:
+            raise ValueError(
+                "source-native envelope requires --envelope-source; prepare the shared Allen asset first"
+            )
+        from dataclasses import asdict
+        from ibl_anatomy import load_surface_asset
+
+        surface = load_surface_asset(source)
+        if surface.asset.reference_space_id != "allen-ccf-2017":
+            raise ValueError("envelope reference space differs from the media atlas")
+        return (
+            (surface.positions_um, surface.normals, surface.indices),
+            {
+                "variant": variant,
+                "reference_space_id": surface.asset.reference_space_id,
+                "asset": asdict(surface.asset),
+                "purpose": "Allen reference display envelope; scientific masks remain annotation-based",
+            },
+        )
+    if variant != "annotation-boundary":
+        raise ValueError("unsupported envelope variant")
+    if source is not None:
+        raise ValueError("--envelope-source applies only to source-native envelopes")
+    from .envelope import brain_envelope
+    import skimage
+
+    return (
+        brain_envelope(annotation, anatomy_affine),
+        {
+            "variant": variant,
+            "reference_space_id": "allen-ccf-2017",
+            "source": "verified annotation source indices != 0",
+            "algorithm": "skimage.measure.marching_cubes, level 0.5, one-voxel exterior padding",
+            "skimage_version": skimage.__version__,
+            "smoothing": False,
+            "decimation": False,
+            "resolution_um": 50,
+            "purpose": "explicit annotation-boundary diagnostic envelope",
+        },
+    )
+
+
 def prepare(args):
     roots, manifests = release_roots(args.web_root)
     source = source_manifest(roots["channels"], manifests["channels"])
@@ -286,21 +333,13 @@ def prepare(args):
         provenance,
         Path(args.mesh_pack),
     )
-    from .envelope import brain_envelope
-    import skimage
-
-    data.brain_positions_um, data.brain_normals, data.brain_indices = brain_envelope(
-        annotation, anatomy_affine
+    shell, provenance["brain_envelope"] = prepare_envelope(
+        annotation,
+        anatomy_affine,
+        variant=args.envelope,
+        source=args.envelope_source,
     )
-    provenance["brain_envelope"] = {
-        "source": "verified annotation source indices != 0",
-        "algorithm": "skimage.measure.marching_cubes, level 0.5, one-voxel exterior padding",
-        "skimage_version": skimage.__version__,
-        "smoothing": False,
-        "decimation": False,
-        "resolution_um": 50,
-        "purpose": "display envelope; native regional mesh remains separate",
-    }
+    data.brain_positions_um, data.brain_normals, data.brain_indices = shell
     provenance["unit_overlay"] = {
         "rms_lf": "dB rel. V",
         "rms_ap": "dB rel. V",
@@ -317,7 +356,11 @@ def prepare(args):
         "numpy": np.__version__,
         "pandas": version("pandas"),
         "pyarrow": version("pyarrow"),
-        "scikit_image": skimage.__version__,
+        **(
+            {"scikit_image": version("scikit-image")}
+            if args.envelope == "annotation-boundary"
+            else {}
+        ),
     }
     provenance["preparation_code_sha256"] = {
         name: sha256(Path(__file__).with_name(name))
@@ -330,6 +373,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("web-root", "channel-source", "anatomy-pack", "mesh-pack", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument(
+        "--envelope",
+        choices=("source-native", "annotation-boundary"),
+        default="source-native",
+        help="Allen reference display default, or an explicit voxel boundary",
+    )
+    parser.add_argument(
+        "--envelope-source",
+        type=Path,
+        help="Verified Allen root OBJ or materialized surface directory (offline)",
+    )
     parser.add_argument(
         "--download-source",
         action="store_true",
