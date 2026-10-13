@@ -5,6 +5,19 @@ case preparation and preview recording/export are implemented. Final scientific,
 design and mixed-transparency/depth acceptance remain pending. Older validation
 and planning sections are retained as historical evidence.
 
+## Active cross-repository work
+
+Continue paper production tooling on `feature/datoviz-media` and all package
+work on ibl-datoviz's single `feature/datoviz-v04` branch. Older package branch
+names below identify historical batches; those branches have been consolidated.
+Region/hemisphere appearance, multiple independent insertions and volume-free
+navigation are implemented in the package. They are optional for these videos.
+
+The current follow-up prepares reproducible restored-feature examples, an
+acceptance-report runner and an isolated installed-wheel CPU check. Shared
+mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
+gates. Video presentation and final scientific review remain deferred.
+
 ## Implemented video production batch — October 13 2026
 
 Paper branch: `feature/datoviz-media`. Package branch: `feature/video-components`
