@@ -177,3 +177,14 @@ def test_play_after_idle_starts_without_advancing_through_idle_interval():
     renderer._clock_time = None
     assert renderer._frame_delta(3600) == 0
     assert renderer._frame_delta(3600.1) == pytest.approx(0.1)
+
+
+def test_release_invalidates_style_caches_before_another_scene():
+    renderer = MediaRenderer(None)
+    renderer._last_point_size = 2
+    renderer._last_brain_opacity = 0.08
+    renderer._last_plane_opacity = 0.65
+    renderer._release_resources()
+    assert renderer._last_point_size is None
+    assert renderer._last_brain_opacity is None
+    assert renderer._last_plane_opacity is None

@@ -66,6 +66,8 @@ class MediaRenderer:
         )
         self._clock_time = None
         self._last_camera = None
+        self._components = []
+        self._component_receipt = {}
         from .presets import load_presets
 
         self._visual_presets = load_presets()
@@ -114,20 +116,21 @@ class MediaRenderer:
         return panel
 
     def _image(self, panel, positions, pixels, *, spatial):
-        dvz = self.dvz
-        visual = self._required(dvz.dvz_image(self.scene, 0), "image")
-        self._data(visual, "position", positions)
-        self._data(visual, "texcoords", UV)
-        field = dvz.dvz_sampled_field_from_array(self.scene, pixels)
-        self._check(dvz.dvz_visual_set_field(visual, b"field", field), "image field")
-        # The pinned image shader has no WBOIT accumulation variant. Requesting
-        # it succeeds at setup but prevents the native frame from being emitted.
-        self._check(
-            dvz.dvz_visual_set_alpha_mode(visual, dvz.DVZ_ALPHA_BLENDED),
-            "image alpha",
+        from ibl_datoviz import SampledPlane, SampledPlaneVisual
+
+        # XYZ placement does not confer depth behavior on the image family.
+        # Explicit overlay is a preview policy until the 3D plane profile lands.
+        layer = SampledPlaneVisual(
+            self.dvz,
+            self.scene,
+            panel,
+            SampledPlane.from_arrays(positions, pixels),
+            transform=self.mesh.normalize_points if spatial else None,
+            alpha_mode="blended",
+            depth_policy="overlay",
         )
-        self._check(dvz.dvz_visual_set_depth_test(visual, spatial), "image depth")
-        return self._add(panel, visual), field
+        self._components.append(layer)
+        return layer
 
     def _fit_slice(self, positions):
         # Native fitting uses the current plot rectangle after decorations and
@@ -163,7 +166,14 @@ class MediaRenderer:
         self._last_camera = (state.camera_eye, state.camera_up)
 
     def _prepare(self):
-        from ibl_datoviz import AtlasEnvelope, AtlasMesh
+        from dataclasses import asdict
+
+        from ibl_datoviz import (
+            AtlasEnvelope,
+            AtlasMesh,
+            PointCollection,
+            PointCollectionVisual,
+        )
 
         dvz = self.dvz
         self.mesh = AtlasMesh.from_pack(self.controller.data.mesh_path)
@@ -202,38 +212,40 @@ class MediaRenderer:
         )
         self._check(dvz.dvz_visual_set_depth_test(self.brain, True), "mesh depth")
         self._add(self.left, self.brain)
-        self.points = self._required(dvz.dvz_point(self.scene, 0), "channel points")
-        self._data(
-            self.points,
-            "position",
-            self.mesh.normalize_points(self.controller.data.positions_um),
-        )
-        style = dvz.dvz_point_style_desc()
-        style.aspect, style.stroke_width_px = dvz.DVZ_SHAPE_ASPECT_FILLED, 0
-        self._check(
-            dvz.dvz_point_set_style(self.points, ctypes.byref(style)), "point style"
-        )
-        self._check(
-            # The pinned point shader writes a single color attachment, not the
-            # two WBOIT accumulation outputs. Blending retains proximity alpha.
-            dvz.dvz_visual_set_alpha_mode(self.points, dvz.DVZ_ALPHA_BLENDED),
-            "point transparency",
-        )
-        self._check(dvz.dvz_visual_set_depth_test(self.points, True), "point depth")
-        self._add(self.left, self.points)
         frame = self.controller.frame()
-        self.plane, self.plane_field = self._image(
+        self.point_layer = PointCollectionVisual(
+            dvz,
+            self.scene,
             self.left,
-            self.mesh.normalize_points(frame.plane_corners_um),
+            PointCollection.from_arrays(
+                self.controller.data.positions_um,
+                frame.channel_colors,
+                sizes_px=self.controller.state.point_size_px,
+            ),
+            transform=self.mesh.normalize_points,
+            alpha_mode="blended",
+            depth_test=True,
+        )
+        self._components.append(self.point_layer)
+        self.points = self.point_layer.visual
+        self.plane_layer = self._image(
+            self.left,
+            frame.plane_corners_um,
             with_opacity(frame.slice_rgba, self.controller.state.plane_opacity),
             spatial=True,
         )
         if sweep:
             positions = slice_quad(frame.plane_corners_um)
             self._fit_slice(positions)
-            self.slice_image, self.slice_field = self._image(
+            self.slice_layer = self._image(
                 self.right, positions, frame.slice_rgba, spatial=False
             )
+        self._component_receipt = {
+            "brain": {"alpha_mode": "wboit"},
+            "points": asdict(self.point_layer.capabilities) | {"alpha_mode": "blended"},
+            "plane": asdict(self.plane_layer.capabilities)
+            | {"depth_policy": "overlay"},
+        }
         self._make_scale(frame)
         self.update()
         return figure
@@ -274,13 +286,9 @@ class MediaRenderer:
         frame = self.controller.frame()
         previous = self._last_frame
         if previous is None or previous.channel_colors is not frame.channel_colors:
-            self._data(self.points, "color", frame.channel_colors)
+            self.point_layer.update_colors(frame.channel_colors)
         if state.point_size_px != self._last_point_size:
-            self._data(
-                self.points,
-                "diameter_px",
-                np.full(len(frame.channel_colors), state.point_size_px, np.float32),
-            )
+            self.point_layer.update_sizes(state.point_size_px)
         if state.brain_opacity != self._last_brain_opacity:
             colors = np.tile(
                 np.array([170, 184, 196, round(255 * state.brain_opacity)], np.uint8),
@@ -288,18 +296,22 @@ class MediaRenderer:
             )
             self._data(self.brain, "color", colors)
         changed = previous is None or previous.slice_rgba is not frame.slice_rgba
-        if changed or state.plane_opacity != self._last_plane_opacity:
-            dvz.dvz_sampled_field_update_from_array(
-                self.plane_field, with_opacity(frame.slice_rgba, state.plane_opacity)
-            )
-        if previous is None or previous.ap_um != frame.ap_um:
-            self._data(
-                self.plane,
-                "position",
-                self.mesh.normalize_points(frame.plane_corners_um),
+        if (
+            changed
+            or state.plane_opacity != self._last_plane_opacity
+            or previous is None
+            or previous.ap_um != frame.ap_um
+        ):
+            from ibl_datoviz import SampledPlane
+
+            self.plane_layer.replace(
+                SampledPlane.from_arrays(
+                    frame.plane_corners_um,
+                    with_opacity(frame.slice_rgba, state.plane_opacity),
+                )
             )
         if self.right and changed:
-            dvz.dvz_sampled_field_update_from_array(self.slice_field, frame.slice_rgba)
+            self.slice_layer.update_pixels(frame.slice_rgba)
         if previous is None or previous.feature != frame.feature:
             self._check(
                 dvz.dvz_scale_set_domain(self.scale, *frame.color_range), "scale domain"
@@ -416,6 +428,66 @@ class MediaRenderer:
         self._callbacks.append(guarded)
         return guarded
 
+    def capture_frames(self, timeline):
+        """Synchronously render requested states in one offscreen preview scene.
+
+        No GUI, event callbacks or arcball deltas participate. Owner-thread
+        updates precede render_once; readback waits for rendered GPU pixels.
+        Transparency/depth limitations remain those of the configured backend.
+        """
+        from dataclasses import asdict
+
+        import datoviz as dvz
+
+        if self.scene or self.app:
+            raise RuntimeError("renderer already has an active scene")
+        self.dvz = dvz
+        try:
+            self.controller.set_state(**asdict(timeline.state_at_frame(0)))
+            figure = self._prepare()
+            self.app = self._required(dvz.dvz_app(self.scene), "app")
+            self.view = self._required(
+                dvz.dvz_view_offscreen(self.app, figure, self.width, self.height),
+                "offscreen view",
+            )
+            for index in range(timeline.frame_count):
+                self.controller.set_state(**asdict(timeline.state_at_frame(index)))
+                self.update()
+                dvz.dvz_view_request_frame(self.view)
+                self._check(dvz.dvz_view_render_once(self.view), "offscreen render")
+                rgba = np.array(dvz.dvz_view_capture_rgba(self.view), copy=True)
+                if rgba.shape != (self.height, self.width, 4) or rgba.dtype != np.uint8:
+                    raise RuntimeError("unexpected capture dimensions or dtype")
+                if np.all(rgba[..., :3] == 255):
+                    raise RuntimeError("offscreen capture is blank")
+                yield index, rgba
+        finally:
+            self._release_resources()
+
+    def component_capabilities(self):
+        """Report current preview limits explicitly in recording receipts."""
+        return self._component_receipt
+
+    def _release_resources(self):
+        try:
+            for component in reversed(self._components):
+                component.close()
+        finally:
+            self._components.clear()
+            if self.app:
+                self.dvz.dvz_app_destroy(self.app)
+                self.app = self.view = None
+            if self.scene:
+                self.dvz.dvz_scene_destroy(self.scene)
+                self.scene = None
+            self._callbacks.clear()
+            self._arrays.clear()
+            self.arcball = None
+            self._last_frame = self._last_camera = None
+            self._last_point_size = self._last_brain_opacity = (
+                self._last_plane_opacity
+            ) = None
+
     def run(self, frames=0, snapshot=None, controls=True):
         """Create one persistent native scene and release it after the window closes."""
         import datoviz as dvz
@@ -497,11 +569,4 @@ class MediaRenderer:
                     dvz.dvz_view_set_frame_callback(self.view, None, None)
                 if gui_set:
                     dvz.dvz_view_set_gui_callback(self.view, None, None)
-            if self.app:
-                dvz.dvz_app_destroy(self.app)
-                self.app = self.view = None
-            if self.scene:
-                dvz.dvz_scene_destroy(self.scene)
-                self.scene = None
-            self._callbacks.clear()
-            self._arrays.clear()
+            self._release_resources()
