@@ -1,0 +1,143 @@
+# Ephys Atlas paper videos
+
+**Status:** provisional production specification, October 13 2026. These are
+development defaults for deterministic implementation and review. They do not
+set final editorial, codec, color-management or publication settings. The current
+W39 bundle is for development; select and freeze the final paper snapshot before
+production.
+
+The videos use the white-background native scenes described in `README.md`.
+Keep the recorded image free of application controls, cursor and desktop chrome.
+GUI controls remain available during interactive review, outside the capture.
+
+## Shared development defaults
+
+- Frame rate: **30 fps**.
+- Frame size: **1280 × 720** pixels, landscape.
+- Shot duration: **18 seconds** at 30 fps: `N = duration × fps = 540` frames,
+  indexed `0…539`. Frame timestamp is `t = frame_index / fps`; the last sample
+  is at `17.9667 s`, and 540 encoded frames give an 18-second stream. These are
+  timeline defaults, not a final delivery profile.
+- Use deterministic state derived from integer frame index. Capture must wait
+  until the requested scientific state and camera pose are present in that
+  frame. A final-frame snapshot alone does not establish recording correctness.
+- Use a clean, white composition with unobstructed anatomy, channels, sampled
+  planes, colorbars and captions. Keep camera and data motion smooth; use direct
+  cuts between the two videos unless editing review selects another transition.
+
+The current named presets (`balanced`, `channels-first`, `slice-first`) are
+starting appearance variants, not accepted production looks. Review the live
+GPU captures for transparency, label legibility and framing before choosing
+camera and opacity values. Preserve the physical aspect ratio of the sweep's
+right-hand slice. Do not change scientific inputs, palette or scalar ranges to
+make a shot look more dramatic.
+
+## Video 1: regional channel features
+
+Show the bilateral channel point cloud and the regional feature plane at a
+fixed **AP = −1200 µm**. Hold the camera target and distance fixed while making
+one full **360° orbit over 18 seconds**. The angle is `360° × i / 540` for frame
+index `i`; frame 539 is at 359⅓°, omitting a duplicate closing pose. Playback
+returns to the starting orientation across the loop boundary. Orbit direction
+and starting angle are provisional and should be chosen from the reviewed camera
+poses.
+
+Cycle three features in this order, holding each for six seconds:
+
+| Timeline | Frames at 30 fps | Feature label |
+| --- | ---: | --- |
+| 0–6 s | 0–179 | LF RMS |
+| 6–12 s | 180–359 | AP RMS |
+| 12–18 s | 360–539 | Spike amplitude |
+
+Feature changes occur at frame 180 (6 s) and frame 360 (12 s). Each feature
+holds for exactly 180 frames. Frame 539 is the final encoded sample at 17.9667 s.
+
+Suggested on-screen identifiers: feature name, AP position, colorbar with
+units, and a concise note that regional values are pooled bilateral regional
+means displayed on both hemispheres. The plane colors represent regional
+summaries, while point colors represent actual channel values. Do not describe
+the regional plane as a local average of points near the plane.
+
+## Video 2: linked channel and predicted LF RMS sweep
+
+Show the 3D channel cloud with the sampled LF RMS prediction slice in a second
+panel. Keep the camera stationary for the complete 18-second shot. Move one AP
+coordinate anterior-to-posterior over the full AP bounds of the prepared bundle.
+The same snapped AP coordinate must control the plane, prediction slice,
+proximity fading and position readout on every frame.
+
+For 540 frames, let `i` be the frame index. Before voxel snapping, calculate
+`AP(i) = AP_max − (AP_max − AP_min) × i / 539`. AP increases anteriorly, so
+frame 0 is the anterior bound (`AP_max`) and frame 539 is the posterior bound
+(`AP_min`), including both physical endpoints. All intermediate requested
+values are evenly spaced in time; use the controller's documented voxel-center
+snap for the actual displayed AP. Bounds come from the selected bundle, not
+hard-coded W39 values. Report the actual snapped coordinate in the readout.
+
+Suggested identifiers: “LF RMS”, “predicted LF RMS” on the prediction panel,
+the current AP coordinate, a shared-range colorbar with units, and a note that
+channel-point alpha encodes distance from the current AP plane. The prediction
+is a learned spatial prediction, not a smoothed rendering of the displayed
+channels. Zero-valued W39 outside-brain sentinels, nonfinite values and invalid
+regions are transparent; confirm these policies against the final snapshot.
+
+## Scientific definitions and caption drafts
+
+Use these definitions when preparing captions, then confirm exact wording and
+release references against the manuscript and final immutable data snapshot:
+
+- “Regional feature values are arithmetic means of pooled bilateral channel
+  observations; each regional mean is shown on both anatomical hemispheres.”
+- “Channel points show individual channel values.” For the sweep, point
+  opacity fades with Gaussian distance from the current AP plane. This alpha
+  encodes proximity, not uncertainty or measurement confidence.
+- “The LF RMS slice shows a learned spatial prediction.” Do not imply that the
+  volume is interpolated from or smoothed over the visible points.
+- RMS values are in dB relative to volts. Spike amplitude retains signed source
+  values. The current W39 release descriptor lacks amplitude units; the local
+  `V` overlay follows a pinned waveform definition and still needs scientific
+  review. Keep the amplitude unit overlay out of final publication until that
+  review is complete. If approved, review whether an on-screen µV conversion is
+  preferable; any conversion must preserve signed values and be stated clearly.
+- Color ranges are fixed per feature from the published channel population's
+  5th and 95th percentiles, and remain fixed while the camera or AP position
+  moves. Predicted slices use those same ranges. Values clamp only for color
+  presentation; source values are unchanged. Verify the final snapshot's
+  ranges and palette provenance before rendering.
+
+## Acceptance frames and gates
+
+Review rendered frames at least at the following indices, plus the complete
+motion at normal playback speed:
+
+- Video 1: frames 0, 179, 180, 359, 360 and 539. Check feature boundaries,
+  near-complete orbit motion, loop closure across playback, label and unit
+  changes, channel visibility and plane readability from front, back and
+  edge-on views.
+- Video 2: frames 0, 1, 269, 270, 271, 538 and 539. Check anterior and
+  posterior bounds, monotonic anterior-to-posterior travel, interior sampling,
+  voxel snapping, synchronized panels, proximity fading, transparent holes and
+  stationary camera.
+- For both: inspect representative transparency overlap, white-background
+  color contrast, colorbar ticks/units, crop, panel alignment, legible captions
+  and absence of controls, cursor or desktop chrome. Compare data colors and
+  ranges to the CPU gallery references where positions match.
+
+Before a production export is accepted, require: a final immutable snapshot and
+verified provenance; scientific caption and amplitude-unit review; accepted
+camera/appearance design; deterministic integer-frame timelines; a capture
+barrier proving each frame contains its requested state; and export checks for
+frame count, duration, dimensions, frame rate, color and playback. Record the
+snapshot identity, code/environment receipts, timeline settings and output
+hashes alongside the export. Review the encoded video itself, not only still
+frames. Final codec, pixel format, color profile, bitrate, transitions and
+delivery container remain to be selected with editorial review.
+
+## Scope
+
+The required shots use the reference envelope, arbitrary channel points,
+sampled plane and deterministic capture. Independent 3D region highlights,
+hemisphere cutaways, insertion trajectories, direct item picking, volume
+rendering and notebook integration are optional additions. They are not
+prerequisites for either storyboard above.
