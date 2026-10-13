@@ -1,11 +1,84 @@
 # Ephys Atlas media implementation handoff
 
-**Current status:** post-reboot GPU validation and fixes are complete below.
-The pre-reboot sections are retained as historical evidence.
+**Current status:** deterministic timelines, shared IBL components, scientific
+case preparation and preview recording/export are implemented. Final scientific,
+design and mixed-transparency/depth acceptance remain pending. Older validation
+and planning sections are retained as historical evidence.
+
+## Implemented video production batch — October 13 2026
+
+Paper branch: `feature/datoviz-media`. Package branch: `feature/video-components`
+in ibl-datoviz, based on its reference-envelope work. The new components and
+production code are committed in focused steps; unrelated untracked data/scripts
+and package files are untouched. No website, anatomy, iblatlas, ibleatools or
+Datoviz source/build/pin was changed by this batch.
+
+Implemented:
+
+- `VIDEO_SPEC.md`: provisional shots, timings, captions and scientific decisions.
+- `timeline.py`: direct integer-frame scientific state and absolute camera poses.
+  Both defaults contain 540 frames at 30 fps (18 seconds); feature holds contain
+  180 frames, and the sweep includes both AP volume endpoints.
+- ibl-datoviz `PointCollection` / `SampledPlane` and their caller-owned native
+  adapters: explicit RGBA/scalar colors, retained updates, empty/restore,
+  visibility, texture resize, rollback and cleanup. Existing ProbeSites semantics
+  remain independent. Unsupported point WBOIT or true plane depth is rejected.
+- `acceptance.py`: 72 CPU-prepared real-data cases spanning feature/mode, AP,
+  front/back/edge camera and transparent draw order. Scientific hashes and mask
+  counts are ready; native mixed-profile comparisons remain pending.
+- `recording.py`: one persistent GUI-free offscreen scene, owner-thread state
+  updates followed by `render_once` and synchronous RGBA capture. It checks the
+  observed state without correcting stale state, validates frame ordering/shape,
+  records source/library/scientific hashes, and rejects source changes during
+  recording. Provisional identifiers and snapped AP are added to preview frames.
+- `export.py`: verifies the PNG sequence and exports H.264/YUV420 MP4 with
+  BT.709 limited-range metadata, frame-count/rate/duration/dimension checks and
+  provenance receipts. Preview status is retained. Video encoding is lossy.
+
+Validation: **89 paper CPU tests pass, zero skips**; **327 package tests pass,
+zero skips**, with both real asset roots and native rendering. The package's 53
+component checks include native pixel changes, retained point ranges, texture
+resize, empty/restore, visibility and caller-scene survival after close.
+Paper Ruff lint/formatting, package lint/changed-file formatting, strict package
+MkDocs and whitespace checks pass. Unrelated package files have pre-existing
+formatting differences, which were not changed.
+
+The engine was updated independently during implementation. Compatibility checks
+use source `858bdf261fe4b8a41b4102a89684e60071e3df66` and native-library SHA256
+`1275a85fdf34149fc2a42afea837ca5c8709c9ff21c769b15b2e3bc8190e26c5`.
+The old runtime receipt rejected the changed library as intended. Both updated
+interactive apps pass bounded native rendering, then the default ignored receipt
+was refreshed; its original is preserved as `runtime-before-video-components.json`.
+The dedicated recording receipt is `runtime-video-candidate.json`, using an
+isolated ignored environment with NumPy, jsonschema and Pillow. Shared environments
+and dependency pins remain unchanged. This is development pairing evidence, not
+release-artifact or cross-platform certification.
+
+Final local development previews are in ignored `build/media/video-review-final/`:
+
+- `features.mp4` and `sweep.mp4`: each 1280×720, 30 fps, 540 frames, 18 seconds.
+- `features/` and `sweep/`: frame PNGs, `plan.json` and `capture.json`.
+- Adjacent `.mp4.json` files: verified encoding, source context and output hashes.
+- `features.log` and `sweep.log`: native runs under the configured Vulkan SDK
+  environment, with no render/validation errors logged.
+
+Representative native frames were inspected for feature changes, plane/slice
+appearance and readable identifiers. These are development previews; full
+subjective motion/design acceptance is not established. One capture was rejected
+when a new source module appeared during rendering, retained as an incomplete
+local diagnostic, and rerun successfully after the source tree stabilized.
+CPU logs are `build/media/video-tests.log`; real case preparation is
+`build/media/video-acceptance-cases.json`. See `README.md` for repeatable commands.
+
+Remaining production gates: final paper release and caption/amplitude-unit review,
+accepted camera/appearance, shared mesh/point/plane WBOIT, depth-correct plane
+cutout and mixed-scene pixel acceptance, then review of encoded motion. Independent
+region/hemisphere controls and multiple trajectories remain optional restoration
+work. Publication through ibl-media is a later authorized step.
 
 ## Video production and package restoration plan — October 13 2026
 
-This is the proposed next implementation sequence, not delivered behavior.
+This historical planning record is superseded by the implementation section above.
 The two targets remain the rotating regional-feature scene and the linked
 channel/predicted-LF-RMS AP sweep described in `README.md`.
 
@@ -90,9 +163,10 @@ native and inspected-pixel evidence separately. Record branch choices before
 changes in each repository and preserve unrelated working-tree files.
 
 Push validated feature branches at the end when authorized and GitHub identity
-can be verified. The paper repository currently has HTTPS origin fetch and push
-URLs, so the session's identity-routing policy requires resolving its expected
-GitHub account before any GitHub write. Do not infer it from repository ownership.
+can be verified. The paper repository initially had HTTPS origin URLs; at the
+user's request both now use `git@github.com`, with SSH authentication verified as
+`rossant`. Recheck the target repository's fetch/push routing and authentication
+before each GitHub write. Do not infer the account from repository ownership.
 
 ## Shared Allen envelope default — October 13 2026
 

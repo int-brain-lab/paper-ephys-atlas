@@ -278,7 +278,7 @@ panel layout, retained uploads, runtime forwarding and callback cleanup:
 
 ```sh
 PYTHONPATH=sources .venv/bin/python -m pytest sources/media/tests -q
-ruff check sources/media
+.venv/bin/ruff check sources/media
 git diff --check
 ```
 
@@ -290,13 +290,14 @@ state changes, and 960×540/1600×900 resizing were exercised. The scientific
 environment passes 51 CPU tests. Logs and previews are in ignored
 `build/media/live-review/`; see `NEXT_STEPS.md` for the evidence and limits.
 
-The pinned image shader does not support WBOIT, and its point shader does not
-emit WBOIT accumulation outputs. Images and points therefore use ordinary
-alpha blending with depth testing in 3D. The brain mesh retains WBOIT. This
-fixes failed frame emission and invisible channels, but channel/plane
-transparency is draw-order dependent. Publication-quality acceptance across
-camera angles remains pending. Colorbars use five spaced ticks; amplitude
-labels are in µV, with source values and normalization still in V.
+The shared `ibl-datoviz` point and sampled-plane components now own these layers.
+Points use ordinary alpha blending with depth testing and no depth writes. The
+sampled plane explicitly uses image-overlay rendering: XYZ placement does not
+give this family 3D depth testing or writes. The brain mesh retains WBOIT. Mixed
+point/plane transparency and depth-correct plane cutout remain upstream acceptance
+gates. Unsupported requested WBOIT or plane depth fails rather than silently
+substituting preview behavior. Colorbars use five spaced ticks; amplitude labels
+are in µV, with source values and normalization still in V.
 
 Native GUI rendering and bounded window cleanup pass. Actual desktop clicks on
 every GUI widget and subjective responsiveness have not been exhaustively
@@ -304,9 +305,58 @@ tested. The Vulkan validation layer is unavailable, so a clean runtime log is
 not Vulkan validation-layer evidence. The current local source remains newer
 than ibl-datoviz's frozen package pin; this run does not establish RC3 support.
 
-After both interactive designs are accepted, add an integer-frame timeline and
-capture barrier to the persistent scene. Recording must wait for each frame's
-requested data, omit interactive controls, verify frame count and color output,
-and retain provenance. Video export and publication through ibl-media are
-future steps. No changes to the website, iblatlas or renderer repositories are
-required by these prototypes.
+## Deterministic video previews
+
+[VIDEO_SPEC.md](VIDEO_SPEC.md) defines provisional 18-second, 30-fps, 1280×720
+shots. `timeline.py` computes absolute camera/scientific state directly from
+frame index. Feature holds are exactly 180 frames; the AP sweep includes both
+volume endpoints across frames 0–539. Production design and scientific signoff
+remain pending.
+
+Prepare a complete frame plan without importing native bindings:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m media.recording \
+  --bundle build/media/w39-allen-root/manifest.json --mode features \
+  --output build/media/my-feature-plan
+PYTHONPATH=sources .venv/bin/python -m media.acceptance \
+  --bundle build/media/w39-allen-root/manifest.json \
+  --output build/media/my-acceptance-cases.json
+```
+
+The acceptance manifest describes 72 real-data cases: three AP positions,
+front/back/edge camera poses, each feature/mode, and two transparent draw orders.
+Their scientific hashes and masks are prepared now; native order-reversal,
+shared-WBOIT and depth/cutout comparisons are explicitly pending.
+
+Recording needs the component-enabled ibl-datoviz checkout, NumPy, jsonschema
+and Pillow in the configured environment. The workstation has a separate ignored
+`build/media/video-runtime` environment and `runtime-video-candidate.json` receipt;
+the ordinary interactive runtime does not supply Pillow. On another workstation,
+prepare an isolated environment and your own receipt; do not alter shared environments.
+
+```sh
+python -m sources.media.launch recording \
+  --config build/media/runtime-video-candidate.json --mode features \
+  --output build/media/my-feature-preview --capture-preview
+python -m sources.media.launch recording \
+  --config build/media/runtime-video-candidate.json --mode sweep \
+  --output build/media/my-sweep-preview --capture-preview
+PYTHONPATH=sources .venv/bin/python -m media.export \
+  build/media/my-feature-preview --output build/media/my-feature-preview.mp4
+```
+
+Use `--frame-count 12 --width 960 --height 540` for a short capture check. All
+output destinations must be new. The native scene stays alive across frames;
+owner-thread updates precede `render_once` and synchronous RGBA readback. Captured
+state is checked against the plan without repairing stale state. Frames have
+provisional scientific identifiers and AP readouts, with no interactive controls.
+Source or library changes during capture abort it without a success manifest.
+
+`plan.json`, `capture.json` and the adjacent MP4 JSON receipt retain scientific
+hashes, source receipts, actual component limits, and output hashes. FFmpeg/ffprobe
+must be on PATH. Export verifies PNG hashes/dimensions and encoded frame count,
+duration, rate, dimensions and H.264/BT.709 limited-range YUV420 metadata. Encoding
+is lossy; its RGB values are not byte-identical to scientific reference PNGs.
+The preview status is preserved through export. Publication through ibl-media
+and final mixed-transparency/depth acceptance remain separate steps.
