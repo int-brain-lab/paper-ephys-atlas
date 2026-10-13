@@ -1,5 +1,8 @@
 # Ephys Atlas media implementation handoff
 
+**Current status:** post-reboot GPU validation and fixes are complete below.
+The pre-reboot sections are retained as historical evidence.
+
 The pre-reboot implementation is on `feature/datoviz-media`. All code changes
 are confined to this repository. Datoviz, ibl-datoviz, ibl-anatomy, iblatlas,
 ibleatools, ibl-media and the concurrently edited website are unchanged by this
@@ -104,3 +107,61 @@ and whitespace checks pass. No native library was loaded or GPU window opened.
 
 Use the gallery to review the numerical presentation now. After reboot, compare
 the presets in the live apps and adjust actual 3D appearance before recording.
+
+## Post-reboot validation — October 13 2026
+
+Driver 595.99.02 and Vulkan are healthy. Vulkan enumerates the RTX 5090 as GPU0;
+`nvidia-smi pmon` confirmed the native Python app on that GPU during playback.
+The configured Datoviz source commit and library SHA256 still match the saved
+receipt. No renderer repository, native build or dependency pin was changed.
+
+The first runs returned exit code zero while logging failed frame emission.
+Isolation identified unsupported image WBOIT. A separate point-only capture
+showed invisible channels: the pinned point fragment shader writes one color
+output rather than WBOIT accumulation outputs. Both now use supported alpha
+blending; the mesh keeps WBOIT. Camera distances were reduced to use more of
+the window. The GUI was widened to show complete labels. Colorbars now have
+five evenly spaced ticks instead of overlapping rounded endpoint ticks;
+amplitude labels use µV without changing scalar data or normalization.
+
+`--snapshot PATH --frames N` captures a bounded native preview and checks the
+capture result before releasing resources. `--hide-controls` produces clean
+previews. Existing snapshot files are rejected by the CLI. This is not a
+deterministic recording implementation.
+
+Evidence in ignored `build/media/live-review/`:
+
+- `preset-comparison.png`: six native renders at AP −1.20 mm, LF RMS.
+- `{features,sweep}-{balanced,channels-first,slice-first}.png`: full-size views.
+- Feature-specific, front/back/edge, AP endpoint, drag, zoom and resize PNGs.
+- `features-controls.png` and `sweep-controls.png`: actual native GUI overlays.
+- `exercise.json` and `exercise.log`: persistent-scene native checks; 140
+  three-frame batches for features and 138 for sweep. Feature changes, preset
+  changes, AP endpoints, native input-router drag, wheel zoom, two resize sizes,
+  playback, pause and resume all completed without render errors.
+- `features-play.log` and `sweep-play.log`: native window runs with the real
+  frame callback, 600 and 1,800 bounded iterations respectively; clean exits.
+
+Offscreen three-frame batches had medians of approximately 14 ms (features)
+and 11 ms (sweep) on this machine, excluding initial setup. These measurements
+include native render submission, not a synchronized GPU benchmark or a claim
+about interactive display FPS. The scientific environment passes **51 CPU
+tests, zero skips**; Ruff lint, formatting and whitespace checks pass.
+
+Remaining limits and next steps:
+
+1. Review the previews and accept/tune the designs. Ordinary image/point
+   transparency is draw-order dependent; the slice-first setting can obscure
+   channels. All-angle, publication-quality transparency is not established.
+   The GUI overlays the scene and can be moved/collapsed for inspection.
+2. Actual mouse clicks on every GUI widget and subjective desktop
+   responsiveness remain unverified. Native state transitions and input-router
+   drag/wheel delivery were tested, and the GUI renders without callback errors.
+   The Vulkan validation layer is unavailable; runtime logs are not equivalent
+   to validation-layer checks. This remains a development source/library
+   pairing, not a release-candidate compatibility certification.
+3. Confirm the scientific captions, amplitude unit overlay and final paper
+   snapshot. W39 remains the development dataset.
+4. Once the designs and timings are accepted, implement integer-frame
+   timelines, synchronized capture and validated video export. Publication
+   through ibl-media remains a separate authorized step.

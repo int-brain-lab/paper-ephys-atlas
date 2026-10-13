@@ -40,6 +40,16 @@ def with_opacity(rgba, opacity):
     return result
 
 
+def scale_labels(frame):
+    """Space ticks uniformly; amplitude labels use µV without changing scalars."""
+    values = np.linspace(*frame.color_range, 5)
+    factor, unit = (
+        (1e6, "µV") if frame.feature == "spike_amplitude" else (1, frame.unit)
+    )
+    labels = [f"{value * factor:.1f}" for value in values]
+    return values, labels, f"{frame.label} ({unit})"
+
+
 class MediaRenderer:
     def __init__(self, controller, width=1280, height=720):
         self.controller = controller
@@ -110,10 +120,10 @@ class MediaRenderer:
         self._data(visual, "texcoords", UV)
         field = dvz.dvz_sampled_field_from_array(self.scene, pixels)
         self._check(dvz.dvz_visual_set_field(visual, b"field", field), "image field")
+        # The pinned image shader has no WBOIT accumulation variant. Requesting
+        # it succeeds at setup but prevents the native frame from being emitted.
         self._check(
-            dvz.dvz_visual_set_alpha_mode(
-                visual, dvz.DVZ_ALPHA_WBOIT if spatial else dvz.DVZ_ALPHA_BLENDED
-            ),
+            dvz.dvz_visual_set_alpha_mode(visual, dvz.DVZ_ALPHA_BLENDED),
             "image alpha",
         )
         self._check(dvz.dvz_visual_set_depth_test(visual, spatial), "image depth")
@@ -196,7 +206,9 @@ class MediaRenderer:
             dvz.dvz_point_set_style(self.points, ctypes.byref(style)), "point style"
         )
         self._check(
-            dvz.dvz_visual_set_alpha_mode(self.points, dvz.DVZ_ALPHA_WBOIT),
+            # The pinned point shader writes a single color attachment, not the
+            # two WBOIT accumulation outputs. Blending retains proximity alpha.
+            dvz.dvz_visual_set_alpha_mode(self.points, dvz.DVZ_ALPHA_BLENDED),
             "point transparency",
         )
         self._check(dvz.dvz_visual_set_depth_test(self.points, True), "point depth")
@@ -288,7 +300,22 @@ class MediaRenderer:
                 dvz.dvz_scale_set_view_range(self.scale, *frame.color_range),
                 "scale range",
             )
-            self._title = f"{frame.label} ({frame.unit})".encode()
+            values, labels, title = scale_labels(frame)
+            self._tick_values = (ctypes.c_double * len(values))(*values)
+            self._tick_labels = (ctypes.c_char_p * len(labels))(
+                *(label.encode() for label in labels)
+            )
+            ticks = dvz.dvz_colorbar_ticks()
+            ticks.count, ticks.values, ticks.labels = (
+                len(values),
+                self._tick_values,
+                self._tick_labels,
+            )
+            self._check(
+                dvz.dvz_colorbar_set_ticks(self.colorbar, ctypes.byref(ticks)),
+                "colorbar ticks",
+            )
+            self._title = title.encode()
             self.colorbar_desc.title = self._title
             self._check(
                 dvz.dvz_colorbar_set_layout(
@@ -381,7 +408,7 @@ class MediaRenderer:
         self._callbacks.append(guarded)
         return guarded
 
-    def run(self, frames=0):
+    def run(self, frames=0, snapshot=None, controls=True):
         """Create one persistent native scene and release it after the window closes."""
         import datoviz as dvz
 
@@ -408,12 +435,19 @@ class MediaRenderer:
             self.arcball = self._required(
                 dvz.dvz_controller_arcball(native_controller), "arcball"
             )
-            self._required(dvz.dvz_view_gui(self.view, None), "GUI overlay")
-            self._check(
-                dvz.dvz_view_set_gui_callback(self.view, self._guard(self._gui), None),
-                "GUI callback",
-            )
-            gui_set = True
+            if controls:
+                gui_config = dvz.dvz_gui_config()
+                gui_config.default_window_width = 390
+                self._required(
+                    dvz.dvz_view_gui(self.view, ctypes.byref(gui_config)), "GUI overlay"
+                )
+                self._check(
+                    dvz.dvz_view_set_gui_callback(
+                        self.view, self._guard(self._gui), None
+                    ),
+                    "GUI callback",
+                )
+                gui_set = True
             self._clock_time = time.monotonic()
             last_angle = self.controller.state.orbit_degrees
 
@@ -444,6 +478,11 @@ class MediaRenderer:
             dvz.dvz_app_run(self.app, int(frames))
             if self._error:
                 raise RuntimeError("native callback failed") from self._error
+            if snapshot is not None:
+                self._check(
+                    dvz.dvz_view_capture_png(self.view, str(snapshot).encode()),
+                    "snapshot",
+                )
         finally:
             if self.view:
                 if frame_set:

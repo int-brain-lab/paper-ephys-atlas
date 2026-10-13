@@ -2,17 +2,17 @@
   "schema_version": 1,
   "presets": {
     "balanced": {
-      "camera_eye": [2.6, 2.2, 2.8], "camera_up": [0, 0, 1],
+      "camera_eye": [1.69, 1.43, 1.82], "camera_up": [0, 0, 1],
       "point_size_px": 2.0, "brain_opacity": 0.08,
       "plane_opacity": 0.65, "fade_width_um": 150
     },
     "channels-first": {
-      "camera_eye": [3.4, 1.3, 2.4], "camera_up": [0, 0, 1],
+      "camera_eye": [2.21, 0.845, 1.56], "camera_up": [0, 0, 1],
       "point_size_px": 2.8, "brain_opacity": 0.035,
       "plane_opacity": 0.35, "fade_width_um": 225
     },
     "slice-first": {
-      "camera_eye": [1.4, 3.8, 1.8], "camera_up": [0, 0, 1],
+      "camera_eye": [0.91, 2.47, 1.17], "camera_up": [0, 0, 1],
       "point_size_px": 1.3, "brain_opacity": 0.06,
       "plane_opacity": 0.9, "fade_width_um": 90
     }

@@ -66,7 +66,8 @@ The three starting presets adjust only camera and appearance:
 | `slice-first` | Smaller points, strong plane and 90 µm fade width |
 
 Their cameras differ so the first live review can compare useful angles. These
-are unreviewed starting values; scientific data, AP, feature choice, LUT and
+have been inspected in native GPU captures; design acceptance is still pending.
+Scientific data, AP, feature choice, LUT and
 color ranges stay independent. The native GUI can switch between them without
 rebuilding the scene.
 
@@ -167,6 +168,25 @@ parquet or network access.
 
 ## Configure and launch
 
+For interactive review on the configured workstation, run from the repository:
+
+```sh
+just media-features
+just media-sweep
+```
+
+Both start paused. Drag the scene to rotate, scroll to zoom, and use the GUI
+to switch presets, adjust appearance and AP, or enable **Play**. The feature
+app also lets you choose LF RMS, AP RMS or spike amplitude. Move or collapse
+the GUI window if it covers the anatomy. Close the native window to finish.
+The recipes use the repository `.venv` to invoke the configured runtime;
+no environment activation is required. Additional launcher options are forwarded:
+
+```sh
+just media-sweep --preset slice-first
+just media-features --play
+```
+
 The existing local setup has an ignored `build/media/runtime.json`. It selects
 the CPU-tested native Python environment, configured Datoviz checkout, existing
 native library and prepared bundle. From the paper repository, inspect the
@@ -187,6 +207,17 @@ python -m sources.media.launch sweep
 Use `--play` to start animation, or `--frames 3` for bounded startup. Closing
 the window releases the app, callback subscriptions and scene resources.
 Startup alone does not establish visual or interaction quality.
+
+Capture a bounded preview, optionally omitting the controls:
+
+```sh
+python -m sources.media.launch sweep --preset slice-first --frames 3 \
+  --hide-controls --snapshot build/media/sweep-preview.png
+```
+
+The parent directory must exist and the destination must be new. This captures
+the last rendered frame, including the colorbar. It is a preview facility;
+`--play` still uses wall time and does not establish deterministic recording.
 
 On another machine, create your own ignored runtime JSON using these keys:
 
@@ -224,10 +255,26 @@ git diff --check
 ```
 
 Synthetic arrays occur only in tests. The prepared real bundle contains 399,164
-channels. GPU startup, transparency, point density, camera orientation,
-colorbar readability, controls and live design acceptance remain pending the
-driver reboot. Verify the intended source/library pairing before rendering;
-the current local source is newer than ibl-datoviz's frozen package pin.
+channels. After the October 13 reboot, both native apps render on the RTX 5090
+with the receipt's unchanged source and library. All three presets, feature
+changes, AP endpoints, native input-router dragging and wheel zoom, playback
+state changes, and 960×540/1600×900 resizing were exercised. The scientific
+environment passes 51 CPU tests. Logs and previews are in ignored
+`build/media/live-review/`; see `NEXT_STEPS.md` for the evidence and limits.
+
+The pinned image shader does not support WBOIT, and its point shader does not
+emit WBOIT accumulation outputs. Images and points therefore use ordinary
+alpha blending with depth testing in 3D. The brain mesh retains WBOIT. This
+fixes failed frame emission and invisible channels, but channel/plane
+transparency is draw-order dependent. Publication-quality acceptance across
+camera angles remains pending. Colorbars use five spaced ticks; amplitude
+labels are in µV, with source values and normalization still in V.
+
+Native GUI rendering and bounded window cleanup pass. Actual desktop clicks on
+every GUI widget and subjective responsiveness have not been exhaustively
+tested. The Vulkan validation layer is unavailable, so a clean runtime log is
+not Vulkan validation-layer evidence. The current local source remains newer
+than ibl-datoviz's frozen package pin; this run does not establish RC3 support.
 
 After both interactive designs are accepted, add an integer-frame timeline and
 capture barrier to the persistent scene. Recording must wait for each frame's

@@ -7,7 +7,26 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sources.media.renderer import MediaRenderer, UV, slice_quad, with_opacity
+from sources.media.renderer import (
+    MediaRenderer,
+    UV,
+    scale_labels,
+    slice_quad,
+    with_opacity,
+)
+
+
+def test_amplitude_tick_labels_preserve_signed_scalar_domain():
+    frame = SimpleNamespace(
+        feature="spike_amplitude",
+        color_range=(-20e-6, 80e-6),
+        label="Spike amplitude",
+        unit="V",
+    )
+    values, labels, title = scale_labels(frame)
+    np.testing.assert_allclose(values, [-20e-6, 5e-6, 30e-6, 55e-6, 80e-6])
+    assert labels == ["-20.0", "5.0", "30.0", "55.0", "80.0"]
+    assert title == "Spike amplitude (µV)"
 
 
 def test_slice_orientation_and_physical_aspect():

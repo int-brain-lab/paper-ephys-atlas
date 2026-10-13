@@ -47,9 +47,19 @@ def main(argv=None, *, mode=None):
         action="store_true",
         help="Validate inputs and print state without loading Datoviz",
     )
+    parser.add_argument(
+        "--snapshot", type=Path, help="Capture the final bounded frame as a PNG"
+    )
+    parser.add_argument(
+        "--hide-controls", action="store_true", help="Omit the interactive GUI overlay"
+    )
     args = parser.parse_args(argv)
     if args.width <= 0 or args.height <= 0 or args.frames < 0:
         parser.error("dimensions must be positive and frame limit nonnegative")
+    if args.snapshot and (args.frames == 0 or args.describe):
+        parser.error("--snapshot requires --frames greater than zero and rendering")
+    if args.snapshot and args.snapshot.exists():
+        parser.error("snapshot destination already exists")
     selected_mode = mode or args.mode
     if selected_mode == "sweep" and args.feature not in (None, "rms_lf"):
         parser.error("the sweep demo supports rms_lf only")
@@ -101,7 +111,7 @@ def main(argv=None, *, mode=None):
     from .renderer import MediaRenderer
 
     MediaRenderer(controller, width=args.width, height=args.height).run(
-        frames=args.frames
+        frames=args.frames, snapshot=args.snapshot, controls=not args.hide_controls
     )
 
 
