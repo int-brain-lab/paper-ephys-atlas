@@ -74,13 +74,19 @@ def test_orbit_updates_do_not_upload_dense_arrays_or_slice_again():
         feature="rms_lf",
     )
     state = SimpleNamespace(
-        point_size_px=2, brain_opacity=0.1, plane_opacity=0.5, orbit_degrees=90
+        point_size_px=2,
+        brain_opacity=0.1,
+        plane_opacity=0.5,
+        orbit_degrees=90,
+        camera_eye=(2.6, 2.2, 2.8),
+        camera_up=(0, 0, 1),
     )
     renderer = MediaRenderer(SimpleNamespace(state=state, frame=lambda: frame))
     renderer._last_frame = frame
     renderer._last_point_size = 2
     renderer._last_brain_opacity = 0.1
     renderer._last_plane_opacity = 0.5
+    renderer._last_camera = (state.camera_eye, state.camera_up)
     renderer.right = True
     # No backend methods exist: any unnecessary upload would fail this check.
     renderer.dvz = SimpleNamespace()

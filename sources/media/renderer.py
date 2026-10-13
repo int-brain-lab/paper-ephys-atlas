@@ -55,6 +55,21 @@ class MediaRenderer:
             None
         )
         self._clock_time = None
+        self._last_camera = None
+        from .presets import load_presets
+
+        self._visual_presets = load_presets()
+        state = getattr(controller, "state", None)
+        self._preset_index = next(
+            (
+                i
+                for i, style in enumerate(self._visual_presets.values())
+                if all(
+                    getattr(state, key, None) == value for key, value in style.items()
+                )
+            ),
+            -1,
+        )
 
     @staticmethod
     def _check(status, name):
@@ -120,6 +135,23 @@ class MediaRenderer:
             "slice equal-scale fitting",
         )
 
+    def _set_camera(self):
+        dvz = self.dvz
+        state = self.controller.state
+        camera = dvz.dvz_camera_desc()
+        camera.view.eye[:] = state.camera_eye
+        camera.view.target[:] = (0, 0, 0)
+        # Atlas world axes are ML/AP/DV; superior is +DV.
+        camera.view.up[:] = state.camera_up
+        camera.projection.fov_y = 0.66
+        camera.projection.near_clip, camera.projection.far_clip = 0.05, 100
+        self._check(
+            dvz.dvz_panel_set_camera_desc(self.left, ctypes.byref(camera)), "camera"
+        )
+        if getattr(self, "arcball", None):
+            self._check(dvz.dvz_arcball_reset(self.arcball), "reset camera orbit")
+        self._last_camera = (state.camera_eye, state.camera_up)
+
     def _prepare(self):
         from ibl_datoviz.atlas import AtlasMesh
 
@@ -132,16 +164,7 @@ class MediaRenderer:
         sweep = self.controller.state.mode == "sweep"
         self.left = self._panel(figure, 0, 0.5 if sweep else 1)
         self.right = self._panel(figure, 0.5, 0.5) if sweep else None
-        camera = dvz.dvz_camera_desc()
-        camera.view.eye[:] = (2.6, 2.2, 2.8)
-        camera.view.target[:] = (0, 0, 0)
-        # Atlas world axes are ML/AP/DV; superior is +DV.
-        camera.view.up[:] = (0, 0, 1)
-        camera.projection.fov_y = 0.66
-        camera.projection.near_clip, camera.projection.far_clip = 0.05, 100
-        self._check(
-            dvz.dvz_panel_set_camera_desc(self.left, ctypes.byref(camera)), "camera"
-        )
+        self._set_camera()
         self.brain = self._required(dvz.dvz_mesh(self.scene, 0), "brain mesh")
         shell_positions = getattr(self.controller.data, "brain_positions_um", None)
         if shell_positions is not None:
@@ -226,6 +249,8 @@ class MediaRenderer:
     def update(self):
         """Update retained attributes, without recreating scene-owned resources."""
         dvz, state = self.dvz, self.controller.state
+        if (state.camera_eye, state.camera_up) != self._last_camera:
+            self._set_camera()
         frame = self.controller.frame()
         previous = self._last_frame
         if previous is None or previous.channel_colors is not frame.channel_colors:
@@ -293,6 +318,15 @@ class MediaRenderer:
                 else b"Recorded channels | predicted volume",
             )
             play = ctypes.c_bool(state.playing)
+            presets = self._visual_presets
+            names = tuple(presets)
+            index = ctypes.c_int(self._preset_index)
+            items = (ctypes.c_char_p * len(names))(*(name.encode() for name in names))
+            if dvz.dvz_gui_combo(
+                gui, b"Visual preset", ctypes.byref(index), items, len(names)
+            ):
+                self._preset_index = index.value
+                changes.update(presets[names[index.value]])
             if dvz.dvz_gui_checkbox(gui, b"Play", ctypes.byref(play)):
                 changes["playing"] = play.value
             if state.mode == "features":

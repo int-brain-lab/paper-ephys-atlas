@@ -33,8 +33,26 @@ class DemoState:
     orbit_speed_deg_s: float = 12.0
     feature_hold_s: float = 3.0
     sweep_speed_um_s: float = 400.0
+    camera_eye: tuple[float, float, float] = (2.6, 2.2, 2.8)
+    camera_up: tuple[float, float, float] = (0.0, 0.0, 1.0)
 
     def __post_init__(self):
+        eye, up = np.asarray(self.camera_eye), np.asarray(self.camera_up)
+        if (
+            eye.shape != (3,)
+            or up.shape != (3,)
+            or not np.isfinite(eye).all()
+            or not np.isfinite(up).all()
+            or np.linalg.norm(eye) == 0
+            or np.linalg.norm(up) == 0
+            or np.linalg.norm(np.cross(eye, up))
+            <= 1e-8 * np.linalg.norm(eye) * np.linalg.norm(up)
+        ):
+            raise ValueError(
+                "camera eye/up must be finite nonzero triples and nonparallel"
+            )
+        object.__setattr__(self, "camera_eye", tuple(float(v) for v in eye))
+        object.__setattr__(self, "camera_up", tuple(float(v) for v in up))
         if self.mode not in ("features", "sweep") or self.feature not in FEATURES:
             raise ValueError("unknown demo mode or feature")
         if self.mode == "sweep" and self.feature != "rms_lf":

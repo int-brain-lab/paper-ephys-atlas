@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 
-from .controller import DemoController, DemoState, FEATURES
+from .controller import DemoController, FEATURES
+from .presets import load_presets, resolve_state, save_preset
 
 
 def main(argv=None, *, mode=None):
@@ -19,12 +21,19 @@ def main(argv=None, *, mode=None):
     )
     if mode is None:
         parser.add_argument("--mode", choices=("features", "sweep"), default="features")
-    parser.add_argument("--feature", choices=FEATURES, default="rms_lf")
-    parser.add_argument("--ap-um", type=float, default=-1200)
-    parser.add_argument("--point-size", type=float, default=2)
-    parser.add_argument("--brain-opacity", type=float, default=0.08)
-    parser.add_argument("--plane-opacity", type=float, default=0.65)
-    parser.add_argument("--fade-width-um", type=float, default=150)
+    parser.add_argument("--preset", choices=tuple(load_presets()), default="balanced")
+    parser.add_argument("--preset-file", type=Path, help="Load a saved visual preset")
+    parser.add_argument(
+        "--save-preset",
+        type=Path,
+        help="Export resolved launch style to a new JSON file",
+    )
+    parser.add_argument("--feature", choices=FEATURES)
+    parser.add_argument("--ap-um", type=float)
+    parser.add_argument("--point-size", type=float)
+    parser.add_argument("--brain-opacity", type=float)
+    parser.add_argument("--plane-opacity", type=float)
+    parser.add_argument("--fade-width-um", type=float)
     parser.add_argument(
         "--play", action="store_true", help="Start feature cycling or AP sweep"
     )
@@ -42,15 +51,16 @@ def main(argv=None, *, mode=None):
     if args.width <= 0 or args.height <= 0 or args.frames < 0:
         parser.error("dimensions must be positive and frame limit nonnegative")
     selected_mode = mode or args.mode
-    if selected_mode == "sweep" and args.feature != "rms_lf":
+    if selected_mode == "sweep" and args.feature not in (None, "rms_lf"):
         parser.error("the sweep demo supports rms_lf only")
     from .data import load_bundle
 
     data = load_bundle(args.bundle)
-    controller = DemoController(
-        data,
-        DemoState(
-            mode=selected_mode,
+    try:
+        preset_name, state = resolve_state(
+            selected_mode,
+            preset=args.preset,
+            preset_file=args.preset_file,
             feature=args.feature,
             ap_um=args.ap_um,
             point_size_px=args.point_size,
@@ -58,15 +68,23 @@ def main(argv=None, *, mode=None):
             plane_opacity=args.plane_opacity,
             fade_width_um=args.fade_width_um,
             playing=args.play,
-            orbit_speed_deg_s=0 if selected_mode == "sweep" else 12,
-        ),
-    )
+        )
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        parser.error(str(exc))
+    controller = DemoController(data, state)
+    if args.save_preset:
+        try:
+            save_preset(args.save_preset, controller.state, preset_name)
+        except OSError as exc:
+            parser.error(str(exc))
     if args.describe:
         frame = controller.frame()
         print(
             json.dumps(
                 {
                     "mode": selected_mode,
+                    "preset": preset_name,
+                    "state": asdict(controller.state),
                     "feature": frame.feature,
                     "unit": frame.unit,
                     "channels": len(data.positions_um),
