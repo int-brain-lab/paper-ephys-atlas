@@ -1,0 +1,168 @@
+# Ephys Atlas interactive media
+
+These native Python Datoviz apps share scientific preparation and one scene
+controller. They support visual iteration before scripted recording. Their
+backgrounds are white. The current inputs are the website's immutable W39
+products; selecting the final paper snapshot remains separate.
+
+## Applications
+
+`media.features` shows a translucent outer brain envelope, bilateral channel
+points and a regional feature plane at a fixed anatomical AP coordinate. The
+camera orbits the composition while the feature cycles through LF RMS, AP RMS
+and spike amplitude. Pause and select a feature manually to inspect it.
+
+`media.sweep` places the 3D scene and predicted LF RMS slice side by side. One
+AP coordinate controls the plane, Gaussian distance fading of channel points,
+the predicted slice and the position readout. It starts with a stationary
+camera; the orbit control can enable rotation. The AP sweep reverses at the
+volume boundaries. Fading encodes proximity, not uncertainty.
+
+Both apps start paused. Controls adjust AP, point size, brain and plane opacity,
+playback speed and camera orbit. The feature app also adjusts hold duration;
+the sweep app adjusts the Gaussian distance width. The view can be rotated and
+zoomed manually. A colorbar uses the shared scalar range and palette.
+
+## Scientific inputs
+
+Preparation pins channel and volume release
+`2026_W39-ibl-review-20261007-v1` by root-manifest SHA256, then verifies every
+consumed resource. It downloads only the exact channels and denoised-feature
+parquets when requested, using existing ONE credentials. Missing data or access
+fails explicitly; older caches and synthetic fixtures are never runtime defaults.
+
+Channel rows join by identity. The inside population excludes `channel_labels == 3`.
+Positions remain bilateral ML/AP/DV coordinates. Regional values are the
+published arithmetic means of pooled bilateral observations; the same mean is
+displayed on both anatomical hemispheres. These are whole-region summaries,
+not means calculated from only the channels near the visible plane.
+
+RMS values are already in dB relative to volts. Spike amplitude retains its
+signed values. Its local V label comes from the explicit waveform definition
+at ibleatools commit `9256bcb77d394fe72238b94b071c973a6ad7f924`, recorded as a
+metadata overlay because the published W39 descriptor lacks units. This does
+not change the release's source-code pin or values. Confirm scientific captions
+against the current manuscript before final publication.
+
+The right-hand volume is a learned spatial prediction, not Gaussian smoothing
+of the displayed dots. W39 zero is an outside-brain sentinel; it is transparent.
+Nonfinite values and regions without a finite summary are also transparent.
+
+The exact website Viridis lookup table is copied into the prepared bundle.
+Its shared ranges use the published channel population's 5th and 95th
+percentiles. This reproduces the regional website default and uses those same
+ranges for predicted slices; the website's independent volume Auto range is
+different. Scalars clamp only for color presentation; source values remain
+unchanged. No range changes as the camera or plane moves.
+
+Anatomy arrays are AP/ML/DV; predictions are ML/AP/DV. Preparation verifies their
+affines agree after that permutation. World coordinates are ML/AP/DV µm, with
+right, anterior and dorsal positive. Slice rows run dorsal to ventral and
+columns left to right. Planes use voxel centers for AP and voxel edges for
+their extents. The full 50 µm annotation supports every AP section; sampled
+registered SVG assets are unnecessary here.
+
+The display envelope is a closed marching-cubes surface of that verified
+annotation's nonzero mask, with no smoothing or decimation. The native D070
+regional mesh remains a separately verified resource and supplies the shared
+world-to-display transform. The envelope does not replace its scientific
+geometry or alter any published anatomy pack.
+
+## Prepare a bundle
+
+Run from the paper repository with Python 3.11 or newer. Preparation needs
+NumPy, pandas, PyArrow and scikit-image; downloading additionally needs ONE.
+Use an existing scientific environment, or an isolated environment under
+ignored `build/`. Do not alter shared environments or install system packages.
+The existing paper `.venv` satisfies preparation dependencies on this workstation.
+
+Supply the website checkout with the pinned release artifacts, the complete
+50 µm anatomy pack, and a native D070 mesh pack explicitly:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m media.prepare \
+  --web-root /path/to/ephys-atlas-web-v2 \
+  --channel-source build/media/source \
+  --anatomy-pack /path/to/complete-50um-anatomy-pack \
+  --mesh-pack /path/to/native-d070-pack \
+  --output build/media/w39 \
+  --download-source
+```
+
+Omit `--download-source` when the two checksummed parquets are present. This
+command reads the website and anatomy repositories without modifying them.
+Numeric arrays, source bytes and the bundle manifest belong in ignored `build/`.
+The manifest records input hashes, preparation code hashes, scientific and
+presentation policies, unit overlay and dependency versions. Runtime needs no
+parquet or network access.
+
+## Configure and launch
+
+The existing local setup has an ignored `build/media/runtime.json`. It selects
+the CPU-tested native Python environment, configured Datoviz checkout, existing
+native library and prepared bundle. From the paper repository, inspect the
+real inputs without loading a native library:
+
+```sh
+python -m sources.media.launch features --describe
+python -m sources.media.launch sweep --describe
+```
+
+After driver health and the intended Vulkan device are confirmed:
+
+```sh
+python -m sources.media.launch features
+python -m sources.media.launch sweep
+```
+
+Use `--play` to start animation, or `--frames 3` for bounded startup. Closing
+the window releases the app, callback subscriptions and scene resources.
+Startup alone does not establish visual or interaction quality.
+
+On another machine, create your own ignored runtime JSON using these keys:
+
+```json
+{
+  "python": "/path/to/native-venv/bin/python",
+  "datoviz_root": "/path/to/datoviz",
+  "ibl_datoviz_root": "/path/to/ibl-datoviz",
+  "anatomy_root": "/path/to/ibl-anatomy",
+  "library": "/path/to/libdatoviz.so",
+  "bundle": "/path/to/paper-ephys-atlas/build/media/w39/manifest.json",
+  "datoviz_commit": "reviewed source commit",
+  "library_sha256": "reviewed native library SHA256"
+}
+```
+
+Use `.dylib` on macOS. The launcher preserves the virtual-environment executable,
+pairs the selected Python facade with the specified library, and rejects a
+changed source commit or library hash. A receipt identifies the selected bytes;
+it does not prove which revision produced a native build. Revalidate and update
+the receipt when intentionally upgrading to RC3. Runtime requires NumPy,
+Datoviz, ibl-datoviz and ibl-anatomy. The launcher never builds, installs,
+switches branches or approves direnv.
+
+## Validation and remaining work
+
+CPU checks cover source integrity, channel alignment, signed values, palette
+rounding, coordinate/slice alignment, envelope winding and closure, AP playback,
+panel layout, retained uploads, runtime forwarding and callback cleanup:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m pytest sources/media/tests -q
+ruff check sources/media
+git diff --check
+```
+
+Synthetic arrays occur only in tests. The prepared real bundle contains 399,164
+channels. GPU startup, transparency, point density, camera orientation,
+colorbar readability, controls and live design acceptance remain pending the
+driver reboot. Verify the intended source/library pairing before rendering;
+the current local source is newer than ibl-datoviz's frozen package pin.
+
+After both interactive designs are accepted, add an integer-frame timeline and
+capture barrier to the persistent scene. Recording must wait for each frame's
+requested data, omit interactive controls, verify frame count and color output,
+and retain provenance. Video export and publication through ibl-media are
+future steps. No changes to the website, iblatlas or renderer repositories are
+required by these prototypes.

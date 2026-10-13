@@ -1,6 +1,10 @@
 # paper-ephys-atlas
 Code related to the electrophysiology atlas paper
 
+Native Python Datoviz outreach prototypes and their scientific preparation live
+in [sources/media](sources/media/README.md). They provide a rotating feature
+scene and linked recorded-channel/predicted-volume coronal views.
+
 ## Getting started
 
 To get the features dataframe needed to train models, see [the loading example](sources/examples/00_load_clusters_tables.py)
