@@ -23,6 +23,75 @@ playback speed and camera orbit. The feature app also adjusts hold duration;
 the sweep app adjusts the Gaussian distance width. The view can be rotated and
 zoomed manually. A colorbar uses the shared scalar range and palette.
 
+## Reference gallery
+
+Generate real-data slice references before opening a native window:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m media.gallery
+```
+
+This uses Matplotlib's CPU Agg backend and Pillow, both available in the local
+scientific environment. It never loads Datoviz. The ignored output directory
+`build/media/gallery/` contains two white-background sheets:
+
+- `regional-features.png`: all three channel features summarized by region at
+  AP +1.00, -1.20 and -3.50 mm.
+- `predicted-lf-slices.png`: predicted LF RMS at those same positions, using
+  the identical numeric color range.
+
+The directory also contains twelve individual slice PNGs and `gallery.json`
+with input/output hashes, snapped positions, extents, scalar ranges and mask
+counts. The slices use the same controller and exact RGB colors as the apps.
+Amplitude colorbar labels are in µV; this changes label units only, while the
+values and normalization remain in V. Sheets are scientific references and do
+not establish 3D composition or transparency quality.
+
+Choose other positions or an output directory explicitly:
+
+```sh
+PYTHONPATH=sources .venv/bin/python -m media.gallery \
+  --ap-um 2000 -500 -2500 -4500 \
+  --output build/media/gallery-alternative
+```
+
+## Visual presets
+
+The three starting presets adjust only camera and appearance:
+
+| Preset | Starting appearance |
+| --- | --- |
+| `balanced` | Current camera, moderate plane opacity and 150 µm fade width |
+| `channels-first` | Larger points, faint envelope and plane, 225 µm fade width |
+| `slice-first` | Smaller points, strong plane and 90 µm fade width |
+
+Their cameras differ so the first live review can compare useful angles. These
+are unreviewed starting values; scientific data, AP, feature choice, LUT and
+color ranges stay independent. The native GUI can switch between them without
+rebuilding the scene.
+
+```sh
+python -m sources.media.launch features --preset channels-first
+python -m sources.media.launch sweep --preset slice-first
+```
+
+Explicit command-line appearance values override the selected preset. Export a
+variant and inspect it without loading the native library:
+
+```sh
+mkdir -p build/media/presets
+python -m sources.media.launch features --preset channels-first \
+  --brain-opacity 0.025 \
+  --save-preset build/media/presets/my-channels.json --describe
+python -m sources.media.launch sweep \
+  --preset-file build/media/presets/my-channels.json --describe
+```
+
+Saved JSON contains the resolved initial camera and visual style. It excludes
+scientific settings and playback timings, and an existing file is never
+overwritten. It does not capture subsequent slider edits or the user-dragged
+arcball pose. `--describe` reports the full resolved state for either app.
+
 ## Scientific inputs
 
 Preparation pins channel and volume release

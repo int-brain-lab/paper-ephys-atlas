@@ -75,3 +75,32 @@ not native ABI compatibility, GPU performance or visual quality.
 The website agent can independently address missing feature-unit metadata in a
 future immutable release. These apps record their local overlay and do not
 edit any existing release. No upstream atlas changes are a prerequisite.
+
+## CPU gallery and visual presets
+
+The follow-up implementation adds real-data reference sheets and three named
+visual presets on the same branch. All changes remain in the paper repository.
+
+The generated sheets in `build/media/gallery/` show nine regional feature
+slices and three predicted LF RMS slices at AP +1.00, -1.20 and -3.50 mm. Their
+white-background layout has been inspected. Twelve individual PNGs retain the
+exact controller colors on white; `gallery.json` records source and output
+hashes, positions, extents, ranges and mask counts. These are CPU references,
+not accepted documentation assets or GPU captures.
+
+Named presets are `balanced`, `channels-first` and `slice-first`. They provide
+distinct camera poses and point/opacity/fade settings. The GUI can select them;
+CLI overrides and saved JSON variants support repeatable starting conditions.
+Scientific feature, AP and scalar color contracts are independent. Saved
+variants capture the launch style, not subsequent native camera manipulation.
+
+Current validation: **50 CPU tests pass with zero skips** in the scientific
+environment. The native environment passes **46 CPU tests with four skips**:
+the earlier parquet/scikit-image preparation checks and the Matplotlib/Pillow
+gallery export check. All four pass in the scientific environment. Gallery
+export and named/custom preset launch descriptions pass on the real bundle;
+saved variants reload successfully in the other demo mode. Ruff, formatting
+and whitespace checks pass. No native library was loaded or GPU window opened.
+
+Use the gallery to review the numerical presentation now. After reboot, compare
+the presets in the live apps and adjust actual 3D appearance before recording.
