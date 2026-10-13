@@ -3,6 +3,97 @@
 **Current status:** post-reboot GPU validation and fixes are complete below.
 The pre-reboot sections are retained as historical evidence.
 
+## Video production and package restoration plan — October 13 2026
+
+This is the proposed next implementation sequence, not delivered behavior.
+The two targets remain the rotating regional-feature scene and the linked
+channel/predicted-LF-RMS AP sweep described in `README.md`.
+
+The historical ibl-datoviz snapshot `9901a35b5991b72ad79ec92d774aff32e05e5995`
+provides the restoration inventory: arbitrary scalar/RGBA points with size,
+alpha and visibility updates; independent regional appearance and hemisphere
+controls; and multiple identified insertions with independent appearance and
+visibility. Preserve these behaviors through current ownership and coordinate
+contracts rather than copying the old implementation or requiring its API.
+
+For these videos, the required reusable components are the existing reference
+envelope, arbitrary channel points, a world-space sampled plane, and deterministic
+recording. Independent 3D regional meshes, hemisphere cutaways, multiple insertion
+trajectories, direct item picking and notebook integration are optional additions
+to the current storyboards. Regional feature colors on a slice do not require
+independent 3D regional meshes. Predicted slices do not require 3D volume rendering.
+
+### First implementation batch
+
+1. **Paper: production specification.** Draft the shot sequence, camera poses,
+   feature holds, sweep endpoints, labels, transitions and export settings.
+   Keep provisional editorial choices explicit. Track scientific decisions:
+   final immutable release, pooled bilateral means, fixed color ranges,
+   amplitude units and predicted-volume captions.
+2. **Paper: deterministic timeline.** Calculate scientific state and absolute
+   camera pose directly from integer frame index and FPS. Verify out-of-order
+   access, exact feature boundaries, snapped AP positions and replay independence
+   on CPU. Preserve the interactive wall-clock mode separately.
+3. **ibl-datoviz: component contracts.** Design a renderer-independent arbitrary
+   point collection and a sampled-plane adapter that can compose in a caller's
+   scene/panel. Define world units, scalar/RGBA presentation, owned buffers,
+   retained updates, visibility, replacement and cleanup. Retain ProbeSites for
+   typed site/table semantics. Avoid introducing a generic scene framework.
+4. **ibl-datoviz: component implementation.** Implement CPU models first, then
+   native adapters for supported paths. Do not certify unsupported point/plane
+   WBOIT or plane-depth behavior through an alpha-blending fallback.
+5. **Paper: shared-component integration and acceptance scenes.** Reuse the
+   package components in the existing persistent renderer. Prepare selected
+   real-data AP/camera cases, reversed transparent order, zero-alpha slice holes,
+   point fading and update/lifecycle checks. Preserve scientific arrays and LUTs.
+6. **Paper: recording scaffold.** Add frame manifests, provenance, clean output
+   layout, encoding and frame-count/duration/dimension/color checks. Native capture
+   must prove that each frame contains its requested updates before export is
+   accepted. A final-frame PNG is not a recording barrier.
+
+Datoviz's authoritative dependency plan is
+`spec/scene/slices/V04_SCIENTIFIC_3D_PROFILE.md`, with execution in
+`agents/now/SCIENTIFIC_3D_PROFILE_HANDOFF.md` in the Datoviz repository. Required
+engine acceptance includes shared mesh/point/sampled-plane WBOIT and correct
+3D plane depth/cutout. Complete final capture and visual acceptance against the
+reviewed candidate, updating source/library receipts only after compatibility
+validation. Keep upstream engine implementation separate from this batch.
+
+### Broader restoration and adjacent repositories
+
+After the video components, restore independent region/hemisphere visibility
+and appearance, including alpha-mode selection based on effective palette alpha.
+Restore multiple identified trajectories afterward unless a trajectory shot is
+added. These are useful package goals, not video completion prerequisites.
+
+The website/ibleatools can independently resolve scientific feature metadata
+and final-release provenance. ibl-anatomy already supplies the envelope and
+anatomy contracts needed here; no new anatomy feature is presently required.
+Prepare ibl-media descriptions, credits and provenance locally; publish only
+when reviewed exports and publication authorization are available.
+
+### Delegation, validation and commit boundaries
+
+Use inexpensive agents for bounded source inventories, documentation checks
+and independent verification. Use a GPT-6.1 Sol agent at high reasoning for the
+point/plane composition and native ownership design, with one coordinator
+reviewing integration. Delegate only independent files/tasks and serialize edits
+to shared renderer/viewer modules. Architectural review should produce a concrete
+contract before dependent implementation begins.
+
+Anticipate roughly 8–10 focused commits across paper-ephys-atlas and ibl-datoviz
+for the first batch, split by specification, timeline, point model/adapter,
+plane model/adapter, integration, acceptance cases and recording/export.
+Engine delivery and broader feature restoration are additional work. Run focused
+checks and each repository's required validation before committing; report CPU,
+native and inspected-pixel evidence separately. Record branch choices before
+changes in each repository and preserve unrelated working-tree files.
+
+Push validated feature branches at the end when authorized and GitHub identity
+can be verified. The paper repository currently has HTTPS origin fetch and push
+URLs, so the session's identity-routing policy requires resolving its expected
+GitHub account before any GitHub write. Do not infer it from repository ownership.
+
 ## Shared Allen envelope default — October 13 2026
 
 Preparation now defaults to the original smooth Allen root-997 reference
