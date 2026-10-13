@@ -1,0 +1,426 @@
+"""Persistent native Datoviz scenes for the two ephys atlas prototypes.
+
+No native library is loaded until ``run()``. A driver/GPU is required there;
+CPU preparation and command-line discovery can import this module safely.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import time
+
+import numpy as np
+
+
+FEATURES = ("rms_lf", "rms_ap", "spike_amplitude")
+UV = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
+
+
+def slice_quad(corners_um):
+    """Return a centered quad measured in physical micrometres.
+
+    Corners are TL, BL, TR, BR; image row zero always appears at the top.
+    """
+    corners = np.asarray(corners_um, dtype=np.float32)
+    if corners.shape != (4, 3) or not np.isfinite(corners).all():
+        raise ValueError("slice must have four finite physical corners")
+    width = float(np.linalg.norm(corners[2] - corners[0]))
+    height = float(np.linalg.norm(corners[1] - corners[0]))
+    if min(width, height) <= 0:
+        raise ValueError("slice must have four non-degenerate physical corners")
+    x, y = width / 2, height / 2
+    return np.array([[-x, y, 0], [-x, -y, 0], [x, y, 0], [x, -y, 0]], np.float32)
+
+
+def with_opacity(rgba, opacity):
+    """Scale alpha without altering the exact scalar RGB lookup colors."""
+    result = np.array(rgba, dtype=np.uint8, order="C", copy=True)
+    result[..., 3] = np.rint(result[..., 3].astype(float) * opacity).astype(np.uint8)
+    return result
+
+
+class MediaRenderer:
+    def __init__(self, controller, width=1280, height=720):
+        self.controller = controller
+        self.width, self.height = int(width), int(height)
+        if min(self.width, self.height) <= 0:
+            raise ValueError("window dimensions must be positive")
+        self.scene = self.app = self.view = None
+        self._callbacks = []
+        self._arrays = {}
+        self._error = None
+        self._last_frame = None
+        self._last_point_size = self._last_brain_opacity = self._last_plane_opacity = (
+            None
+        )
+        self._clock_time = None
+
+    @staticmethod
+    def _check(status, name):
+        if status != 0:
+            raise RuntimeError(f"{name} failed with status {status}")
+
+    @staticmethod
+    def _required(handle, name):
+        if not handle:
+            raise RuntimeError(f"{name} returned no handle")
+        return handle
+
+    def _data(self, visual, key, value):
+        # Own arrays for the scene lifetime even when the facade copies uploads.
+        value = np.ascontiguousarray(value)
+        self._arrays[(id(visual), key)] = value
+        self._check(self.dvz.dvz_visual_set_data(visual, key, value), key)
+
+    def _add(self, panel, visual):
+        self._check(self.dvz.dvz_panel_add_visual(panel, visual, None), "add visual")
+        return visual
+
+    def _panel(self, figure, x, width):
+        dvz = self.dvz
+        desc = dvz.dvz_panel_desc()
+        desc.x, desc.y, desc.width, desc.height = x, 0, width, 1
+        panel = self._required(dvz.dvz_panel(figure, ctypes.byref(desc)), "panel")
+        self._check(
+            dvz.dvz_panel_set_background_color(panel, dvz.DvzColor(255, 255, 255, 255)),
+            "white background",
+        )
+        return panel
+
+    def _image(self, panel, positions, pixels, *, spatial):
+        dvz = self.dvz
+        visual = self._required(dvz.dvz_image(self.scene, 0), "image")
+        self._data(visual, "position", positions)
+        self._data(visual, "texcoords", UV)
+        field = dvz.dvz_sampled_field_from_array(self.scene, pixels)
+        self._check(dvz.dvz_visual_set_field(visual, b"field", field), "image field")
+        self._check(
+            dvz.dvz_visual_set_alpha_mode(
+                visual, dvz.DVZ_ALPHA_WBOIT if spatial else dvz.DVZ_ALPHA_BLENDED
+            ),
+            "image alpha",
+        )
+        self._check(dvz.dvz_visual_set_depth_test(visual, spatial), "image depth")
+        return self._add(panel, visual), field
+
+    def _fit_slice(self, positions):
+        # Native fitting uses the current plot rectangle after decorations and
+        # window resize. Equal XY screen scale preserves the physical shape.
+        dvz = self.dvz
+        desc = dvz.dvz_panel_view2d_desc()
+        desc.mode = dvz.DVZ_PANEL_VIEW2D_CONTAIN
+        desc.aspect = dvz.DVZ_PANEL_VIEW2D_ASPECT_EQUAL
+        desc.padding = 0.08
+        desc.domain_x[:] = (positions[:, 0].min(), positions[:, 0].max())
+        desc.domain_y[:] = (positions[:, 1].min(), positions[:, 1].max())
+        desc.has_domain_x = desc.has_domain_y = True
+        self._check(
+            dvz.dvz_panel_set_view2d(self.right, ctypes.byref(desc)),
+            "slice equal-scale fitting",
+        )
+
+    def _prepare(self):
+        from ibl_datoviz.atlas import AtlasMesh
+
+        dvz = self.dvz
+        self.mesh = AtlasMesh.from_pack(self.controller.data.mesh_path)
+        self.scene = self._required(dvz.dvz_scene(), "scene")
+        figure = self._required(
+            dvz.dvz_figure(self.scene, self.width, self.height, 0), "figure"
+        )
+        sweep = self.controller.state.mode == "sweep"
+        self.left = self._panel(figure, 0, 0.5 if sweep else 1)
+        self.right = self._panel(figure, 0.5, 0.5) if sweep else None
+        camera = dvz.dvz_camera_desc()
+        camera.view.eye[:] = (2.6, 2.2, 2.8)
+        camera.view.target[:] = (0, 0, 0)
+        # Atlas world axes are ML/AP/DV; superior is +DV.
+        camera.view.up[:] = (0, 0, 1)
+        camera.projection.fov_y = 0.66
+        camera.projection.near_clip, camera.projection.far_clip = 0.05, 100
+        self._check(
+            dvz.dvz_panel_set_camera_desc(self.left, ctypes.byref(camera)), "camera"
+        )
+        self.brain = self._required(dvz.dvz_mesh(self.scene, 0), "brain mesh")
+        shell_positions = getattr(self.controller.data, "brain_positions_um", None)
+        if shell_positions is not None:
+            self.brain_positions = self.mesh.normalize_points(shell_positions)
+            normals = self.controller.data.brain_normals
+            indices = self.controller.data.brain_indices
+        else:
+            # Legacy prepared bundles can still use the regional mesh pack.
+            self.brain_positions = self.mesh.positions
+            normals, indices = self.mesh.normals, self.mesh.indices
+        self._data(self.brain, "position", self.brain_positions)
+        self._data(self.brain, "normal", normals)
+        self._check(dvz.dvz_visual_set_index_data(self.brain, indices), "mesh indices")
+        self._check(
+            dvz.dvz_visual_set_alpha_mode(self.brain, dvz.DVZ_ALPHA_WBOIT),
+            "mesh transparency",
+        )
+        self._check(dvz.dvz_visual_set_depth_test(self.brain, True), "mesh depth")
+        self._add(self.left, self.brain)
+        self.points = self._required(dvz.dvz_point(self.scene, 0), "channel points")
+        self._data(
+            self.points,
+            "position",
+            self.mesh.normalize_points(self.controller.data.positions_um),
+        )
+        style = dvz.dvz_point_style_desc()
+        style.aspect, style.stroke_width_px = dvz.DVZ_SHAPE_ASPECT_FILLED, 0
+        self._check(
+            dvz.dvz_point_set_style(self.points, ctypes.byref(style)), "point style"
+        )
+        self._check(
+            dvz.dvz_visual_set_alpha_mode(self.points, dvz.DVZ_ALPHA_WBOIT),
+            "point transparency",
+        )
+        self._check(dvz.dvz_visual_set_depth_test(self.points, True), "point depth")
+        self._add(self.left, self.points)
+        frame = self.controller.frame()
+        self.plane, self.plane_field = self._image(
+            self.left,
+            self.mesh.normalize_points(frame.plane_corners_um),
+            with_opacity(frame.slice_rgba, self.controller.state.plane_opacity),
+            spatial=True,
+        )
+        if sweep:
+            positions = slice_quad(frame.plane_corners_um)
+            self._fit_slice(positions)
+            self.slice_image, self.slice_field = self._image(
+                self.right, positions, frame.slice_rgba, spatial=False
+            )
+        self._make_scale(frame)
+        self.update()
+        return figure
+
+    def _make_scale(self, frame):
+        dvz = self.dvz
+        palette = np.asarray(self.controller.data.palette, dtype=np.uint8)
+        colors = (dvz.DvzColor * len(palette))(
+            *(dvz.DvzColor(*(int(c) for c in row[:3]), 255) for row in palette)
+        )
+        cmap = self._required(
+            dvz.dvz_colormap_custom(
+                self.scene, b"ephys_exact_lut", colors, len(palette)
+            ),
+            "colormap",
+        )
+        desc = dvz.dvz_scale_desc()
+        desc.kind = dvz.DVZ_SCALE_CONTINUOUS
+        self.scale = self._required(
+            dvz.dvz_scale(self.scene, ctypes.byref(desc)), "scale"
+        )
+        self._check(dvz.dvz_scale_set_colormap(self.scale, cmap), "scale colormap")
+        desc = dvz.dvz_colorbar_desc()
+        desc.anchor = dvz.DVZ_SCENE_ANCHOR_PANEL_RIGHT
+        desc.orientation = dvz.DVZ_COLORBAR_ORIENTATION_VERTICAL
+        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = 100, 20, 12
+        self.colorbar = self._required(
+            dvz.dvz_colorbar(self.right or self.left, self.scale, ctypes.byref(desc)),
+            "colorbar",
+        )
+        self.colorbar_desc = desc
+
+    def update(self):
+        """Update retained attributes, without recreating scene-owned resources."""
+        dvz, state = self.dvz, self.controller.state
+        frame = self.controller.frame()
+        previous = self._last_frame
+        if previous is None or previous.channel_colors is not frame.channel_colors:
+            self._data(self.points, "color", frame.channel_colors)
+        if state.point_size_px != self._last_point_size:
+            self._data(
+                self.points,
+                "diameter_px",
+                np.full(len(frame.channel_colors), state.point_size_px, np.float32),
+            )
+        if state.brain_opacity != self._last_brain_opacity:
+            colors = np.tile(
+                np.array([170, 184, 196, round(255 * state.brain_opacity)], np.uint8),
+                (len(self.brain_positions), 1),
+            )
+            self._data(self.brain, "color", colors)
+        changed = previous is None or previous.slice_rgba is not frame.slice_rgba
+        if changed or state.plane_opacity != self._last_plane_opacity:
+            dvz.dvz_sampled_field_update_from_array(
+                self.plane_field, with_opacity(frame.slice_rgba, state.plane_opacity)
+            )
+        if previous is None or previous.ap_um != frame.ap_um:
+            self._data(
+                self.plane,
+                "position",
+                self.mesh.normalize_points(frame.plane_corners_um),
+            )
+        if self.right and changed:
+            dvz.dvz_sampled_field_update_from_array(self.slice_field, frame.slice_rgba)
+        if previous is None or previous.feature != frame.feature:
+            self._check(
+                dvz.dvz_scale_set_domain(self.scale, *frame.color_range), "scale domain"
+            )
+            self._check(
+                dvz.dvz_scale_set_view_range(self.scale, *frame.color_range),
+                "scale range",
+            )
+            self._title = f"{frame.label} ({frame.unit})".encode()
+            self.colorbar_desc.title = self._title
+            self._check(
+                dvz.dvz_colorbar_set_layout(
+                    self.colorbar, ctypes.byref(self.colorbar_desc)
+                ),
+                "colorbar title",
+            )
+        self._last_frame = frame
+        self._last_point_size, self._last_brain_opacity, self._last_plane_opacity = (
+            state.point_size_px,
+            state.brain_opacity,
+            state.plane_opacity,
+        )
+
+    def _gui(self, gui, _view, _user):
+        dvz, state = self.dvz, self.controller.state
+        changes = {}
+        if dvz.dvz_gui_begin(gui, b"Ephys atlas", None, 0):
+            frame = self._last_frame
+            dvz.dvz_gui_text(
+                gui, f"{frame.label} | {frame.unit} | AP {frame.ap_um:.0f} um".encode()
+            )
+            dvz.dvz_gui_text(
+                gui,
+                b"Recorded channels + regional means"
+                if state.mode == "features"
+                else b"Recorded channels | predicted volume",
+            )
+            play = ctypes.c_bool(state.playing)
+            if dvz.dvz_gui_checkbox(gui, b"Play", ctypes.byref(play)):
+                changes["playing"] = play.value
+            if state.mode == "features":
+                index = ctypes.c_int(FEATURES.index(state.feature))
+                items = (ctypes.c_char_p * 3)(*(s.encode() for s in FEATURES))
+                if dvz.dvz_gui_combo(gui, b"Feature", ctypes.byref(index), items, 3):
+                    changes["feature"] = FEATURES[index.value]
+            sliders = [
+                ("ap_um", "AP (um)", *self.controller.ap_bounds_um),
+                ("point_size_px", "Point size (px)", 0.5, 10),
+                ("brain_opacity", "Brain opacity", 0, 0.5),
+                ("plane_opacity", "Plane opacity", 0, 1),
+            ]
+            sliders += (
+                [
+                    ("fade_width_um", "Slice proximity (um)", 25, 1000),
+                    ("sweep_speed_um_s", "Sweep speed (um/s)", 0, 2000),
+                ]
+                if state.mode == "sweep"
+                else [("feature_hold_s", "Feature duration (s)", 1, 10)]
+            )
+            sliders += [("orbit_speed_deg_s", "Orbit (degrees/s)", 0, 90)]
+            for key, label, lo, hi in sliders:
+                value = ctypes.c_float(getattr(state, key))
+                if dvz.dvz_gui_slider_float(
+                    gui, label.encode(), ctypes.byref(value), lo, hi
+                ):
+                    changes[key] = value.value
+            dvz.dvz_gui_text(gui, b"Drag to rotate; scroll to zoom. Pause to inspect.")
+        dvz.dvz_gui_end(gui)
+        if changes:
+            self.controller.set_state(**changes)
+            # A paused view may not emit another frame for hours. GUI changes
+            # establish a fresh timeline anchor, rather than inheriting idle time.
+            self._clock_time = None
+            self.update()
+            dvz.dvz_view_request_frame(self.view)
+
+    def _frame_delta(self, now):
+        previous = self._clock_time
+        self._clock_time = now
+        return 0.0 if previous is None else max(0.0, now - previous)
+
+    def _guard(self, callback):
+        def guarded(*args):
+            try:
+                callback(*args)
+            except Exception as exc:
+                self._error = exc
+                self.dvz.dvz_app_stop(self.app)
+
+        self._callbacks.append(guarded)
+        return guarded
+
+    def run(self, frames=0):
+        """Create one persistent native scene and release it after the window closes."""
+        import datoviz as dvz
+
+        self.dvz = dvz
+        gui_set = frame_set = False
+        try:
+            figure = self._prepare()
+            self.app = self._required(dvz.dvz_app(self.scene), "app")
+            self.view = self._required(
+                dvz.dvz_view_window(
+                    self.app, figure, self.width, self.height, b"Ephys atlas media"
+                ),
+                "view",
+            )
+            native_controller = self._required(
+                dvz.dvz_arcball(self.scene, None), "arcball controller"
+            )
+            self._check(
+                dvz.dvz_view_bind_controller(
+                    self.view, self.left, native_controller, dvz.DVZ_DIM_MASK_XYZ
+                ),
+                "bind arcball",
+            )
+            self.arcball = self._required(
+                dvz.dvz_controller_arcball(native_controller), "arcball"
+            )
+            self._required(dvz.dvz_view_gui(self.view, None), "GUI overlay")
+            self._check(
+                dvz.dvz_view_set_gui_callback(self.view, self._guard(self._gui), None),
+                "GUI callback",
+            )
+            gui_set = True
+            self._clock_time = time.monotonic()
+            last_angle = self.controller.state.orbit_degrees
+
+            def on_frame(_view, _user):
+                nonlocal last_angle
+                now = time.monotonic()
+                self.controller.advance(self._frame_delta(now))
+                angle = self.controller.state.orbit_degrees
+                delta = (angle - last_angle + 180) % 360 - 180
+                if delta:
+                    axis = (ctypes.c_float * 3)(0, 0, 1)
+                    self._check(
+                        dvz.dvz_arcball_rotate_axis(
+                            self.arcball, math.radians(delta), axis
+                        ),
+                        "orbit",
+                    )
+                last_angle = angle
+                self.update()
+                if self.controller.state.playing:
+                    dvz.dvz_view_request_frame(self.view)
+
+            self._check(
+                dvz.dvz_view_set_frame_callback(self.view, self._guard(on_frame), None),
+                "frame callback",
+            )
+            frame_set = True
+            dvz.dvz_app_run(self.app, int(frames))
+            if self._error:
+                raise RuntimeError("native callback failed") from self._error
+        finally:
+            if self.view:
+                if frame_set:
+                    dvz.dvz_view_set_frame_callback(self.view, None, None)
+                if gui_set:
+                    dvz.dvz_view_set_gui_callback(self.view, None, None)
+            if self.app:
+                dvz.dvz_app_destroy(self.app)
+                self.app = self.view = None
+            if self.scene:
+                dvz.dvz_scene_destroy(self.scene)
+                self.scene = None
+            self._callbacks.clear()
+            self._arrays.clear()

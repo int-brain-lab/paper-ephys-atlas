@@ -1,0 +1,154 @@
+"""CPU checks for slice orientation, exact color retention and native cleanup."""
+
+import ctypes
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sources.media.renderer import MediaRenderer, UV, slice_quad, with_opacity
+
+
+def test_slice_orientation_and_physical_aspect():
+    corners = np.array([[0, 0, 3], [0, 0, 0], [6, 0, 3], [6, 0, 0]])
+    quad = slice_quad(corners)
+    assert quad[0, 1] > quad[1, 1]  # image row zero is dorsal/top
+    assert quad[0, 0] < quad[2, 0]  # image column zero is left
+    assert quad[2, 0] - quad[0, 0] == pytest.approx(6)
+    assert quad[0, 1] - quad[1, 1] == pytest.approx(3)
+    np.testing.assert_array_equal(UV, [[0, 0], [0, 1], [1, 0], [1, 1]])
+    with pytest.raises(ValueError):
+        slice_quad(np.zeros((4, 3)))
+
+
+def test_opacity_preserves_scalar_rgb_and_missing_pixels():
+    original = np.array([[[11, 24, 253, 255], [19, 25, 12, 0]]], np.uint8)
+    rgba = with_opacity(original, 0.5)
+    np.testing.assert_array_equal(rgba[..., :3], original[..., :3])
+    np.testing.assert_array_equal(rgba[..., 3], [[128, 0]])
+    assert original[0, 0, 3] == 255
+
+
+def test_run_cleans_scene_when_app_creation_fails(monkeypatch):
+    events = []
+    fake = SimpleNamespace(
+        dvz_app=lambda scene: None,
+        dvz_scene_destroy=lambda scene: events.append(("destroy", scene)),
+    )
+    monkeypatch.setitem(sys.modules, "datoviz", fake)
+    renderer = MediaRenderer(None)
+
+    def prepare():
+        renderer.scene = "scene"
+        return "figure"
+
+    monkeypatch.setattr(renderer, "_prepare", prepare)
+    with pytest.raises(RuntimeError, match="app returned no handle"):
+        renderer.run()
+    assert events == [("destroy", "scene")]
+    assert renderer.scene is None
+
+
+def test_callback_error_stops_native_loop_and_keeps_exception():
+    events = []
+    renderer = MediaRenderer(None)
+    renderer.app = "app"
+    renderer.dvz = SimpleNamespace(dvz_app_stop=lambda app: events.append(app))
+    error = ValueError("bad scientific input")
+
+    def fail():
+        raise error
+
+    renderer._guard(fail)()
+    assert events == ["app"]
+    assert renderer._error is error
+
+
+def test_orbit_updates_do_not_upload_dense_arrays_or_slice_again():
+    frame = SimpleNamespace(
+        channel_colors=np.zeros((3, 4), np.uint8),
+        slice_rgba=np.zeros((2, 2, 4), np.uint8),
+        ap_um=100,
+        plane_corners_um=np.zeros((4, 3)),
+        feature="rms_lf",
+    )
+    state = SimpleNamespace(
+        point_size_px=2, brain_opacity=0.1, plane_opacity=0.5, orbit_degrees=90
+    )
+    renderer = MediaRenderer(SimpleNamespace(state=state, frame=lambda: frame))
+    renderer._last_frame = frame
+    renderer._last_point_size = 2
+    renderer._last_brain_opacity = 0.1
+    renderer._last_plane_opacity = 0.5
+    renderer.right = True
+    # No backend methods exist: any unnecessary upload would fail this check.
+    renderer.dvz = SimpleNamespace()
+    renderer.update()
+
+
+def test_panel_rectangles_use_normalized_figure_coordinates():
+    class Descriptor(ctypes.Structure):
+        _fields_ = [(key, ctypes.c_float) for key in ("x", "y", "width", "height")]
+
+    rectangles = []
+
+    def panel(_figure, pointer):
+        desc = ctypes.cast(pointer, ctypes.POINTER(Descriptor)).contents
+        rectangles.append((desc.x, desc.y, desc.width, desc.height))
+        return "panel"
+
+    renderer = MediaRenderer(None, width=1280, height=720)
+    renderer.dvz = SimpleNamespace(
+        dvz_panel_desc=Descriptor,
+        dvz_panel=panel,
+        DvzColor=lambda *args: args,
+        dvz_panel_set_background_color=lambda *args: 0,
+    )
+    renderer._panel("figure", 0, 0.5)
+    renderer._panel("figure", 0.5, 0.5)
+    assert rectangles == [(0, 0, 0.5, 1), (0.5, 0, 0.5, 1)]
+
+
+def test_native_slice_fitting_preserves_aspect_after_plot_resize():
+    class Descriptor(ctypes.Structure):
+        _fields_ = [
+            ("mode", ctypes.c_int),
+            ("aspect", ctypes.c_int),
+            ("padding", ctypes.c_double),
+            ("domain_x", ctypes.c_double * 2),
+            ("domain_y", ctypes.c_double * 2),
+            ("has_domain_x", ctypes.c_bool),
+            ("has_domain_y", ctypes.c_bool),
+        ]
+
+    snapshots = []
+
+    def fit(_panel, pointer):
+        desc = ctypes.cast(pointer, ctypes.POINTER(Descriptor)).contents
+        snapshots.append(
+            (desc.mode, desc.aspect, tuple(desc.domain_x), tuple(desc.domain_y))
+        )
+        return 0
+
+    renderer = MediaRenderer(None)
+    renderer.right = "panel"
+    renderer.dvz = SimpleNamespace(
+        dvz_panel_view2d_desc=Descriptor,
+        DVZ_PANEL_VIEW2D_CONTAIN=1,
+        DVZ_PANEL_VIEW2D_ASPECT_EQUAL=2,
+        dvz_panel_set_view2d=fit,
+    )
+    corners = [[0, 0, 3], [0, 0, 0], [6, 0, 3], [6, 0, 0]]
+    renderer._fit_slice(slice_quad(corners))
+    assert snapshots == [(1, 2, (-3, 3), (-1.5, 1.5))]
+
+
+def test_play_after_idle_starts_without_advancing_through_idle_interval():
+    renderer = MediaRenderer(None)
+    assert renderer._frame_delta(10) == 0
+    assert renderer._frame_delta(10.25) == pytest.approx(0.25)
+    # GUI changes, including Play, reset the clock alongside controller anchor.
+    renderer._clock_time = None
+    assert renderer._frame_delta(3600) == 0
+    assert renderer._frame_delta(3600.1) == pytest.approx(0.1)
