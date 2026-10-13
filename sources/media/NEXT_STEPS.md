@@ -13,10 +13,30 @@ names below identify historical batches; those branches have been consolidated.
 Region/hemisphere appearance, multiple independent insertions and volume-free
 navigation are implemented in the package. They are optional for these videos.
 
-The current follow-up prepares reproducible restored-feature examples, an
+The follow-up implements reproducible restored-feature examples, an
 acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
+
+## Acceptance reporting follow-up — October 13 2026
+
+`acceptance_report.py` links the existing 72 scientific cases to 12 shared CPU
+slice references, two contact sheets and JSON/Markdown reports. Input provenance,
+source bytes, scientific array hashes and image hashes are retained. Camera and
+draw-order aliases are explicit; the CPU images do not render those inputs.
+The default completes CPU preparation; requested `shared-wboit` or
+`plane-depth-cutout` profiles record pending results and exit 2. No native
+acceptance is claimed. Existing output directories, mismatched references and
+changed source/manifest/image bytes fail without a success receipt.
+
+Validation: **98 paper CPU tests pass, zero skips**; Ruff lint/formatting and
+whitespace checks pass. A real W39 report is in ignored
+`build/media/review-followup-acceptance/`, including `report.md`, `report.json`
+and `references/`. Both sheets were inspected. The package follow-up passes
+404 tests with zero skips, new real-data example startup/capture, strict docs
+and isolated Python 3.10/3.13 wheel CPU checks. See its `docs/NEXT_STEPS.md`.
+No anatomy or Datoviz source/build/pin was changed. Final native mixed-profile
+acceptance, video presentation and scientific review remain open.
 
 ## Implemented video production batch — October 13 2026
 
