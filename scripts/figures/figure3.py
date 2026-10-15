@@ -914,7 +914,7 @@ def _panel_d_distributions(bundle, fig_cfg):
         ("peak_to_trough_ratio_log", "Peak/trough ratio (log)", 1.0, 0.0),
         ("spike_width_secs", "Spike width (ms)", 1e3, sample_s),
         # Model-space waveforms are max-abs normalised: amplitude per ms, as in Supp. Fig. 2.
-        ("depolarisation_slope", "Depolarization slope (norm. amp./ms)", 1e-3, 0.0),
+        ("repolarisation_slope", "Repolarization slope (norm. amp./ms)", 1e-3, 0.0),
     ]
     selected = [
         _feature_index(data.waveform_feature_names, key) for key, _, _, _ in requested_features
@@ -999,7 +999,7 @@ def _panel_d_distributions(bundle, fig_cfg):
     return out
 
 
-PANEL_D_CACHE_VERSION = 10  # 10: the hierarchical GMM with the members readout
+PANEL_D_CACHE_VERSION = 11  # 11: repolarization instead of depolarization slope
 
 
 def _model_tag(bundle) -> str:
@@ -1149,7 +1149,7 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
     feature_titles = list(
         distributions.get(
             "_feature_titles",
-            ["Peak/trough ratio (log)", "Spike width (ms)", "Depolarization slope (norm. amp./ms)"],
+            ["Peak/trough ratio (log)", "Spike width (ms)", "Repolarization slope (norm. amp./ms)"],
         )
     )
     feature_scales = list(

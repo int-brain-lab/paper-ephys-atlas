@@ -108,7 +108,6 @@ class PanelFeature(NamedTuple):
 PANEL_FEATURES = (
     PanelFeature("spike_width_secs", "Spike width", "ms", 1e3),
     PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0),
-    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3),
     PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3),
 )
 
@@ -662,8 +661,8 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     )
 
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0] * 1.10, 9.4)
-    outer = fig.add_gridspec(3, 1, height_ratios=[1.8, 3.65, 1.85], hspace=0.26)
+    fig.set_size_inches(fig.get_size_inches()[0] * 1.10, 8.5)
+    outer = fig.add_gridspec(3, 1, height_ratios=[1.8, 2.75, 1.85], hspace=0.26)
     draw_panel_a(fig, outer[0], examples)
     predictions, markers = draw_panel_b(fig, outer[1], bundle, methods, feature_indices, fig_cfg)
     ax_c = fig.add_subplot(outer[2])
