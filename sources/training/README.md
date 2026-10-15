@@ -10,7 +10,7 @@ One entry point per published model family. Each trains **from scratch** and wri
 | Region classifier | `sources/training/train_region_classifier.py` | `int-brain-lab/ea-decoder-channel-xgboost` | `xgboost` |
 | Channel-level interpolation model (spatial encoder) | `scripts/run_channel_model.py --mode train` | `int-brain-lab/ea-encoder-channel` | `transformer` |
 | Unit-level interpolation model | `scripts/run_unit_model.py --mode train` | `int-brain-lab/ea-encoder-unit` | `hierarchical_gmm` |
-| Channel transformer | `scripts/train_and_package_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | `transformer` |
+| Channel transformer (ProbeTransformer) | `sources/training/train_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | — |
 
 The two interpolation models are trained, packaged (model card, golden example + `selftest`,
 checksums) and published (unless `--no-upload`) in one command by their `scripts/run_*_model.py`
@@ -97,6 +97,36 @@ the point-cloud U-Net), `PT_USE_TARGET_LOC=1|0`, `PT_SEED`, `PT_EPOCHS`, and
 `$PT_REPO/.venv/bin/python`, and passes the path variables through. The splits depend on
 `ephysatlas.fixtures.misaligned_pids` and `spike_ephys.config.FEATURE_LIST`: if either changes,
 step a gives different splits, so train on the committed ones.
+
+## 4. Channel transformer (ProbeTransformer)
+
+Predicts a Cosmos region per channel from the channel voltage features alone (no spike sorting).
+A transformer reads a whole probe at once, with each channel's depth (`axial_um`) as position.
+It trains one model per seed (5 by default) and packages them as one ensemble release.
+
+Two steps. The train/val/test split is **not** drawn by the trainer: it reads the folder written
+by `make_train_val_test_split.py`, so run that first, once per vintage. Commit the split
+(`sources/training/splits/<vintage>`) so the run can be reproduced.
+
+```bash
+# a. the split (70/15/15 by probe, seed 42, misaligned and NaN-feature probes excluded)
+python sources/training/make_train_val_test_split.py \
+    --path_features ~/data/ephys-atlas/features/ea_active/2026_W39/agg_full \
+    --out_dir sources/training/splits/2026_W39
+
+# b. train the seeds and package the release (needs a GPU)
+python sources/training/train_probe_transformer.py \
+    --vintage 2026_W39 \
+    --data-dir ~/data/ephys-atlas/features
+```
+
+Required: `--vintage`, `--data-dir` (features root; tables are read from, or downloaded to,
+`<data-dir>/ea_active/<vintage>/agg_full`). `--split-dir` defaults to
+`sources/training/splits/<vintage>`; the trainer stops with the command to run if it is missing.
+Output goes to `--out-dir` (default `<data-dir>/models/<vintage>_probe_transformer`): one
+`SEED0k/` per run (predictions, confusion matrix, training curves) and the release in
+`ea-decoder-channel-transformer/`. Extras: `--seeds`, `--epochs` (for a quick smoke test),
+`--project`. Hyperparameters are the `HPARAMS` block at the top of the script. See `--help`.
 
 ## Publishing a trained model
 
