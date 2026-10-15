@@ -7,24 +7,25 @@ release ``AlonSaguy/ephys-atlas-models`` (tag ``2026_W26``) predates that format
 ``load_pretrained`` cannot read it as-is (``SpatialEncoder``/``UnitEncoder`` raise without their
 manifest).
 
-This tool bridges the two. It downloads the combined release and emits two **local** directories,
-one per family, each in the per-family format:
+This tool bridges the two for the channel-level model. It downloads the combined release and emits
+a **local** directory in the per-family format:
 
     <out-root>/ea-encoder-channel/   # channel-level interpolation model (spatial encoder)
-    <out-root>/ea-encoder-unit/      # unit-level interpolation model (K=25 / context / kNN=20)
 
-New vintages are trained and published directly by ``scripts/run_channel_model.py`` and
-``scripts/run_unit_model.py``; this tool only re-wraps the historical combined release.
+The release's unit-level model predates the current unit-level model (a hierarchical mixture), which
+``UnitEncoder`` loads, so it is not re-wrapped. New vintages are trained and published directly by
+``scripts/run_channel_model.py`` and ``scripts/run_unit_model.py``; this tool only re-wraps the
+historical combined release.
 
-For each family it reconstructs a training-style metadata dict from the release's own
-``config.json``/``features.json`` and hands it straight to the *real*
+It reconstructs a training-style metadata dict from the release's own ``config.json`` /
+``features.json`` and hands it straight to the *real*
 :func:`ephys_atlas.model_packaging.write_manifest` -- so the synthesized
 ``ephysatlas_model.json`` is correct by construction, identical in shape to what the training
 pipeline writes, and the output is meta-free (no ``meta.yaml`` scaffold). Checksums are written
 last.
 
 ``load_pretrained("<out-root>/ea-encoder-channel")`` then loads the model. Once verified locally,
-the same directories upload to ``int-brain-lab/ea-encoder-channel`` / ``ea-encoder-unit`` with
+the same directory uploads to ``int-brain-lab/ea-encoder-channel`` with
 ``scripts/publish_model_to_hf.py --upload`` (or the ``--upload`` flag here).
 
 Usage::
@@ -41,7 +42,6 @@ feature table to rebuild -- see ``--features``; ``figure2`` does not need it.
 
 # %%
 import argparse
-import json
 import logging
 import os
 import shutil
@@ -61,19 +61,6 @@ DEFAULT_REVISION = "2026_W26"
 # Per-family output directory names. write_manifest records `model_id = <dir name>`, so these
 # double as the model ids and mirror the intended Hub repo names (int-brain-lab/<name>).
 CHANNEL_DIR_NAME = "ea-encoder-channel"
-UNIT_DIR_NAME = "ea-encoder-unit"
-
-# The fitted stages of the unit model, as the combined release stores them under models/unit/.
-UNIT_MODEL_FILES = (
-    model_registry.UNIT_AE_FILE,
-    model_registry.UNIT_SCALER_FILE,
-    model_registry.UNIT_GMM_FILE,
-    "global_gmm_summary.json",
-    model_registry.UNIT_CONTEXT_TRANSFORM_FILE,
-    model_registry.UNIT_CONTEXT_WEIGHTS_FILE,
-    "conditioning_summary.json",
-    model_registry.UNIT_KNN_BANK_FILE,
-)
 
 
 # %%
@@ -123,45 +110,6 @@ def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
     }
 
 
-def build_unit_meta(unit_config: dict, vintage: str, project: str, features: list) -> dict:
-    """Reconstruct the metadata dict a unit-model publish would have carried.
-
-    Maps the release's unit ``config.json`` (the training ``Config``) onto the ``UPPER_CASE`` keys
-    :func:`model_packaging._blocks_unit_encoding` reads.
-
-    Args:
-        unit_config (dict): The release ``models/unit/config.json``.
-        vintage (str): Release tag, e.g. ``"2026_W26"``.
-        project (str): ONE/S3 project the unit data come from.
-        features (list): The phenotype features the kNN bank projects, in order.
-
-    Returns:
-        dict: An ``UPPER_CASE`` metadata dict, ready to hand to ``write_manifest``.
-    """
-    modalities = ["waveform"]
-    if unit_config.get("use_acg", True):
-        modalities.append("acg")
-    if unit_config.get("use_stpc", True):
-        modalities.append("stpc")
-    modality_latent_dim = int(unit_config.get("modality_latent_dim", 20))
-    return {
-        # The bare class name is what MODEL_CLASS_TASKS keys on for this family.
-        "MODEL_CLASS": "UnitAutoencoder",
-        "VINTAGE": str(vintage),
-        "RANDOM_SEED": int(unit_config.get("seed", 0)),
-        "FEATURES": [str(f) for f in features],
-        "MODALITIES": modalities,
-        "MODALITY_LATENT_DIM": modality_latent_dim,
-        "LATENT_DIM": modality_latent_dim * len(modalities),
-        "GMM_COMPONENTS": int(unit_config.get("gmm_components", 25)),
-        "GMM_COVARIANCE_TYPE": str(unit_config.get("gmm_covariance_type", "full")),
-        "KNN_K": int(unit_config.get("knn_decoder_k", 20)),
-        "N_CELL_PCS": int(unit_config.get("n_cell_pcs", 50)),
-        "N_GENE_PCS": int(unit_config.get("n_gene_pcs", 50)),
-        "PROJECT": str(project),
-    }
-
-
 # %%
 # ----------------------------------------------------------------------------------------------
 # I/O: download + per-family staging.
@@ -182,19 +130,16 @@ def _copy_into(src: Path, dst_dir: Path, dst_name: str = None) -> Path:
     return dst
 
 
-def download_release(revision: str, dst: Path, source_repo: str, with_data: bool) -> Path:
-    """Download the combined release into ``dst`` (classic transport, Xet disabled).
+def download_release(revision: str, dst: Path, source_repo: str) -> Path:
+    """Download the channel-level part of the combined release into ``dst`` (Xet disabled).
 
     Xet (HF's large-file transport) is unreliable in some sandboxes; disabling it routes every
-    file through ``huggingface.co`` directly, which is slower but robust. The heavy per-unit atlas
-    arrays under ``data/unit/`` are skipped unless ``with_data`` -- they are only needed to render
-    the unit figures, not to repackage.
+    file through ``huggingface.co`` directly, which is slower but robust.
 
     Args:
         revision (str): Source tag/branch.
         dst (Path): Local directory to populate.
         source_repo (str): Source HF repo id.
-        with_data (bool): Also fetch the ~1.5 GB ``data/unit/*.npy`` arrays.
 
     Returns:
         Path: ``dst``.
@@ -205,12 +150,10 @@ def download_release(revision: str, dst: Path, source_repo: str, with_data: bool
 
     allow = [
         "*.json", "README.md", ".gitattributes",
-        "models/channel/*", "models/unit/*",
+        "models/channel/*",
         "context/*.npy", "preprocessing/*.npz", "results/**",
     ]
-    if with_data:
-        allow.append("data/unit/*.npy")
-    _logger.info(f"downloading {source_repo}@{revision} -> {dst} (with_data={with_data})")
+    _logger.info(f"downloading {source_repo}@{revision} -> {dst}")
     snapshot_download(
         source_repo, repo_type="model", revision=revision,
         local_dir=str(dst), allow_patterns=allow, max_workers=3,
@@ -299,67 +242,6 @@ def _load_portable(path: Path):
             pathlib.WindowsPath = original
 
 
-def stage_unit(src: Path, out_root: Path, vintage: str) -> Path:
-    """Emit the unit-level model directory in the per-family format.
-
-    Copies the fitted stages to the directory root, re-saves the autoencoder with a portable
-    (JSON) config, writes the released configuration without local paths, copies the frozen
-    context volumes, statistics, split and summary, precomputes the component feature
-    expectations ``predict`` mixes, reconstructs the metadata dict and finalizes.
-
-    Returns:
-        Path: The staged directory.
-    """
-    import torch
-    from ephysatlas.unit_level_encoder.config import Config
-    from ephysatlas.unit_level_encoder.pipeline import (
-        compute_component_features,
-        save_component_features,
-    )
-
-    src = Path(src)
-    unit_src = src.joinpath("models/unit")
-    out = Path(out_root).joinpath(UNIT_DIR_NAME)
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    _logger.info(f"staging unit model -> {out}")
-
-    cfg = Config.from_json(unit_src.joinpath(model_registry.UNIT_CONFIG_FILE), device="cpu")
-    for name in UNIT_MODEL_FILES:
-        _copy_into(unit_src.joinpath(name), out, name)
-    payload = _load_portable(out.joinpath(model_registry.UNIT_AE_FILE))
-    payload["config"] = cfg.to_release_dict()
-    torch.save(payload, out.joinpath(model_registry.UNIT_AE_FILE))
-    out.joinpath(model_registry.UNIT_CONFIG_FILE).write_text(json.dumps(cfg.to_release_dict(), indent=2) + "\n")
-    for name in model_registry.ENCODER_CONTEXT_FILES:
-        _copy_into(src.joinpath("context", name), out, name)
-    _copy_into(unit_src.joinpath(model_packaging.MODEL_SPLIT_FILE), out, model_packaging.MODEL_SPLIT_FILE)
-    stats = src.joinpath(model_registry.UNIT_STATS_FILE)
-    if stats.exists():
-        out.joinpath(model_registry.UNIT_STATS_FILE).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(stats, out.joinpath(model_registry.UNIT_STATS_FILE))
-    summary = src.joinpath("results/unit/summary.json")
-    if summary.exists():
-        out.joinpath("results").mkdir(exist_ok=True)
-        shutil.copy2(summary, out.joinpath("results", "summary.json"))
-
-    import joblib
-    from ephysatlas.unit_level_encoder.knn_decoder import EmpiricalKNNDecoder
-
-    knn = EmpiricalKNNDecoder.load_bank(out.joinpath(model_registry.UNIT_KNN_BANK_FILE), k=cfg.knn_decoder_k)
-    gmm = joblib.load(out.joinpath(model_registry.UNIT_GMM_FILE))
-    save_component_features(
-        out.joinpath(model_registry.UNIT_COMPONENT_FEATURES_FILE),
-        compute_component_features(gmm, knn, cfg),
-        knn.feature_names,
-        cfg,
-    )
-    meta = build_unit_meta(cfg.to_release_dict(), vintage, cfg.project, list(knn.feature_names))
-    _finalize(out, meta, method="gmm")
-    return out
-
-
 # %%
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -368,7 +250,6 @@ def main(argv=None):
     parser.add_argument("--revision", default=DEFAULT_REVISION, help="source tag/branch to pin")
     parser.add_argument("--download-dir", type=Path, default=None,
                         help="where the source snapshot lives; default <out-root>/_source")
-    parser.add_argument("--families", nargs="+", choices=["channel", "unit"], default=["channel", "unit"])
     parser.add_argument("--skip-download", action="store_true",
                         help="reuse an existing snapshot in --download-dir instead of fetching")
     args = parser.parse_args(argv)
@@ -378,12 +259,9 @@ def main(argv=None):
     download_dir = (args.download_dir or out_root.joinpath("_source")).resolve()
 
     if not args.skip_download:
-        download_release(args.revision, download_dir, args.source_repo, with_data=False)
+        download_release(args.revision, download_dir, args.source_repo)
 
-    if "channel" in args.families:
-        stage_channel(download_dir, out_root, args.revision)
-    if "unit" in args.families:
-        stage_unit(download_dir, out_root, args.revision)
+    stage_channel(download_dir, out_root, args.revision)
 
     _logger.info(f"done. load with: load_pretrained('{out_root.joinpath(CHANNEL_DIR_NAME)}')")
     return 0
