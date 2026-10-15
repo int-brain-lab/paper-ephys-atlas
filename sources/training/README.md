@@ -9,7 +9,7 @@ One entry point per published model family. Each trains **from scratch** and wri
 |---|---|---|---|
 | Region classifier | `sources/training/train_region_classifier.py` | `int-brain-lab/ea-decoder-channel-xgboost` | `xgboost` |
 | Channel-level interpolation model (spatial encoder) | `scripts/run_channel_model.py --mode train` | `int-brain-lab/ea-encoder-channel` | `transformer` |
-| Unit-level interpolation model | `scripts/run_unit_model.py --mode train` | `int-brain-lab/ea-encoder-unit` | `gmm` |
+| Unit-level interpolation model | `scripts/run_unit_model.py --mode train` | `int-brain-lab/ea-encoder-unit` | `hierarchical_gmm` |
 | Channel transformer | `scripts/train_and_package_probe_transformer.py` | `int-brain-lab/ea-decoder-channel-transformer` | `transformer` |
 
 The two interpolation models are trained, packaged (model card, golden example + `selftest`,
@@ -59,7 +59,7 @@ extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help
 
 ```bash
 python scripts/run_channel_model.py --mode train --vintage 2026_W39 [--no-upload]
-python scripts/run_unit_model.py --mode train --vintage 2026_W39 [--no-upload]
+python scripts/run_unit_model.py --mode train --vintage 2026_W41 --release-tag 2026_W42 [--no-upload]
 ```
 
 ## 3. Unit-level region decoder (Point Transformer, figure 4)

@@ -135,17 +135,16 @@ class TestUnitModelRelease(unittest.TestCase):
             ae_epochs=2,
             ae_batch_size=64,
             eval_batch_size=128,
-            gmm_components=3,
-            gmm_n_init=1,
+            n_types=3,
+            max_subtypes=2,
+            min_units_per_subtype=10,
             context_hidden_dim=16,
             context_weight_epochs=2,
             context_weight_batch_size=128,
-            knn_decoder_k=5,
-            feature_slice_component_mc_samples=8,
         )
         assert FEATURES == list(FEATURE_NAMES)
         data = _synthetic_units(cfg)
-        # The kNN bank projects features extracted from the (model-space) waveforms; give the
+        # The members readout uses features extracted from the (model-space) waveforms; give the
         # pipeline its cache so the synthetic waveforms need no spike-feature extraction.
         save_model_space_waveform_features(cfg, data.waveform_features, FEATURES)
         cls.bundle = train_unit_model(cfg, data=data)
@@ -155,9 +154,13 @@ class TestUnitModelRelease(unittest.TestCase):
         context_dir.mkdir()
         for name in ("agea_vol_pca.npy", "merfish_vol_pca.npy"):
             np.save(context_dir.joinpath(name), np.zeros((2, 2, 2, 2), np.float32))
-        cls.release = cls.tmp.joinpath("results", "releases", "2026_W39_unit")
+        cls.release = cls.tmp.joinpath("results", "releases", "2026_W42_unit")
         cls.index = write_unit_release(
-            cls.release, cls.bundle, context_dir=context_dir, results={"summary": cls.metrics}
+            cls.release,
+            cls.bundle,
+            context_dir=context_dir,
+            release_tag="2026_W42",
+            results={"summary": cls.metrics},
         )
 
     @classmethod
@@ -175,7 +178,7 @@ class TestUnitModelRelease(unittest.TestCase):
             mock.patch.object(publishing, "atlas_positions", lambda n, seed=0: positions),
         ):
             return publishing.package_model(
-                self.release, repo_id="int-brain-lab/ea-encoder-unit", revision="2026_W39"
+                self.release, repo_id="int-brain-lab/ea-encoder-unit", revision="2026_W42"
             )
 
     def test_manifest_describes_the_model(self):
@@ -184,28 +187,28 @@ class TestUnitModelRelease(unittest.TestCase):
         index = self.index
         self.assertEqual(index["task"], model_packaging.TASK_UNIT_ENCODING)
         self.assertEqual(index["model_class"], "UnitAutoencoder")
-        self.assertEqual(index["vintage"], "2026_W39")
+        # The release tag, and the data release the model was trained on.
+        self.assertEqual(index["vintage"], "2026_W42")
+        self.assertEqual(index["config"]["context"]["data_vintage"], "2026_W39")
         self.assertEqual(index["outputs"]["columns"], FEATURES)
         self.assertEqual(index["outputs"]["latent_dim"], 9)
-        self.assertEqual(index["config"]["architecture"]["gmm_components"], 3)
+        architecture = index["config"]["architecture"]
+        self.assertEqual(architecture["n_types"], 3)
+        self.assertEqual(architecture["n_subtypes"], self.bundle.mixture.n_subtypes)
         self.assertEqual(index["inputs"]["columns"], ["x", "y", "z"])
         self.assertEqual(index["training"]["testing_size"], 4)
         self.assertTrue(model_packaging.validate_artifacts(self.release, index))
-        # The context-local member readout is recorded with its settings.
-        readout = index["config"]["readout"]
-        self.assertEqual(readout["method"], "context_local_members")
-        self.assertEqual(readout["neighbours"], self.bundle.cfg.readout_neighbours)
-        self.assertEqual(readout["off_data_quantile"], self.bundle.cfg.readout_off_data_quantile)
-        self.assertEqual(readout["absent_context"], "global member means")
-        self.assertEqual(readout["key_dim"], self.bundle.knn_decoder.key_coef.shape[0])
-        self.assertTrue(self.release.joinpath("readout_summary.json").exists())
+        self.assertEqual(index["config"]["readout"]["method"], "members")
+        for role in ("types", "subtypes", "subtype_parent", "type_weights", "subtype_weights", "members"):
+            self.assertIn(role, index["artifacts"])
+        self.assertTrue(self.metrics["sanity_checks"]["subtypes_inside_types"])
 
     def test_release_holds_statistics_split_and_results_but_no_unit_data(self):
         self.assertTrue(self.release.joinpath("preprocessing", "unit_stats.npz").exists())
         self.assertTrue(self.release.joinpath("results", "summary.json").exists())
         split = json.loads(self.release.joinpath("split.json").read_text())
         self.assertEqual(len(split["test_pids"]), 4)
-        # Only fitted stages and train-split exemplars; the recorded unit arrays stay on S3.
+        # Only fitted stages and the members readout; the recorded unit arrays stay on S3.
         published = {p.name for p in self.release.rglob("*")}
         for array in ("waveforms.npy", "acgs.npy", "stpc.npy", "ctx.npy", "xyz.npy", "pids.npy"):
             self.assertNotIn(array, published)
@@ -228,19 +231,15 @@ class TestUnitModelRelease(unittest.TestCase):
             positions = pd.read_parquet(self.release.joinpath("example", "positions_sample.parquet"))
             out = model.predict(positions)
             weights = model.mixture_weights(positions).to_numpy()
-            context_pc = model.context_model.transform.transform(
-                model._raw_context(model._coordinates(positions))
-            )
             draws = model.sample(positions.iloc[:2], n_samples=8)
         self.assertEqual(list(out.columns), [f"pred_{f}" for f in FEATURES])
-        # predict() mixes the local weights with each component's context-local member means.
-        from ephysatlas.unit_level_encoder.pipeline import readout_settings
-
-        expected = model.knn_decoder.context_local_means(context_pc, weights, **readout_settings(model.cfg))
+        # predict() mixes the local sub-type weights with each sub-type's member means.
+        expected = weights @ model.readout.means.astype(np.float64)
         np.testing.assert_allclose(out.to_numpy(), expected, rtol=1e-5, atol=1e-5)
-        # sample() draws real training units.
+        # sample() draws real training units, each from a sub-type of its type.
         self.assertEqual(len(draws), 16)
-        self.assertTrue(np.isin(draws["spike_width_secs"], model.knn_decoder.feature_train[:, 5]).all())
+        self.assertTrue(np.isin(draws["spike_width_secs"], model.readout.features[:, 5]).all())
+        np.testing.assert_array_equal(model.mixture.parent[draws["subtype"]], draws["type"])
 
 
 if __name__ == "__main__":

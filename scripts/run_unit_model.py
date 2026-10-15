@@ -1,11 +1,11 @@
 """Train and publish, or try out, the unit-level interpolation model.
 
 The unit-level model describes the spike-sorted units found at a brain position: a multimodal
-autoencoder embeds each unit's waveform, 3D autocorrelogram and population coupling
-into a 60-D latent, a K=25 Gaussian mixture of putative cell types -- whose mixture weights depend
-on the molecular and cellular context at the position -- models those latents, and the training
-units of each component whose context is close to the position's (context-local exemplars) express
-the prediction in waveform features. Its source code lives in
+autoencoder embeds each unit's waveform, 3D autocorrelogram and population coupling into a 60-D
+latent; a hierarchical Gaussian mixture of 30 putative cell types, each split into at most 10
+sub-types (top-down assignment), models those latents; the sub-type weights depend on the
+molecular and cellular context at the position; and each sub-type's training units (its members,
+from anywhere in the brain) express the prediction in waveform features. Its source code lives in
 ``ibleatools`` (``ephysatlas.unit_level_encoder``); this script is the user-facing driver.
 
 Three modes:
@@ -20,14 +20,16 @@ Three modes:
     Prepares the unit dataset in ``DATA_DIR`` (downloads the IBL cells aggregates -- tens of GB --
     and needs ONE credentials for the IBL S3 bucket), trains the model, runs the held-out sanity
     test, and writes the publish-ready release to ``RESULTS_DIR/releases/ea-encoder-unit/``: the
-    fitted stages, kNN bank, context volumes, split, training-data statistics, evaluation summary,
-    golden example (the expected output of ``selftest``), model card and ``ephysatlas_model.json``.
-    It is then pushed to ``int-brain-lab/ea-encoder-unit`` and tagged ``<vintage>`` unless
-    ``--no-upload`` is given.
+    fitted stages, members readout, context volumes, split, training-data statistics, evaluation
+    summary, golden example (the expected output of ``selftest``), model card and
+    ``ephysatlas_model.json``. It is then pushed to ``int-brain-lab/ea-encoder-unit`` and tagged
+    ``<release tag>`` unless ``--no-upload`` is given.
 
     The unit model reuses the frozen context volumes and probe split of the channel-level model of
-    the same vintage, so train and publish that one first (``scripts/run_channel_model.py``), or
-    point ``--channel-model`` at its local release directory.
+    the data vintage, so train and publish that one first (``scripts/run_channel_model.py``), or
+    point ``--channel-model`` at its local release directory. With ``AUTOENCODER_FROM`` set, the
+    autoencoder and the probe split of that earlier unit release are reused and only the mixture,
+    the context networks and the readout are fitted.
 
 ``publish``
     Uploads an already packaged release directory (``--model-dir``).
@@ -37,6 +39,7 @@ Usage::
     python scripts/run_unit_model.py                             # inference example
     python scripts/run_unit_model.py --mode train                # train, package and publish
     python scripts/run_unit_model.py --mode train --no-upload    # train and package locally
+    python scripts/run_unit_model.py --mode publish --model-dir <release directory>
 
 Before uploading, authenticate once with ``hf auth login`` (or set ``HF_TOKEN``) using a token with
 write access to the ``int-brain-lab`` organisation. The repository is created private; make it
@@ -61,12 +64,16 @@ _logger = logging.getLogger("run_unit_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W41"  # release tag; must match the channel-level model the unit model builds on
+VINTAGE = "2026_W41"  # data release: units, probe split and context volumes (channel model tag)
+RELEASE_TAG = "2026_W42"  # Hub tag of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
+# Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
+# directory, and its tag), trained on the same data; None trains a new autoencoder.
+AUTOENCODER_FROM = ("int-brain-lab/ea-encoder-unit", "2026_W41")
 # Unit tables under DATA_DIR: the cells aggregates whose unit positions follow the alignments of
 # VINTAGE (scripts/refresh_alignments.py derives them from the previous release's aggregates).
 UNIT_PROJECT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"
-UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
+UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: cuda if available, else cpu
 
 # Everything downloaded goes under DATA_DIR, everything produced under RESULTS_DIR. Both default to
@@ -75,7 +82,7 @@ data_dir = DATA_DIR
 results_dir = RESULTS_DIR
 
 
-def make_config(vintage: str, channel_model: str, device=None):
+def make_config(vintage: str, channel_model: str, release_tag: str, device=None):
     """The unit-model configuration, with every path under data_dir / results_dir."""
     from ephysatlas.unit_level_encoder import Config
 
@@ -85,8 +92,8 @@ def make_config(vintage: str, channel_model: str, device=None):
         project=UNIT_PROJECT,
         data_dir=data_dir,
         prepared_data_dir=data_dir.joinpath("unit_level_model_data", "prepared_data"),
-        model_dir=results_dir.joinpath("training_runs", "unit_model", vintage),
-        output_dir=results_dir.joinpath("unit_level_model_results", vintage),
+        model_dir=results_dir.joinpath("training_runs", "unit_model", release_tag),
+        output_dir=results_dir.joinpath("unit_level_model_results", release_tag),
     )
     if device is not None:
         cfg.device = str(device)
@@ -96,48 +103,36 @@ def make_config(vintage: str, channel_model: str, device=None):
 # %% ---------------------------------------------------------------------------------------------
 # Training
 # ------------------------------------------------------------------------------------------------
-def summary(bundle, test_metrics: dict) -> dict:
+def summary(bundle, test_metrics: dict, release_tag: str) -> dict:
     """The compact summary of a trained unit model, published as ``results/summary.json``."""
     cfg = bundle.cfg
     data = bundle.data
+    mixture = bundle.mixture
 
     def _count(code):
         mask = data.split == code
         return int(mask.sum()), len(np.unique(data.pids[mask]))
 
     (n_train, p_train), (n_val, p_val), (n_test, p_test) = (_count(c) for c in (0, 1, 2))
-    context_readout = bundle.knn_decoder.has_context_readout
     return {
-        "model_name": f"context_weights_k{bundle.gmm.n_components}_knn{bundle.knn_decoder.k}",
-        "vintage": cfg.vintage,
+        "model_name": f"hierarchical_gmm_{mixture.n_types}_types_{mixture.n_subtypes}_subtypes",
+        "release_tag": release_tag,
+        "data_vintage": cfg.vintage,
         "architecture": {
             "modalities": list(cfg.active_modalities()),
             "modality_latent_dim": int(cfg.modality_latent_dim),
             "joint_latent_dim": int(cfg.latent_dim()),
-            "gmm_components": int(bundle.gmm.n_components),
-            "gmm_covariance_type": str(bundle.gmm.covariance_type),
-            "gmm_geometry": "global means and covariance matrices",
-            "context_conditioning": (
-                "mixture weights gamma, and the TRAIN exemplars representing each component"
-                if context_readout
-                else "mixture weights gamma only"
-            ),
+            "density": "hierarchical Gaussian mixture, full covariances",
+            "n_types": int(mixture.n_types),
+            "n_subtypes": int(mixture.n_subtypes),
+            "max_subtypes_per_type": int(cfg.max_subtypes),
+            "min_units_per_subtype": int(cfg.min_units_per_subtype),
+            "assignment": "top-down: P(k, j | z) = P(k | z) P(j | k, z), P(j | k, z) among the sub-types of k",
+            "context_conditioning": "sub-type weights gamma_k(x) gamma_j|k(x), from two context networks",
             "context_definition": f"{cfg.n_cell_pcs} MERFISH PCs + {cfg.n_gene_pcs} AGEA PCs",
-            "knn_k": int(bundle.knn_decoder.k),
-            "knn_policy": "distance-weighted empirical TRAIN-exemplar projection in standardized latent space",
             "phenotype_readout": (
-                {
-                    "method": "context-local members: gamma_k(x) weights the mean of component k's "
-                    "TRAIN members nearest to x in a context key, shrunk toward all its members",
-                    "key_dim": int(bundle.knn_decoder.key_coef.shape[0]),
-                    "key_ridge_alpha": float(bundle.knn_decoder.key_alpha),
-                    "neighbours": int(cfg.readout_neighbours),
-                    "shrinkage": float(cfg.readout_shrinkage),
-                    "off_data_quantile": cfg.readout_off_data_quantile,
-                    "absent_context": "global member means",
-                }
-                if context_readout
-                else "gamma_k(x) weights each component's kNN-projected expected features"
+                "members: each sub-type's TRAIN units from anywhere in the brain, weighted by their "
+                "top-down posterior of the sub-type"
             ),
         },
         "split_counts": {
@@ -150,29 +145,26 @@ def summary(bundle, test_metrics: dict) -> dict:
         },
         "heldout_basic_test": test_metrics,
         "invariants": [
-            "TEST PIDs are never used for AE/GMM/context training or as kNN retrieval exemplars.",
-            "The GMM means and covariance matrices are global.",
-            (
-                "Molecular context sets the GMM mixture weights gamma_k(x) and selects which TRAIN "
-                "exemplars represent each component in the phenotype readout; the conditional "
-                "latent density depends on it only through gamma_k(x)."
-                if context_readout
-                else "Molecular context changes only the GMM mixture weights gamma_k(x)."
-            ),
-            "The kNN stage changes phenotype projection only; it does not change the conditional latent density.",
+            "TEST PIDs are never used for AE/mixture/context training or as readout members.",
+            "The type and sub-type means and covariance matrices are global.",
+            "Molecular context changes only the sub-type weights gamma_k(x) gamma_j|k(x).",
+            "A unit's sub-type always lies inside its type (top-down assignment).",
             "All spatial modeling uses the configured single-hemisphere mirroring convention.",
         ],
     }
 
 
-def train(cfg, *, reuse_checkpoints: bool = False) -> Path:
+def train(cfg, release_tag: str, *, reuse_checkpoints: bool = False, autoencoder_from=AUTOENCODER_FROM) -> Path:
     """Prepare the data, train (or reload) the model and write its publish-ready release.
 
     Args:
         cfg: Unit-model configuration from :func:`make_config`.
+        release_tag (str): Hub tag of the release.
         reuse_checkpoints (bool, optional): Skip training and package the model already trained
-            under ``cfg.model_dir``. A kNN bank saved for other unit waveform features, or without
-            the context-local readout, is rebuilt with it (the other stages do not depend on them).
+            under ``cfg.model_dir``.
+        autoencoder_from (tuple, optional): ``(repo id or directory, tag)`` of an earlier unit
+            release whose autoencoder and probe split are reused; None trains a new autoencoder on
+            the channel model's split.
 
     Returns:
         Path: The release directory.
@@ -180,28 +172,38 @@ def train(cfg, *, reuse_checkpoints: bool = False) -> Path:
     import shutil
 
     from ephys_atlas.release import write_unit_release
+    from ephysatlas import model_registry
+    from ephysatlas.models.unit_encoder import UnitEncoder
     from ephysatlas.unit_level_encoder import load_unit_model, prepare_unit_data, train_unit_model
     from ephysatlas.unit_level_encoder.pipeline import basic_test
 
     start = time.time()
-    data = prepare_unit_data(cfg)
+    autoencoder, split = None, None
+    if autoencoder_from is not None:
+        source, tag = autoencoder_from
+        source_dir = Path(source) if Path(str(source)).is_dir() else model_registry.resolve_model(source, revision=tag)
+        autoencoder = source_dir.joinpath(model_registry.UNIT_AE_FILE)
+        split = UnitEncoder(source_dir).split()
+        _logger.info(f"reusing the autoencoder and split of {source}@{tag}")
+    data = prepare_unit_data(cfg, split_manifest=split)
     if reuse_checkpoints:
         bundle = load_unit_model(cfg, source="local", data=data)
     else:
-        bundle = train_unit_model(cfg, data=data)
+        bundle = train_unit_model(cfg, data=data, autoencoder_checkpoint=autoencoder)
     test_metrics = basic_test(bundle)
     print(json.dumps(test_metrics, indent=2))
-    run_summary = summary(bundle, test_metrics)
+    run_summary = summary(bundle, test_metrics, release_tag)
     cfg.output_dir.mkdir(parents=True, exist_ok=True)
     cfg.output_dir.joinpath("summary.json").write_text(json.dumps(run_summary, indent=2))
 
-    path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{cfg.vintage}_unit")
+    path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{release_tag}_unit")
     if path_model.exists():
         shutil.rmtree(path_model)
     write_unit_release(
         path_model,
         bundle,
-        context_dir=cfg.prepared_data_dir.joinpath(cfg.context_atlas_subdir),
+        context_dir=cfg.prepared_data_dir.joinpath("context_atlas"),
+        release_tag=release_tag,
         results={"summary": run_summary},
     )
     _logger.info(f"wrote release at {path_model} in {time.time() - start:.0f} s")
@@ -222,22 +224,22 @@ def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None
 # %% ---------------------------------------------------------------------------------------------
 # Inference example
 # ------------------------------------------------------------------------------------------------
-def inference(vintage: str, device, model_id: str = None) -> Path:
+def inference(release_tag: str, device, model_id: str = None) -> Path:
     """Load the published model, self-test it and predict unit phenotypes along a synthetic probe."""
     import matplotlib.pyplot as plt
     from ephys_atlas.anatomy import synthetic_probe
     from ephysatlas import load_pretrained
 
-    out_dir = results_dir.joinpath("unit_model_inference", vintage)
+    out_dir = results_dir.joinpath("unit_model_inference", release_tag)
     out_dir.mkdir(parents=True, exist_ok=True)
-    model = load_pretrained(model_id or REPO_ID, revision=vintage, device=device)
+    model = load_pretrained(model_id or REPO_ID, revision=release_tag, device=device)
     model.selftest()
     _logger.info(f"loaded {model.index['model_id']}; selftest passed")
 
     probe = synthetic_probe(pitch_um=40.0)
     positions = probe.loc[:, ["x", "y", "z"]]
     predictions = model.predict(positions)
-    weights = model.mixture_weights(positions)
+    weights = model.mixture_weights(positions, level="type")
     table = probe.join(predictions).join(weights)
     table.to_csv(out_dir.joinpath("synthetic_probe_predictions.csv"))
     print(table.iloc[:: max(1, len(table) // 10)].loc[:, ["acronym", "z"] + list(predictions.columns[:3])])
@@ -253,7 +255,7 @@ def inference(vintage: str, device, model_id: str = None) -> Path:
     axes = np.atleast_1d(axes)
     cumulative = np.cumsum(weights.to_numpy(), axis=1)
     lower = np.zeros(len(weights))
-    colors = plt.get_cmap("tab20", weights.shape[1])
+    colors = plt.get_cmap("turbo", weights.shape[1])
     for k in range(weights.shape[1]):
         axes[0].fill_betweenx(depth_um, lower, cumulative[:, k], color=colors(k), lw=0)
         lower = cumulative[:, k]
@@ -278,7 +280,8 @@ def main(argv=None):
     global data_dir, results_dir
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=("inference", "train", "publish"), default=MODE)
-    parser.add_argument("--vintage", default=VINTAGE)
+    parser.add_argument("--vintage", default=VINTAGE, help="data release the model is trained on")
+    parser.add_argument("--release-tag", default=RELEASE_TAG, help="Hub tag of the unit-level release")
     parser.add_argument("--channel-model", default=CHANNEL_MODEL,
                         help="train: channel-level release (repo id or directory) providing context and split")
     parser.add_argument(
@@ -298,17 +301,17 @@ def main(argv=None):
     data_dir, results_dir = Path(args.data_dir), Path(args.results_dir)
 
     if args.mode == "inference":
-        inference(args.vintage, args.device, model_id=args.model)
+        inference(args.release_tag, args.device, model_id=args.model)
     elif args.mode == "train":
-        cfg = make_config(args.vintage, args.channel_model, device=args.device)
-        path_model = train(cfg, reuse_checkpoints=args.reuse_checkpoints)
-        package_and_publish(path_model, args.vintage, upload=args.upload)
+        cfg = make_config(args.vintage, args.channel_model, args.release_tag, device=args.device)
+        path_model = train(cfg, args.release_tag, reuse_checkpoints=args.reuse_checkpoints)
+        package_and_publish(path_model, args.release_tag, upload=args.upload)
     else:
         from ephys_atlas.publishing import publish_model
 
         if args.model_dir is None:
             parser.error("--mode publish needs --model-dir")
-        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.vintage)
+        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.release_tag)
     return 0
 
 

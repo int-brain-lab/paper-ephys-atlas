@@ -40,14 +40,16 @@ from ephysatlas.model_registry import (
     MODEL_CHECKSUM_FILE,
     MODEL_MANIFEST_FILE,
     UNIT_AE_FILE,
-    UNIT_COMPONENT_FEATURES_FILE,
     UNIT_CONFIG_FILE,
     UNIT_CONTEXT_TRANSFORM_FILE,
-    UNIT_CONTEXT_WEIGHTS_FILE,
-    UNIT_GMM_FILE,
-    UNIT_KNN_BANK_FILE,
+    UNIT_MEMBERS_FILE,
     UNIT_SCALER_FILE,
     UNIT_STATS_FILE,
+    UNIT_SUBTYPE_PARENT_FILE,
+    UNIT_SUBTYPE_WEIGHTS_FILE,
+    UNIT_SUBTYPES_FILE,
+    UNIT_TYPE_WEIGHTS_FILE,
+    UNIT_TYPES_FILE,
     class_acronyms,
     feature_order_sha256,
     read_manifest,
@@ -98,9 +100,10 @@ TASK_CHANNEL_TRANSFORMER = "region-classification-transformer"
 MODEL_CLASS_TASKS = {
     "xgboost.sklearn.XGBClassifier": TASK_REGION_CLASSIFICATION,
     "NeighborInpaintingModel": TASK_SPATIAL_ENCODING,
-    # The unit-level model is several fitted stages (autoencoder, latent scaler, GMM, context
-    # weights, kNN bank). One manifest carries one model_class, so the autoencoder -- the entry
-    # checkpoint -- is the dispatch key; UnitEncoder loads the other stages beside it.
+    # The unit-level model is several fitted stages (autoencoder, latent scaler, hierarchical
+    # mixture, context networks, members readout). One manifest carries one model_class, so the
+    # autoencoder -- the entry checkpoint -- is the dispatch key; UnitEncoder loads the other
+    # stages beside it.
     "UnitAutoencoder": TASK_UNIT_ENCODING,
     # The channel transformer writes its own manifest in
     # scripts/train_and_package_probe_transformer.py rather than going through write_manifest, so
@@ -288,20 +291,23 @@ def _optional_config(meta: dict) -> dict:
 def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
     """Return the task-specific manifest blocks for the unit-level model.
 
-    The model encodes a spike-sorted unit's waveform, 3D ACG and population
-    coupling into a joint latent, fits a Gaussian mixture of putative cell types over the latents
-    with mixture weights conditioned on the molecular context at the unit's position, and maps
-    latents back to phenotype features through a kNN bank of training units. ``predict`` takes
-    positions and returns the expected phenotype there, so -- like the spatial encoder -- the
-    ordered feature list is the *output*, and the input is ``x, y, z``.
+    The model encodes a spike-sorted unit's waveform, 3D ACG and population coupling into a joint
+    latent, and models the latents by a hierarchical Gaussian mixture: putative cell types, each
+    split into sub-types, with top-down assignment. The sub-type weights at a position depend on
+    its molecular context (two context networks: types, and sub-types within a type), and each
+    sub-type is read out through its training members. ``predict`` takes positions and returns
+    the expected phenotype there, so -- like the spatial encoder -- the ordered feature list is the
+    *output*, and the input is ``x, y, z``.
 
     The recorded unit dataset is not an artifact: it stays on IBL S3 (``data_source``). Only the
-    fitted stages, the train-split kNN exemplars and summary statistics are published.
+    fitted stages, the training units' phenotype features and posteriors (the members readout)
+    and summary statistics are published.
 
     Args:
-        meta (dict): Training metadata -- ``VINTAGE``, ``FEATURES`` (the kNN phenotype features),
-            ``LATENT_DIM``, ``GMM_COMPONENTS``, ``KNN_K``, ``PROJECT`` and, when available, the
-            ``CHANNEL_MODEL`` the context volumes and split come from.
+        meta (dict): Training metadata -- ``VINTAGE`` (the release tag), ``DATA_VINTAGE``,
+            ``FEATURES`` (the phenotype features), ``LATENT_DIM``, ``N_TYPES``, ``N_SUBTYPES``,
+            ``PROJECT`` and, when available, the ``CHANNEL_MODEL`` the context volumes and split
+            come from.
         path_model (Path): Model directory, scanned for the artifacts actually present.
 
     Returns:
@@ -315,11 +321,13 @@ def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
         ("autoencoder", UNIT_AE_FILE),
         ("config", UNIT_CONFIG_FILE),
         ("scaler", UNIT_SCALER_FILE),
-        ("gmm", UNIT_GMM_FILE),
+        ("types", UNIT_TYPES_FILE),
+        ("subtypes", UNIT_SUBTYPES_FILE),
+        ("subtype_parent", UNIT_SUBTYPE_PARENT_FILE),
         ("context_transform", UNIT_CONTEXT_TRANSFORM_FILE),
-        ("context_weights", UNIT_CONTEXT_WEIGHTS_FILE),
-        ("knn_bank", UNIT_KNN_BANK_FILE),
-        ("component_features", UNIT_COMPONENT_FEATURES_FILE),
+        ("type_weights", UNIT_TYPE_WEIGHTS_FILE),
+        ("subtype_weights", UNIT_SUBTYPE_WEIGHTS_FILE),
+        ("members", UNIT_MEMBERS_FILE),
         ("stats", UNIT_STATS_FILE),
         ("split", MODEL_SPLIT_FILE),
     ):
@@ -337,25 +345,31 @@ def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
             "modalities": list(meta.get("MODALITIES") or ["waveform", "acg", "stpc"]),
             "modality_latent_dim": meta.get("MODALITY_LATENT_DIM"),
             "latent_dim": int(meta.get("LATENT_DIM", 60)),
-            "gmm_components": int(meta.get("GMM_COMPONENTS", 25)),
-            "gmm_covariance_type": str(meta.get("GMM_COVARIANCE_TYPE", "full")),
-            "knn_k": int(meta.get("KNN_K", 20)),
+            "density": "hierarchical Gaussian mixture, full covariances, top-down assignment",
+            "n_types": meta.get("N_TYPES"),
+            "n_subtypes": meta.get("N_SUBTYPES"),
+            "max_subtypes_per_type": meta.get("MAX_SUBTYPES"),
+            "min_units_per_subtype": meta.get("MIN_UNITS_PER_SUBTYPE"),
         },
         "context": {
             "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
             "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
             "conditions": (
-                "mixture weights, and which training exemplars represent each component in the "
-                "phenotype readout; component means/covariances are global"
-                if meta.get("READOUT")
-                else "mixture weights only; component means/covariances are global"
+                "the sub-type weights gamma_k(x) gamma_j|k(x) only; the type and sub-type means "
+                "and covariances are global"
             ),
             "source_model": meta.get("CHANNEL_MODEL"),
+            "data_vintage": meta.get("DATA_VINTAGE"),
+        },
+        "readout": {
+            "method": "members",
+            "description": (
+                "each sub-type is represented by its training units, from anywhere in the brain, "
+                "weighted by their top-down posterior of the sub-type"
+            ),
         },
         **_optional_config(meta),
     }
-    if meta.get("READOUT"):
-        config["readout"] = dict(meta["READOUT"])
     return {
         "granularity": "unit",
         "artifacts": artifacts,
@@ -419,7 +433,7 @@ def write_manifest(
             ``VINTAGE``, ``FEATURES`` ...) that the ``_blocks_*`` task builders read from.
         task (str, optional): Task discriminator. Inferred from ``MODEL_CLASS`` if omitted.
         method (str, optional): Semantic label for the approach -- ``"xgboost"``,
-            ``"transformer"``, ``"ridge"``, ``"regionmean"``, ``"gmm"``. Distinct from
+            ``"transformer"``, ``"ridge"``, ``"regionmean"``, ``"hierarchical_gmm"``. Distinct from
             ``model_class``, which is the fully-qualified implementation class used for
             loader dispatch: two methods can share one ``model_class`` (the channel and
             cluster inpainting encoders are both ``NeighborInpaintingModel``, separated by

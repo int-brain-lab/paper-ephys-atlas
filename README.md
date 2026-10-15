@@ -18,7 +18,8 @@ Only the code is version-controlled. Trained weights and large run artifacts (`.
 
 The channel-level interpolation model (spatial encoder) predicts the electrophysiological features
 expected at a brain position; the unit-level model predicts the putative cell-type composition and
-waveform phenotype of the units recorded there. Their source code lives in
+waveform phenotype of the units recorded there (a hierarchical Gaussian mixture of putative cell
+types and their sub-types, whose weights depend on the molecular context at the position). Their source code lives in
 [`ibleatools`](https://github.com/int-brain-lab/ibleatools) (`ephysatlas.spatial_encoder`,
 `ephysatlas.unit_level_encoder`); this repository holds the code that uses them:
 
@@ -26,12 +27,14 @@ waveform phenotype of the units recorded there. Their source code lives in
 |---|---|
 | `scripts/run_channel_model.py` | train + publish (`--mode train`, `--no-upload` to keep it local) or try out (default) the channel-level model |
 | `scripts/run_unit_model.py` | the same for the unit-level model |
-| `scripts/figures/` | the paper figures (`figure1.py` ... `supp_fig5.py`) |
+| `scripts/figures/` | the paper figures (`figure1.py` ... `supp_fig6.py`; `export_arxiv_figures.py` maps them to the paper's numbering) |
+| `scripts/unit_science/` | Figure 5: the putative cell types against MERFISH classes and ground-truth cerebellar neurons |
 | `scripts/generate_dense_ephys_atlas_50um.py` | the dense 50 µm channel-level atlas (HDF5) |
 
 Every script loads the published models from the Hugging Face Hub
-(`int-brain-lab/ea-encoder-channel`, `int-brain-lab/ea-encoder-unit`, pinned to a vintage tag)
-with `ephysatlas.load_pretrained`. Downloads go to `~/ephys-atlas/data` and outputs (releases,
+(`int-brain-lab/ea-encoder-channel` at the vintage tag, `int-brain-lab/ea-encoder-unit` at its own
+release tag; see `scripts/figures/_release.py`) with `ephysatlas.load_pretrained`; the figures use
+a local unit release written by `run_unit_model.py --mode train --no-upload` when present. Downloads go to `~/ephys-atlas/data` and outputs (releases,
 figures, diagnostics) to `~/ephys-atlas/results`, outside the repository; set the
 `EPHYS_ATLAS_DATA_DIR` / `EPHYS_ATLAS_RESULTS_DIR` environment variables to move them. Run the figure
 scripts from `scripts/figures/`, which holds their shared helpers (`_release.py`,

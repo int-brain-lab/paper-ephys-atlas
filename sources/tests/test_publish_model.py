@@ -130,20 +130,22 @@ def _make_unit_dir(path_models: Path) -> Path:
     fields, so this covers the third family's card without importing torch (which cannot share
     a process with the xgboost this file imports).
     """
-    path_model = path_models.joinpath("2026_W26_unit")
+    path_model = path_models.joinpath("2026_W42_unit")
     path_model.mkdir(parents=True)
     meta = dict(
         RANDOM_SEED=0,
-        VINTAGE="2026_W26",
+        VINTAGE="2026_W42",
+        DATA_VINTAGE="2026_W41",
         MODEL_CLASS="UnitAutoencoder",
         FEATURES=["depolarisation_slope", "tip_val", "polarity"],
         LATENT_DIM=60,
-        GMM_COMPONENTS=25,
-        KNN_K=20,
+        N_TYPES=30,
+        N_SUBTYPES=300,
+        MAX_SUBTYPES=10,
         PROJECT="ibl_neuropixel_brainwide_01",
     )
     model_packaging.write_manifest(
-        path_model, meta, task=model_packaging.TASK_UNIT_ENCODING, method="gmm"
+        path_model, meta, task=model_packaging.TASK_UNIT_ENCODING, method="hierarchical_gmm"
     )
     return path_model
 

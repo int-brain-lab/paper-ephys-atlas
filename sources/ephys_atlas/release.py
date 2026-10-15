@@ -253,22 +253,23 @@ def unit_stats(bundle) -> dict:
     cfg = bundle.cfg
     latent = bundle.latent_scaler
     context_scaler = bundle.context_model.transform.scaler
+    mixture = bundle.mixture
     return {
         "latent_mean": np.asarray(latent.mean_, np.float32),
         "latent_scale": np.asarray(latent.scale_, np.float32),
         "context_mean": np.asarray(context_scaler.mean_, np.float32),
         "context_scale": np.asarray(context_scaler.scale_, np.float32),
-        "component_mass_train": np.asarray(bundle.gmm.weights_, np.float32),
+        "type_mass_train": np.asarray(mixture.types.weights_, np.float32),
+        "subtype_mass_train": np.asarray(mixture.subtypes.weights_, np.float32),
+        "subtype_parent": np.asarray(mixture.parent, np.int64),
         "waveform_shape": np.asarray(cfg.waveform_shape, np.int64),
         "acg_shape": np.asarray(cfg.acg_shape, np.int64),
         "stpc_shape": np.asarray(cfg.stpc_shape, np.int64),
         "modality_latent_dim": np.asarray(cfg.modality_latent_dim, np.int64),
         "joint_latent_dim": np.asarray(cfg.latent_dim(), np.int64),
         "waveform_sampling_rate_hz": np.asarray(cfg.waveform_sampling_rate_hz, np.float64),
-        "gmm_components": np.asarray(cfg.gmm_components, np.int64),
-        "knn_k": np.asarray(cfg.knn_decoder_k, np.int64),
         "mirror_x_sign": np.asarray(cfg.mirror_x_sign, np.float32),
-        "waveform_feature_names": np.asarray(bundle.knn_decoder.feature_names, dtype="U"),
+        "waveform_feature_names": np.asarray(bundle.readout.feature_names, dtype="U"),
     }
 
 
@@ -277,8 +278,9 @@ def write_unit_release(
     bundle,
     *,
     context_dir: Path,
+    release_tag: str,
     results: dict = None,
-    method: str = "gmm",
+    method: str = "hierarchical_gmm",
 ) -> dict:
     """Write the publish-ready release of a trained unit-level model into ``path_model``.
 
@@ -294,6 +296,8 @@ def write_unit_release(
             with ``source="local"``), carrying its dataset.
         context_dir (Path): Directory holding the frozen ``agea_vol_pca.npy`` /
             ``merfish_vol_pca.npy`` the model was trained against.
+        release_tag (str): The Hub tag of this release (the manifest's ``vintage``); the units,
+            split and context volumes are those of ``bundle.cfg.vintage``.
         results (dict, optional): ``{name: json-able payload}`` written to ``results/<name>.json``.
         method (str, optional): Semantic label recorded in the manifest.
 
@@ -302,10 +306,7 @@ def write_unit_release(
     """
     import joblib
     import torch
-    from ephysatlas.unit_level_encoder.pipeline import (
-        compute_component_features,
-        save_component_features,
-    )
+    from ephysatlas.unit_level_encoder.pipeline import TRAINING_SUMMARY_FILE
     from ephysatlas.unit_level_encoder.train import checkpoint_name
 
     path_model = Path(path_model)
@@ -322,35 +323,14 @@ def write_unit_release(
     ae_payload["config"] = cfg.to_release_dict()
     torch.save(ae_payload, path_model.joinpath(model_registry.UNIT_AE_FILE))
     joblib.dump(bundle.latent_scaler, path_model.joinpath(model_registry.UNIT_SCALER_FILE))
-    joblib.dump(bundle.gmm, path_model.joinpath(model_registry.UNIT_GMM_FILE))
-    for src, name in (
-        (root.joinpath("gmm_k25_full", "global_gmm_summary.json"), "global_gmm_summary.json"),
-        (
-            root.joinpath("context_weights_k25", model_registry.UNIT_CONTEXT_TRANSFORM_FILE),
-            model_registry.UNIT_CONTEXT_TRANSFORM_FILE,
-        ),
-        (
-            root.joinpath("context_weights_k25", model_registry.UNIT_CONTEXT_WEIGHTS_FILE),
-            model_registry.UNIT_CONTEXT_WEIGHTS_FILE,
-        ),
-        (root.joinpath("context_weights_k25", "conditioning_summary.json"), "conditioning_summary.json"),
-    ):
+    bundle.mixture.save(path_model)
+    bundle.context_model.save(path_model, cfg)
+    bundle.readout.save(path_model.joinpath(model_registry.UNIT_MEMBERS_FILE))
+    for name in ("hierarchy/hierarchy_summary.json", TRAINING_SUMMARY_FILE):
+        src = root.joinpath(name)
         if not src.exists():
             raise FileNotFoundError(f"missing unit-model training artifact: {src}")
-        shutil.copy2(src, path_model.joinpath(name))
-    # The fit of the context-local readout key (penalty chosen on VAL), when the model has one.
-    if root.joinpath("readout_summary.json").exists():
-        shutil.copy2(root.joinpath("readout_summary.json"), path_model.joinpath("readout_summary.json"))
-    bundle.knn_decoder.save_bank(path_model.joinpath(model_registry.UNIT_KNN_BANK_FILE))
-    component_features = bundle.component_features
-    if component_features is None:
-        component_features = compute_component_features(bundle.gmm, bundle.knn_decoder, cfg)
-    save_component_features(
-        path_model.joinpath(model_registry.UNIT_COMPONENT_FEATURES_FILE),
-        component_features,
-        bundle.knn_decoder.feature_names,
-        cfg,
-    )
+        shutil.copy2(src, path_model.joinpath(Path(name).name))
     path_model.joinpath(model_registry.UNIT_CONFIG_FILE).write_text(
         json.dumps(cfg.to_release_dict(), indent=2) + "\n"
     )
@@ -369,7 +349,7 @@ def write_unit_release(
         write_result(path_model, name, payload)
 
     # 4. The manifest, the single source of truth every loader reads.
-    meta = unit_meta(bundle)
+    meta = unit_meta(bundle, release_tag)
     index = model_packaging.write_manifest(
         path_model, meta, task=model_packaging.TASK_UNIT_ENCODING, method=method
     )
@@ -377,10 +357,11 @@ def write_unit_release(
     return index
 
 
-def unit_meta(bundle) -> dict:
+def unit_meta(bundle, release_tag: str) -> dict:
     """The UPPER_CASE training metadata ``_blocks_unit_encoding`` reads, from a trained bundle."""
     cfg = bundle.cfg
     data = bundle.data
+    mixture = bundle.mixture
     training = {}
     if data is not None:
         for name, code in (("training", 0), ("validation", 1), ("testing", 2)):
@@ -389,15 +370,17 @@ def unit_meta(bundle) -> dict:
             training[f"{name}_units"] = int(mask.sum())
     return {
         "MODEL_CLASS": type(bundle.autoencoder).__name__,
-        "VINTAGE": cfg.vintage,
+        "VINTAGE": release_tag,
+        "DATA_VINTAGE": cfg.vintage,
         "RANDOM_SEED": int(cfg.seed),
-        "FEATURES": list(bundle.knn_decoder.feature_names),
+        "FEATURES": list(bundle.readout.feature_names),
         "MODALITIES": list(cfg.active_modalities()),
         "MODALITY_LATENT_DIM": int(cfg.modality_latent_dim),
         "LATENT_DIM": int(cfg.latent_dim()),
-        "GMM_COMPONENTS": int(bundle.gmm.n_components),
-        "GMM_COVARIANCE_TYPE": str(bundle.gmm.covariance_type),
-        "KNN_K": int(bundle.knn_decoder.k),
+        "N_TYPES": int(mixture.n_types),
+        "N_SUBTYPES": int(mixture.n_subtypes),
+        "MAX_SUBTYPES": int(cfg.max_subtypes),
+        "MIN_UNITS_PER_SUBTYPE": int(cfg.min_units_per_subtype),
         "N_CELL_PCS": int(cfg.n_cell_pcs),
         "N_GENE_PCS": int(cfg.n_gene_pcs),
         "PROJECT": cfg.project,
@@ -409,34 +392,6 @@ def unit_meta(bundle) -> dict:
             "mirror_x_sign": float(cfg.mirror_x_sign),
         },
         "TRAINING": training,
-        **_unit_readout_meta(bundle),
-    }
-
-
-def _unit_readout_meta(bundle) -> dict:
-    """``READOUT``: the settings of the context-local member readout, when the model has one."""
-    cfg = bundle.cfg
-    knn = bundle.knn_decoder
-    if not getattr(knn, "has_context_readout", False):
-        return {}
-    return {
-        "READOUT": {
-            "method": "context_local_members",
-            "description": (
-                "the molecular context sets the mixture weights gamma_k(x) and selects which "
-                "training exemplars represent each component: its members nearest to x in a "
-                "context key, shrunk toward all of its members -- further as the key leaves the "
-                "training data, and entirely without context"
-            ),
-            "key_dim": int(knn.key_coef.shape[0]),
-            "key_ridge_alpha": float(knn.key_alpha),
-            "neighbours": int(cfg.readout_neighbours),
-            "shrinkage": float(cfg.readout_shrinkage),
-            "off_data_quantile": cfg.readout_off_data_quantile,
-            "absent_context": (
-                "global member means" if knn.key_void is not None else "not handled"
-            ),
-        }
     }
 
 

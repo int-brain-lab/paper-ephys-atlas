@@ -14,22 +14,27 @@ tags:
 Predicts **which kinds of neurons you expect to record at a brain position**, and their expected
 waveform phenotype. Trained by the
 [International Brain Laboratory](https://www.internationalbrainlab.com/) on spike-sorted units of
-the Ephys Atlas release `{vintage}` ({training_units} training units).
+the Ephys Atlas release `{data_vintage}` ({training_units} training units).
 
-The model has three stages:
+The model has four stages:
 
 1. a multimodal autoencoder embeds each unit's multi-channel **waveform**, 3D
    **autocorrelogram** and **population coupling** ({modalities}) into a
    {latent_dim}-d latent -- its phenotype;
-2. a **{gmm_components}-component Gaussian mixture** over the standardised latents, whose
-   components read as putative cell types. Component shapes are global; the **mixture weights
-   depend on the molecular and cellular context** (PCA volumes of the molecular and cellular
-   atlases) at the unit's position;
-3. {readout_description}.
+2. a **hierarchical Gaussian mixture** over the standardised latents: {n_types} putative cell
+   types, each split into at most {max_subtypes} sub-types ({n_subtypes} in all). Assignment is
+   top-down -- the most likely type, then the most likely of its sub-types -- so a unit's
+   sub-type always lies inside its type. The types and sub-types are global;
+3. the **sub-type weights depend on the molecular and cellular context** (PCA volumes of the
+   molecular and cellular atlases) at the position: one network predicts the type weights, a
+   second the shares of the sub-types within each type;
+4. a **members readout** maps the model back to {n_features} interpretable waveform features:
+   {features}. Each sub-type is represented by its training units, from anywhere in the brain,
+   weighted by their posterior of the sub-type.
 
 > **The input is a position.** `predict` takes `x, y, z` (IBL/Allen frame, metres) and returns the
-> expected phenotype there: the local component weights times each component's expected features
-> there. `mixture_weights` returns the local putative cell-type composition itself.
+> expected phenotype there: the local sub-type weights times each sub-type's expected features.
+> `mixture_weights` returns the local putative cell-type composition itself.
 
 ## Quickstart
 
@@ -40,23 +45,26 @@ from ephysatlas import load_pretrained
 model = load_pretrained("{repo_id}", revision="{revision}")
 df = pd.read_parquet("example/positions_sample.parquet")   # positions (x, y, z)
 out = model.predict(df)                                     # one pred_<feature> column each
-weights = model.mixture_weights(df)                         # putative cell-type composition
-{sample_quickstart}model.selftest()                                            # reproduces the shipped outputs
+types = model.mixture_weights(df, level="type")             # putative cell-type composition
+subtypes = model.mixture_weights(df)                        # ... and of the sub-types
+draws = model.sample(df, n_samples=16)                      # training units drawn at each position
+model.selftest()                                            # reproduces the shipped outputs
 ```
 
 Units you recorded yourself can be embedded with `model.encode(waveform, acg, stpc)` (arrays shaped
-as in `config.json`), then assigned to a putative cell type with `model.assign(z)`.
+as in `config.json`), then assigned to a putative cell type and sub-type with `model.assign(z)`.
 
 ## What ships here
 
 - `autoencoder.pt`, `shared_latent_scaler.joblib` -- the phenotype encoder and its latent scaler.
-- `global_gmm.joblib` -- the mixture's component means and covariances.
-- `context_transform.joblib`, `context_weight_model_bundle.pt` -- context -> mixture weights.
-- `knn_bank.npz` -- {bank_description}.
-- `component_feature_expectations.npz` -- each component's expected features over the whole
-  brain.
+- `types_gmm.joblib`, `subtypes_gmm.joblib`, `subtype_parent.npy` -- the types, the sub-types and
+  the type of each sub-type.
+- `context_transform.joblib`, `context_weights_types.pt`, `context_weights_subtypes.pt` -- context
+  -> type and sub-type weights.
+- `members.npz` -- the phenotype features of the training units and their sub-type posteriors
+  (the readout; part of the model, like the stored points of any nearest-neighbour model).
 - `agea_vol_pca.npy`, `merfish_vol_pca.npy` -- the molecular and cellular context volumes, the same frozen
-  volumes as the channel-level model `{channel_model}` of this vintage.
+  volumes as the channel-level model `{channel_model}` of release `{data_vintage}`.
 - `split.json`, `config.json`, `preprocessing/unit_stats.npz`, `results/` -- the probe split, the
   training configuration, the training-data statistics and held-out evaluation summaries.
 

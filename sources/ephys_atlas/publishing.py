@@ -333,54 +333,18 @@ def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
     architecture = config.get("architecture") or {}
     context = config.get("context") or {}
     training = index.get("training") or {}
-    readout = config.get("readout") or {}
-    n_features = len(outputs.get("columns") or [])
-    features = ", ".join(f"`{f}`" for f in outputs.get("columns") or [])
-    if readout:
-        readout_description = (
-            f"a **context-local exemplar readout** maps the model back to {n_features} "
-            f"interpretable waveform features: {features}. At a position, each component is "
-            f"represented by its training members whose molecular context resembles the "
-            f"position's (the {readout.get('neighbours')} nearest in a "
-            f"{readout.get('key_dim')}-d context key, shrunk toward all of the component's "
-            "members -- the more so the farther the context lies from the training data, and "
-            "entirely where there is no context). So the context sets the mixture weights "
-            "**and** selects which training exemplars represent each component; the latent "
-            "density depends on it only through the weights"
-        )
-        sample_quickstart = (
-            "draws = model.sample(df, n_samples=16)                   "
-            "# training units drawn from the predictive distribution\n"
-        )
-        bank_description = (
-            "standardised latents, phenotype features, GMM components and context keys of the "
-            "training units (the exemplars; part of the model, like the stored points of any "
-            "nearest-neighbour model)"
-        )
-    else:
-        readout_description = (
-            f"a distance-weighted **k={architecture.get('knn_k', 20)} nearest-neighbour "
-            f"projection** onto training units maps latents back to {n_features} interpretable "
-            f"waveform features: {features}"
-        )
-        sample_quickstart = ""
-        bank_description = (
-            "standardised latents and phenotype features of the training units (the kNN "
-            "exemplars; part of the model, like the stored points of any nearest-neighbour model)"
-        )
     return dict(
         vintage=index["vintage"],
+        data_vintage=context.get("data_vintage") or index["vintage"],
         repo_id=repo_id,
         revision=revision or "main",
-        n_features=n_features,
-        features=features,
-        readout_description=readout_description,
-        sample_quickstart=sample_quickstart,
-        bank_description=bank_description,
+        n_features=len(outputs.get("columns") or []),
+        features=", ".join(f"`{f}`" for f in outputs.get("columns") or []),
         latent_dim=outputs.get("latent_dim", architecture.get("latent_dim", 60)),
         modalities=", ".join(architecture.get("modalities") or ["waveform", "acg", "stpc"]),
-        gmm_components=architecture.get("gmm_components", 25),
-        knn_k=architecture.get("knn_k", 20),
+        n_types=architecture.get("n_types", "n/a"),
+        n_subtypes=architecture.get("n_subtypes", "n/a"),
+        max_subtypes=architecture.get("max_subtypes_per_type", "n/a"),
         channel_model=context.get("source_model") or "int-brain-lab/ea-encoder-channel",
         training_units=training.get("training_units", "n/a"),
         model_id=index["model_id"],
