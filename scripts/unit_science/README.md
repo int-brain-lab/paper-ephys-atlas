@@ -1,18 +1,20 @@
 # Putative cell types of the unit-level model (paper Figure 5)
 
-Figure 5 relates the 25 putative cell types (mixture components) of the released unit-level model to
-the transcriptomic classes of the cellular atlas (MERFISH) and to the ground-truth cerebellar neurons
-of the C4 database (Beau et al., 2025). The unit model is loaded from the Hugging Face Hub at the tag
-`VINTAGE` of `scripts/figures/_release.py`; intermediate arrays go to
+Figure 5 relates the 30 putative cell types (the types of the hierarchical mixture) of the released
+unit-level model to the transcriptomic classes of the cellular atlas (MERFISH) and to the ground-truth
+cerebellar neurons of the C4 database (Beau et al., 2025). The unit model is the release
+`UNIT_MODEL` at `UNIT_MODEL_REVISION` of `scripts/figures/_release.py` (its local release directory
+when present, else the Hugging Face Hub); intermediate arrays go to
 `RESULTS_DIR/unit_science/data`, the C4 arrays to `RESULTS_DIR/unit_science/c4` and the figure to
 `RESULTS_DIR/unit_science/figs/putative_merfish_c4.pdf`.
 
 Run from this folder, in order:
 
 1. MERFISH correspondence (panel a)
-   - `s00_build_unit_table.py` -- every unit's split, position, responsibilities and context gate.
+   - `s00_build_unit_table.py` -- every unit's split, position, type and sub-type, type posteriors
+     and log densities, and the type weights at its position.
    - `s05_unit_acg_features.py` -- ACG and population-coupling summaries per unit.
-   - `s10_merfish_deconvolution.py` -- MERFISH class composition at each unit (and the subclass fits).
+   - `s10_merfish_composition.py` -- MERFISH class composition at each unit (model-independent).
    - `s13_class_deconvolution_neuronal.py` -- the latent-class model on the 29 neuronal classes,
      penalties chosen on the validation units.
    - `s14_putative_type_purity.py` -- posterior class of every unit and each type's main region.
@@ -23,8 +25,8 @@ Run from this folder, in order:
    - `c4/c4_02_acg3d_linear.py` -- 3D ACGs (an environment with spikeinterface).
    - `c4/c4_05_stpc.py` -- population coupling where a population was recorded (most units have
      none, so the figure uses the waveform and ACG latents).
-   - `c4/c4_03_encode_analyze.py` -- encodes the units with the released model and classifies them
-     (leave-one-unit-out, as in C4).
+   - `c4/c4_03_encode_analyze.py` -- encodes the units with the released model, assigns them to its
+     types and classifies them (leave-one-unit-out, as in C4).
    - `c4/c4_04_umap_figure.py` -- UMAP of the latents (an environment with umap-learn).
 3. `fig_merfish_c4.py` -- the figure.
 

@@ -36,7 +36,7 @@ from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
-from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL_REPO_ID, VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_REPO_ID, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
@@ -60,7 +60,7 @@ def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MI
         run_alignments(
             pids,
             RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE,
-                        channel_repo_id=CHANNEL_MODEL_REPO_ID, unit_repo_id=UNIT_MODEL_REPO_ID),
+                        channel_repo_id=CHANNEL_MODEL_REPO_ID),
             split_of={p: "test" for p in pids},
         )
     df = pd.read_csv(alignment_dir / "alignment_metrics.csv")

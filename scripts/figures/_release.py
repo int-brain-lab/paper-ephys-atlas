@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W41"
+# The unit-level release (trained on the units, split and context volumes of VINTAGE). Its local
+# release directory, written by ``scripts/run_unit_model.py --mode train --no-upload``, is used
+# when present, so the figures can be made before the release is published on the Hub.
+UNIT_MODEL_REVISION = "2026_W42"
+UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
+UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
 
 # Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
 data_dir = DATA_DIR
@@ -183,13 +189,14 @@ def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=VINTAGE, *, device="c
     return release
 
 
-def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_dir=None, device=None):
+def unit_release(repo_id=UNIT_MODEL, revision=UNIT_MODEL_REVISION, *, prepared_data_dir=None, device=None):
     """The released unit-level model together with its unit dataset, for the unit-level figures.
 
-    The model comes from the Hugging Face Hub. The recorded unit data are not published with it:
-    they are prepared from the IBL cells aggregates (downloaded under ``data_dir`` on first use,
-    needs ONE credentials) with the release's own context volumes and probe split, and cached in
-    ``prepared_data_dir``, which is re-prepared automatically if it was made for another vintage.
+    The model comes from the Hugging Face Hub (``repo_id`` at tag ``revision``). The recorded unit
+    data are not published with it: they are prepared from the IBL cells aggregates (downloaded
+    under ``data_dir`` on first use, needs ONE credentials) with the release's own context volumes
+    and probe split, and cached in ``prepared_data_dir``, which is re-prepared automatically if it
+    was made for another vintage.
 
     ``repo_id`` may also be a local release directory (for example one written by
     ``scripts/run_unit_model.py --mode train --no-upload``), to check the figures before publishing.
@@ -200,7 +207,7 @@ def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_d
     from ephysatlas.unit_level_encoder import Config, load_unit_model
 
     cfg = Config(
-        vintage=vintage,
+        vintage=VINTAGE,
         data_dir=Path(data_dir),
         prepared_data_dir=Path(
             prepared_data_dir or Path(data_dir).joinpath("unit_level_model_data", "prepared_data")
@@ -212,8 +219,8 @@ def unit_release(repo_id=UNIT_MODEL_REPO_ID, vintage=VINTAGE, *, prepared_data_d
     if Path(str(repo_id)).is_dir():
         bundle = load_unit_model(cfg, source="release", release_dir=repo_id)
     else:
-        bundle = load_unit_model(cfg, source="hub", repo_id=repo_id, revision=vintage)
-    logger.info(f"unit model {repo_id}@{vintage}: {len(bundle.data.pids):,} units, dir {bundle.model_root}")
+        bundle = load_unit_model(cfg, source="hub", repo_id=repo_id, revision=revision)
+    logger.info(f"unit model {repo_id}@{revision}: {len(bundle.data.pids):,} units, dir {bundle.model_root}")
     return bundle
 
 

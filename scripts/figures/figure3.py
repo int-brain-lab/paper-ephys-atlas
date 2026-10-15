@@ -1,3 +1,13 @@
+"""Figure 4: the unit-level atlas.
+
+(a, b) Waveform features of the recorded units across the brain and in two regions; (c) the
+unit-level model: modality encoders, latent, hierarchical GMM of types and sub-types with
+context-conditioned weights, and the members readout; (d) observed and predicted feature
+distributions in five brain divisions, predicted at the positions of the held-out units.
+
+The script is ``figure3.py`` for historical reasons; the paper calls the figure Figure 4.
+Usage: python scripts/figures/figure3.py
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,7 +16,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from matplotlib.patches import FancyBboxPatch, Rectangle
+from matplotlib.patches import Ellipse, FancyBboxPatch, Rectangle
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 from skimage.measure import marching_cubes
@@ -16,11 +26,9 @@ from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
 from iblatlas.regions import BrainRegions
 
-from ephysatlas.unit_level_encoder.pipeline import sample_unit_exemplars
-
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
-from _release import UNIT_MODEL_REPO_ID, VINTAGE, data_dir, figures_dir, unit_release
+from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
 from unit_level_vis import get_model_space_waveform_features
 
 DEFAULT_PREPARED_DATA_DIR = data_dir / "unit_level_model_data" / "prepared_data"
@@ -29,8 +37,8 @@ DEFAULT_CACHE_DIR = figures_dir / "figure_cache"
 
 @dataclass
 class FigureConfig:
-    repo_id: str = UNIT_MODEL_REPO_ID
-    vintage: str = VINTAGE
+    repo_id: str = UNIT_MODEL
+    revision: str = UNIT_MODEL_REVISION
     prepared_data_dir: Path = DEFAULT_PREPARED_DATA_DIR
     cache_dir: Path = DEFAULT_CACHE_DIR
     recompute_cache: bool = False
@@ -671,10 +679,8 @@ def _arrow(ax, start, end, color="black", lw=0.72):
 
 
 
-def draw_panel_c(fig, ax, seed=0):
-    """Cartoon of the released multimodal K25 / context / context-local exemplar readout model."""
-    from matplotlib.lines import Line2D
-
+def draw_panel_c(fig, ax, mixture, seed=0):
+    """Cartoon of the unit-level model: encoders, latent, hierarchical GMM, members readout."""
     ax.axis("off")
     rng = np.random.default_rng(int(seed) + 100)
 
@@ -779,7 +785,7 @@ def draw_panel_c(fig, ax, seed=0):
         )
 
     # ------------------------------------------------------------------
-    # Joint latent -> context-conditioned GMM
+    # Joint latent -> hierarchical GMM with context-conditioned weights
     # ------------------------------------------------------------------
     latent_x = 0.398
     latent_w = 0.112
@@ -796,195 +802,78 @@ def draw_panel_c(fig, ax, seed=0):
 
     gmm_x = 0.578
     gmm_w = 0.118
-    _box(ax, (gmm_x, 0.43), gmm_w, 0.18, "GMM\nK = 25", fontsize=7.8)
+    _box(ax, (gmm_x, 0.43), gmm_w, 0.18, "hierarchical\nGMM", fontsize=7.4)
 
     ax.text(
         0.637,
         0.37,
-        r"global $\mu_k,\Sigma_k$" + "\n" + r"context-conditioned $\gamma_k(x)$",
+        f"{mixture.n_types} types, {mixture.n_subtypes} sub-types\n"
+        + r"global $\mu_{kj},\Sigma_{kj}$" + "\n"
+        + r"context-conditioned $\gamma_k(x)\,\gamma_{j|k}(x)$",
         transform=ax.transAxes,
         ha="center",
         va="top",
-        fontsize=6.3,
+        fontsize=6.0,
     )
 
     _arrow(ax, (gmm_x + gmm_w + 0.014, 0.52), (0.795, 0.52), lw=0.72)
-
-    # ------------------------------------------------------------------
-    # Latent manifold + kNN projection
-    # ------------------------------------------------------------------
-    m_ax = ax.inset_axes([0.805, 0.12, 0.185, 0.72], projection="3d")
-
-    u_grid = np.linspace(-1.7, 1.7, 34)
-    v_grid = np.linspace(-1.4, 1.1, 32)
-    uu, vv = np.meshgrid(u_grid, v_grid)
-
-    def manifold_z(x, y):
-        return (
-            0.10 * x**2
-            - 0.08 * y**2
-            + 0.07 * np.sin(1.7 * x)
-            + 0.03 * np.cos(2.0 * y)
-        )
-
-    zz = manifold_z(uu, vv)
-
-    m_ax.plot_surface(
-        uu,
-        vv,
-        zz,
-        color="0.18",
-        alpha=0.20,
-        linewidth=0,
-        antialiased=True,
-        shade=False,
-        zorder=0,
-    )
-
-    # yellow, green, purple
-    centers_uv = np.asarray(
-        [
-            [-1.00, -0.30],   # yellow
-            [0.10, -1.00],    # green
-            [1.08, -0.18],    # purple
-        ],
-        dtype=float,
-    )
-    cluster_colors = ["gold", "mediumseagreen", "purple"]
-
-    points = []
-    labels = []
-    shown_points = {}
-
-    for k, center_uv in enumerate(centers_uv):
-        # Slightly broaden only the purple cloud so non-kNN purple points remain
-        # visibly distinct from the red-outlined nearest neighbours.
-        cluster_scale = [0.30, 0.22] if k == 2 else [0.22, 0.16]
-        uv = center_uv[None, :] + rng.normal(scale=cluster_scale, size=(48, 2))
-        x = uv[:, 0]
-        y = uv[:, 1]
-        z = manifold_z(x, y)
-        pts = np.column_stack([x, y, z])
-        points.append(pts)
-        labels.extend([k] * len(x))
-
-        # Show 5-10 representative points per cluster, with a denser
-        # visible purple cluster so the eventual kNN exemplars are selected
-        # from a richer local cloud.
-        n_show_target = 10 if k == 2 else 7
-        n_show = min(n_show_target, len(pts))
-        show_ids = rng.choice(len(pts), size=n_show, replace=False)
-        pts_show = pts[show_ids]
-        shown_points[k] = pts_show
-
-        m_ax.scatter(
-            pts_show[:, 0],
-            pts_show[:, 1],
-            pts_show[:, 2],
-            color=cluster_colors[k],
-            s=26,
-            alpha=0.94,
-            edgecolors="white",
-            linewidths=0.40,
-            depthshade=False,
-            zorder=3,
-        )
-
-    points = np.concatenate(points, axis=0)
-    labels = np.asarray(labels)
-
-    # Red predicted latent: midpoint between the green and purple clusters.
-    query_uv = 0.50 * centers_uv[1] + 0.50 * centers_uv[2]
-    query = np.asarray(
-        [
-            query_uv[0],
-            query_uv[1],
-            manifold_z(query_uv[0], query_uv[1]),
-        ]
-    )
-
-    # Use only the closest visible purple-cluster points as the kNN exemplars.
-    purple_visible = shown_points[2]
-    d_purple_visible = np.linalg.norm(purple_visible - query[None, :], axis=1)
-    n_knn = min(4, len(purple_visible))
-    knn_points = purple_visible[np.argsort(d_purple_visible)[:n_knn]]
-
-    m_ax.scatter(
-        *query,
-        c="red",
-        s=42,
-        marker="o",
-        edgecolors="black",
-        linewidths=0.80,
-        depthshade=False,
-        zorder=12,
-    )
-
-    # kNN points: purple fill with red outline.
-    m_ax.scatter(
-        knn_points[:, 0],
-        knn_points[:, 1],
-        knn_points[:, 2],
-        c="purple",
-        s=22,
-        marker="o",
-        edgecolors="red",
-        linewidths=0.90,
-        depthshade=False,
-        zorder=16,
-    )
-
-    for pt in knn_points:
-        m_ax.plot(
-            [query[0], pt[0]],
-            [query[1], pt[1]],
-            [query[2], pt[2]],
-            color="black",
-            lw=0.8,
-            ls="--",
-            zorder=11,
-        )
-
-    m_ax.set_xlabel("z1", fontsize=5, labelpad=-3)
-    m_ax.set_ylabel("z2", fontsize=5, labelpad=-3)
-    m_ax.set_zlabel("z3", fontsize=5, labelpad=-3)
-    m_ax.tick_params(labelsize=4, pad=-2)
-    m_ax.set_title("Context-local exemplar readout", fontsize=7, pad=2)
-    m_ax.view_init(elev=34, azim=-121)
-
-    legend_handles = [
-        Line2D(
-            [0], [0],
-            marker="o",
-            linestyle="None",
-            markerfacecolor="red",
-            markeredgecolor="black",
-            markeredgewidth=0.7,
-            markersize=5.5,
-            label=r"draw from $\gamma_k(x)$",
-        ),
-        Line2D(
-            [0], [0],
-            marker="o",
-            linestyle="None",
-            markerfacecolor="purple",
-            markeredgecolor="red",
-            markeredgewidth=0.9,
-            markersize=5.5,
-            label="local exemplars",
-        ),
-    ]
-    m_ax.legend(
-        handles=legend_handles,
-        loc="upper left",
-        bbox_to_anchor=(0.00, 1.02),
-        frameon=False,
-        fontsize=5.5,
-        handletextpad=0.4,
-        borderpad=0.2,
-    )
-
+    _hierarchy_cartoon(ax.inset_axes([0.795, 0.10, 0.20, 0.62]), rng)
     _panel_label_left(fig, ax.get_position().y1 + 0.040, "c")
+
+
+# Types of the panel-c cartoon: (centre, width, height, angle), colour, and their sub-types' offsets.
+CARTOON_TYPES = (
+    ((0.27, 0.70), 0.44, 0.28, 20),
+    ((0.73, 0.73), 0.40, 0.26, -15),
+    ((0.52, 0.36), 0.48, 0.27, 10),
+)
+CARTOON_COLORS = ("gold", "mediumseagreen", "purple")
+CARTOON_SUBTYPES = (
+    ((-0.11, 0.03), (0.04, 0.06), (0.10, -0.05)),
+    ((-0.08, 0.02), (0.07, -0.02)),
+    ((-0.14, 0.03), (-0.01, 0.07), (0.12, 0.04), (0.02, -0.07)),
+)
+
+
+def _hierarchy_cartoon(ax, rng):
+    """Types with nested sub-types in the latent space; a draw picks a sub-type, then a member."""
+    from matplotlib.lines import Line2D
+
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    for k, ((cx, cy), w, h, angle) in enumerate(CARTOON_TYPES):
+        color = CARTOON_COLORS[k]
+        ax.add_patch(Ellipse((cx, cy), w, h, angle=angle, facecolor=color, alpha=0.13, edgecolor=color, lw=1.1, zorder=1))
+        for dx, dy in CARTOON_SUBTYPES[k]:
+            sx, sy = cx + dx, cy + dy
+            ax.add_patch(Ellipse((sx, sy), 0.11, 0.075, angle=rng.uniform(-40, 40), facecolor=color, alpha=0.30,
+                                 edgecolor=color, lw=0.6, zorder=2))
+            pts = np.c_[sx + 0.02 * rng.normal(size=5), sy + 0.014 * rng.normal(size=5)]
+            ax.scatter(pts[:, 0], pts[:, 1], s=4, color=color, edgecolors="white", linewidths=0.25, zorder=3)
+        ax.text(cx - w / 2 + 0.01, cy + h / 2 - 0.02, f"type {k + 1}", fontsize=4.8, color=color,
+                fontweight="bold", ha="left", va="bottom", zorder=5)
+    (cx, cy), _, _, _ = CARTOON_TYPES[2]
+    sx, sy = cx + CARTOON_SUBTYPES[2][1][0], cy + CARTOON_SUBTYPES[2][1][1]
+    ax.add_patch(Ellipse((sx, sy), 0.12, 0.085, angle=0, fill=False, lw=1.0, edgecolor="red", zorder=6))
+    ax.scatter([sx], [sy], s=16, c="red", edgecolors="black", linewidths=0.6, zorder=8)
+    ax.text(0.5, 0.0, r"$p(z\mid x)=\sum_{k,j}\gamma_k(x)\,\gamma_{j|k}(x)\,\mathcal{N}(z;\mu_{kj},\Sigma_{kj})$",
+            fontsize=5.0, ha="center", va="bottom")
+    ax.text(0.5, 1.0, "Global types and sub-types", fontsize=6.4, ha="center", va="bottom", transform=ax.transAxes)
+    handles = [
+        Line2D([0], [0], marker="o", ls="None", markerfacecolor="0.85", markeredgecolor="0.4", markersize=6.5,
+               label="type k"),
+        Line2D([0], [0], marker="o", ls="None", markerfacecolor="0.6", markeredgecolor="0.3", markersize=4,
+               label="sub-type k.j"),
+        Line2D([0], [0], marker="o", ls="None", markerfacecolor="red", markeredgecolor="black", markersize=4.5,
+               label=r"draw from $\gamma_k(x)\,\gamma_{j|k}(x)$"),
+        Line2D([0], [0], marker="o", ls="None", markerfacecolor="none", markeredgecolor="red", markersize=6,
+               label="phenotype: one of the\nsub-type's training units"),
+    ]
+    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=2, frameon=False, fontsize=4.6,
+              handletextpad=0.3, columnspacing=0.8)
+
 
 def _feature_index(feature_names, name):
     """Return the index of a waveform feature, with optional alias support.
@@ -1068,17 +957,12 @@ def _panel_d_distributions(bundle, fig_cfg):
             out[region] = None
             continue
 
-        # Real TRAIN exemplars drawn by the released readout at each held-out unit's position.
-        rows = sample_unit_exemplars(
-            ids,
-            int(fig_cfg.panel_d_samples_per_unit),
-            bundle.gmm,
-            bundle.context_model,
-            bundle.knn_decoder,
-            bundle.cfg,
-            rng,
+        # Training units drawn by the model at each held-out unit's position: a sub-type from the
+        # sub-type weights of its context, then one of the sub-type's members.
+        _, rows = bundle.readout.draw(
+            bundle.context_model.weights(ids), int(fig_cfg.panel_d_samples_per_unit), rng
         )
-        pred_feat = bundle.knn_decoder.feature_train[rows.ravel()]
+        pred_feat = bundle.readout.features[rows.ravel()]
 
         obs = np.asarray(features[ids][:, selected], dtype=np.float32)
         pred = np.asarray(pred_feat[:, selected], dtype=np.float32)
@@ -1115,7 +999,7 @@ def _panel_d_distributions(bundle, fig_cfg):
     return out
 
 
-PANEL_D_CACHE_VERSION = 9  # 9: depolarisation slope in norm. amp./ms
+PANEL_D_CACHE_VERSION = 10  # 10: the hierarchical GMM with the members readout
 
 
 def _model_tag(bundle) -> str:
@@ -1138,7 +1022,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
     cache_path = (
         cache_dir
-        / f"figure3_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.vintage}_{_model_tag(bundle)}.npz"
+        / f"figure3_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.revision}_{_model_tag(bundle)}.npz"
     )
 
     if cache_path.exists() and not bool(fig_cfg.recompute_cache):
@@ -1208,7 +1092,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
     save_payload = {
         "cache_version": np.asarray(PANEL_D_CACHE_VERSION, dtype=np.int64),
-        "vintage": np.asarray(str(fig_cfg.vintage)),
+        "revision": np.asarray(str(fig_cfg.revision)),
         "samples_per_unit": np.asarray(
             int(fig_cfg.panel_d_samples_per_unit),
             dtype=np.int64,
@@ -1253,7 +1137,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
 
 def draw_panel_d(fig, spec, bundle, fig_cfg):
-    """Observed vs final model (conditional GMM + context-local readout) feature distributions.
+    """Observed vs model (hierarchical GMM, members readout) feature distributions.
 
     Each feature row shares one y-axis range across brain regions so density
     magnitudes are directly comparable between columns.
@@ -1370,7 +1254,7 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
                 payload["predicted"],
                 lw=1.2,
                 ls="--",
-                label="K25 + context-local readout",
+                label="Model (hierarchical GMM)",
             )
 
             # Same density scale across all regions in this feature row.
@@ -1412,7 +1296,7 @@ def make_figure3(fig_cfg=FigureConfig()):
     figure_style()
     bundle = unit_release(
         fig_cfg.repo_id,
-        fig_cfg.vintage,
+        fig_cfg.revision,
         prepared_data_dir=fig_cfg.prepared_data_dir,
     )
     cfg = bundle.cfg
@@ -1429,7 +1313,7 @@ def make_figure3(fig_cfg=FigureConfig()):
     draw_panel_b(fig, first[1], data, cfg, fig_cfg, ba, negative_mask)
 
     ax_c = fig.add_subplot(outer[1])
-    draw_panel_c(fig, ax_c, seed=fig_cfg.seed)
+    draw_panel_c(fig, ax_c, bundle.mixture, seed=fig_cfg.seed)
     draw_panel_d(fig, outer[2], bundle, fig_cfg)
 
     fig.subplots_adjust(left=0.062, right=0.988, top=0.989, bottom=0.055)
@@ -1437,6 +1321,7 @@ def make_figure3(fig_cfg=FigureConfig()):
     _align_panel_labels_left(fig)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.004)
+    fig.savefig(fig_cfg.save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.004)
     plt.close(fig)
     print(f"saved: {fig_cfg.save_path}")
 

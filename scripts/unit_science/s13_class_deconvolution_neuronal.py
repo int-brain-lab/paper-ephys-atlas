@@ -1,17 +1,19 @@
-"""Class-level deconvolution on the 29 neuronal MERFISH classes, with the regularization chosen on VAL.
+"""Latent-class model of the putative cell types on the 29 neuronal MERFISH classes.
 
-Same latent-class model as s10 (p(k|x) = sum_t pi_t(x) A_tk, pi_t ~ w_t m_t(x)), restricted to the
-neuronal classes (01-29): the non-neuronal classes produce no units (fitted yield ~0 in s10), so their
-component distributions A_t are not constrained by the data. Both the yields (log w, L2 penalty
-lam_w) and the component distributions (A logits, L2 penalty lam_a) are regularized; the pair with
-the lowest validation NLL is kept. Also fits the same model with all yields fixed to 1.
+A unit at x is of transcriptomic class t with probability pi_t(x) ~ w_t m_t(x) (m: MERFISH composition
+of its 200 um voxel, w_t: relative recording yield of class t), and a unit of class t is of putative
+type k with probability A[t, k], so p(k | x) = sum_t pi_t(x) A[t, k]. The model is fitted to the type
+posteriors of the TRAIN units on the neuronal classes (01-29): the non-neuronal classes produce no
+units, so their type distributions would not be constrained by the data. Both the yields (log w, L2
+penalty lam_w) and the type distributions (A logits, L2 penalty lam_a) are regularized; the pair
+with the lowest validation NLL is kept. Also fits the same model with all yields fixed to 1.
 """
 import json
 
 import numpy as np
 import torch
 
-from _common import DATA, arrays, gate_nll, merfish, units
+from _common import DATA, arrays, gate_nll, units
 
 torch.manual_seed(0)
 torch.set_num_threads(8)
@@ -22,10 +24,10 @@ split = df.split.to_numpy()
 tr, va, te = split == 0, split == 1, split == 2
 K = resp.shape[1]
 m_all = np.load(DATA / "m_class.npy").astype(np.float64)
-_, tab = merfish("class")
-neuronal = np.array([not any(s in n for s in ("Astro", "OPC-Oligo", "OEC", "Vascular", "Immune")) for n in tab["name"]])
+all_names = np.load(DATA / "m_class_names.npy").astype(str)
+neuronal = np.array([not any(s in n for s in ("Astro", "OPC-Oligo", "OEC", "Vascular", "Immune")) for n in all_names])
 m = m_all[:, neuronal]
-names = tab["name"].to_numpy()[neuronal]
+names = all_names[neuronal]
 print("neuronal classes", len(names))
 
 

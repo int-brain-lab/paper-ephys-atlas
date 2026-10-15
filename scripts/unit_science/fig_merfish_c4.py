@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import _merfish_matrix as mm
-from _common import OUTF
+from _common import OUTF, type_label
 
 C4 = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
 CLASSES = ["PkC_ss", "PkC_cs", "MLI", "MFB", "GoC"]
@@ -85,7 +85,7 @@ for i in range(M.shape[0]):
         if M[i, j]:
             ax.text(j, i, int(M[i, j]), ha="center", va="center", fontsize=5, color="w" if R[i, j] > 0.5 else "k")
 ax.set_yticks(range(len(CLASSES))); ax.set_yticklabels([SHORTN[c] for c in CLASSES])
-ax.set_xticks(range(len(cols))); ax.set_xticklabels([f"c{k}" if k != "other" else "other" for k in cols], fontsize=5.5)
+ax.set_xticks(range(len(cols))); ax.set_xticklabels([type_label(k) if k != "other" else "other" for k in cols], fontsize=5.5)
 for t, k in zip(ax.get_xticklabels(), cols):
     if k in major:
         t.set_color(major[k]); t.set_fontweight("bold")

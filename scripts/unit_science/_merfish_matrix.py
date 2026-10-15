@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.patches import Rectangle
 
-from _common import DATA
+from _common import DATA, type_label
 
 DIV = {"Cortex/HPF": ("01", "02", "03", "04", "05", "06", "07"), "CNU": ("08", "09", "10", "11", "13"),
        "HY": ("12", "14", "15", "16", "17"), "TH": ("18",), "MB": ("19", "20", "21", "22"),
@@ -69,12 +69,12 @@ def draw(ax, fig, highlight=None, shrink_units=1000, order_by="region", size=260
             js = [j for j, c in enumerate(col_div) if c == d]
             ax.text(np.mean(js), -1.85, d, ha="center", va="bottom", fontsize=5, clip_on=False)
     short = {"Isocortex": "CTX"}
-    xl = ["\n".join((f"c{k}", short.get(pur.loc[k, "region"], pur.loc[k, "region"]), f"{pur.loc[k, 'width_ms']:.2f}")) for k in order]
+    xl = ["\n".join((type_label(k), short.get(pur.loc[k, "region"], pur.loc[k, "region"]), f"{pur.loc[k, 'width_ms']:.2f}")) for k in order]
     ax.set_xticks(range(K)); ax.set_xticklabels(xl, fontsize=4.8)
     for k, col in (highlight or {}).items():
         lbl = ax.get_xticklabels()[int(np.flatnonzero(order == k)[0])]
         lbl.set_color(col); lbl.set_fontweight("bold")
-    ax.set_xlabel("putative cell type (GMM component) / main region / median spike width (ms)", fontsize=6)
+    ax.set_xlabel("putative cell type / main region / median spike width (ms)", fontsize=6)
     ax.set_ylabel("MERFISH class", labelpad=10)
     cb = fig.colorbar(im, ax=ax, fraction=0.02, pad=0.06); cb.set_label("enrichment, log2 P(type | class) / P(type)", fontsize=5.5)
     for v in (0.05, 0.2, 0.4):

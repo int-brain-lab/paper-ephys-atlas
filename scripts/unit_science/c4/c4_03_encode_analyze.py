@@ -7,8 +7,8 @@
    zero and the stPC latent dimensions are dropped (LATENT_SET="wave+acg"), which also matches the
    inputs C4 uses (waveform + 3D ACG).
 3. UMAP (2D, 3D) coloured by ground truth; clustering with K = number of classes; classification
-   with leave-one-session-out cross-validation and class-balanced weights; assignment to the 25
-   brain-wide putative types of the model.
+   with leave-one-session-out cross-validation and class-balanced weights; top-down assignment to the
+   brain-wide putative types (and sub-types) of the model, marginalized over the stPC dimensions.
 """
 import json
 import sys
@@ -59,15 +59,9 @@ sel = units.label.isin(CLASSES).to_numpy() & (has_stpc if "stpc" in keep else Tr
 Z, y, sess = z[sel][:, cols], units.label.to_numpy()[sel], units.session.to_numpy()[sel]
 print(LATENT_SET, "units", len(y), pd.Series(y).value_counts().to_dict())
 
-# brain-wide putative types: the global GMM marginalised over the stPC dimensions (all units)
-from scipy.stats import multivariate_normal  # noqa: E402
-
-g = enc._gmm
-wa = np.concatenate([np.arange(blocks[m].start, blocks[m].stop) for m in ("waveform", "acg")])
-logp = np.stack([np.log(g.weights_[k]) + multivariate_normal(g.means_[k, wa], g.covariances_[k][np.ix_(wa, wa)], allow_singular=True).logpdf(z[:, wa])
-                 for k in range(g.n_components)], 1)
-comp_all = logp.argmax(1)
-comp = comp_all[sel]
+# brain-wide putative types and sub-types: the hierarchy marginalised over the stPC dimensions (all units)
+comp_all, subtype_all = enc.assign(z, dims=enc.latent_dims(("waveform", "acg")))
+comp, subtype = comp_all[sel], subtype_all[sel]
 
 # --- UMAP --------------------------------------------------------------------------------------
 # UMAP runs in c4_04 (an environment with umap-learn); placeholders here
@@ -154,7 +148,8 @@ res = {"cross_lab": res_cross, "latent_set": LATENT_SET, "n_units": int(len(y)),
        "clustering_gmm": clust, "cluster_confusion": C.tolist(), "cluster_mapping": mapping, "supervised": sup}
 (OUT / f"c4_results_{LATENT_SET}.json").write_text(json.dumps(res, indent=1, default=float))
 np.savez(OUT / f"c4_embeddings_{LATENT_SET}.npz", uid=units.uid.to_numpy()[sel], label=y, session=sess, latent=Z, umap2=emb2, umap3=emb3,
-         cluster=cl, cluster_label=y_cl, pred=pred_main, pred_loo=pred_loo, pred_loo_layer=pred_loo_layer, lab=labs, z_all=z[sel], component=comp)
+         cluster=cl, cluster_label=y_cl, pred=pred_main, pred_loo=pred_loo, pred_loo_layer=pred_loo_layer, lab=labs, z_all=z[sel], component=comp,
+         subtype=subtype)
 print(json.dumps({k: v for k, v in res.items() if k not in ("supervised", "cluster_confusion", "cross_lab")}, indent=1, default=float))
 for k, v in res_cross.items():
     print(k, {kk: (round(vv, 3) if isinstance(vv, float) else vv) for kk, vv in v.items() if kk != "confusion"})

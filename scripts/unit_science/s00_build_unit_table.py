@@ -1,7 +1,8 @@
-"""Build one analysis table of the 85k units of the released unit model (scratch).
+"""Build one analysis table of the units of the released unit-level model.
 
-Per unit: split, pid, mirrored xyz, region ids, GMM label + responsibilities, context gate gamma(x),
-model-space waveform features and cluster-table metrics (firing rate, ACG summaries, amplitude, ...).
+Per unit: split, pid, mirrored xyz, region ids, putative cell type and sub-type (top-down), type
+posteriors and log densities, the type weights gamma_k(x) at its position, model-space waveform
+features and cluster-table metrics (firing rate, ACG summaries, amplitude, ...).
 """
 import sys
 from pathlib import Path
@@ -18,11 +19,12 @@ from _common import DATA as OUT
 bundle = unit_release(device="cpu")
 data = bundle.data
 z = np.asarray(bundle.z_scaled, np.float64)
-gmm = bundle.gmm
-resp = gmm.predict_proba(z).astype(np.float32)
-labels = resp.argmax(1)
+mixture = bundle.mixture
+resp, _ = mixture.posterior(z)
+types, subtypes = mixture.assign(z)
+loglik = np.concatenate([mixture.type_log_prob(z[i:i + 8192]) for i in range(0, len(z), 8192)])
 n = len(z)
-gamma = np.concatenate([bundle.context_model.weights(np.arange(i, min(i + 8192, n))) for i in range(0, n, 8192)])
+gamma = np.concatenate([bundle.context_model.type_weights(np.arange(i, min(i + 8192, n))) for i in range(0, n, 8192)])
 
 from ephysatlas.unit_level_encoder.pipeline import model_space_waveform_features  # noqa: E402
 
@@ -36,7 +38,8 @@ df[["x", "y", "z"]] = data.xyz_m
 df["cosmos_id"] = data.cosmos_ids
 df["beryl_id"] = data.beryl_ids
 df["allen_id"] = data.allen_ids
-df["gmm_label"] = labels
+df["type"] = types
+df["subtype"] = subtypes
 tab_feats = np.asarray(data.waveform_features)
 for j, c in enumerate(names):
     df[f"tab_{c}"] = tab_feats[:, j]
@@ -73,11 +76,10 @@ for c in meta_cols:
 df["matched"] = ok
 
 df.to_parquet(OUT / "units.pqt")
-np.save(OUT / "resp.npy", resp)
+np.save(OUT / "resp.npy", resp.astype(np.float32))
+np.save(OUT / "loglik.npy", loglik.astype(np.float32))
 np.save(OUT / "gamma.npy", gamma.astype(np.float32))
 np.save(OUT / "z_scaled.npy", z.astype(np.float32))
 np.save(OUT / "context_pc.npy", np.asarray(bundle.context_model.context_pc, np.float32))
-np.save(OUT / "gmm_means.npy", gmm.means_)
-np.save(OUT / "gmm_weights.npy", gmm.weights_)
 print(df.groupby("split").size())
 print(df.describe().T.iloc[:, :4])

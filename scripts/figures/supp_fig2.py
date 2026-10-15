@@ -1,3 +1,14 @@
+"""Supplementary Figure 2: validation of the unit-level model.
+
+(a) Held-out reconstructions of the autoencoders; (b) expected waveform features in a sagittal
+slice, observed and predicted by each method; (c) held-out voxel-conditional NLL of the waveform
+features of the TEST units under each method. The methods are a Gaussian per Cosmos or Beryl
+region and a spatial KDE (latent baselines, decoded by the autoencoder), and the unit-level model:
+the hierarchical mixture with its sub-type weights at the position and the members readout.
+A location-agnostic reference (TRAIN units drawn at random) is scored but not plotted.
+
+Usage: python scripts/figures/supp_fig2.py
+"""
 from __future__ import annotations
 
 import copy
@@ -21,9 +32,8 @@ from ephysatlas.unit_level_encoder.baselines import RegionalGaussianBaseline, Sp
 
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
-from _release import UNIT_MODEL_REPO_ID, VINTAGE, data_dir, figures_dir, unit_release
+from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
 from unit_level_vis import (
-    feature_nll_comparison,
     probe_clustered_mean_se,
     publication_feature_slice_data,
     reconstruction_examples_all_modalities,
@@ -33,11 +43,10 @@ from unit_level_vis import (
 )
 
 
-
 @dataclass
 class FigureConfig:
-    repo_id: str = UNIT_MODEL_REPO_ID
-    vintage: str = VINTAGE
+    repo_id: str = UNIT_MODEL
+    revision: str = UNIT_MODEL_REVISION
     prepared_data_dir: Path = data_dir / "unit_level_model_data" / "prepared_data"
     save_path: Path = figures_dir / "supp_figure2_unit_model_validation.pdf"
     dpi: int = 600
@@ -49,37 +58,35 @@ class FigureConfig:
     # least min_units_per_voxel TEST units are shown (b) and scored (c).
     voxel_um: float = 200.0
     min_units_per_voxel: int = 5
-    # Panel c: draws of each method's predictive distribution per TEST unit.
+    # Panel c: draws of each method's predictive distribution per TEST unit, and independent
+    # repetitions of the draws (and of the spike-width dequantization) averaged per unit.
     nll_samples_per_test_unit: int = 16
-    # Panel-b colour scale: per row, these quantiles of the observed TEST voxel means, centred on
-    # their median -- the spatial signal, not the unit-to-unit spread. The observed column shows
-    # the voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel at print
-    # size, so their colour stays visible; smaller than the former 5 pt boxes, so they overlap less).
-    panel_b_color_quantiles: tuple[float, float] = (0.02, 0.98)
+    nll_seeds: int = 5
+    # Panel-b colour scale: per row, the quantiles of PANEL_FEATURES of the observed TEST voxel
+    # means, centred on their median -- the spatial signal, not the unit-to-unit spread. The observed
+    # column shows the voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel
+    # at print size, so their colour stays visible).
     panel_b_cmap: str = "berlin"
     panel_b_dot_diameter_pt: float = 3.0
     # Panel a: per modality, candidates are drawn from this many random TEST units and kept when
     # their reconstruction error of that modality is in this best quantile.
     panel_a_candidate_pool: int = 2048
     panel_a_quality_quantile: float = 0.2
-    # TEMPORARY diagnostics. Set False later to disable all extra outputs.
-    run_diagnostics: bool = True
-    diagnostics_dir: Path = figures_dir / "supp_fig2_diagnostics"
-    region_diagnostic_max_units: int = 120
-    region_diagnostic_samples_per_unit: int = 2
+    # Also score the location-agnostic reference (not plotted; reported in Table S3).
+    score_location_agnostic: bool = True
 
 
+MODEL_NAME = "Hierarchical GMM"
 METHOD_ORDER = (
     "Cosmos Gaussian",
     "Beryl Gaussian",
     "KDE",
-    "Conditional GMM",
-    "Conditional + local exemplars",
+    MODEL_NAME,
 )
 
 PANEL_B_COLUMN_ORDER = ("Observed TEST",) + METHOD_ORDER
 
-# Reference scored in the diagnostics only: random TRAIN units, ignoring position.
+# Reference scored but not plotted: random TRAIN units, ignoring position.
 LOCATION_AGNOSTIC = "Location-agnostic (TRAIN units)"
 
 
@@ -90,15 +97,17 @@ class PanelFeature(NamedTuple):
     label: str  # readable name: panel-c tick, panel-b row
     unit: str  # panel-b unit after ``scale``; "" when dimensionless
     scale: float  # panel-b display units per model-space unit
+    color_quantiles: tuple  # panel-b colour range: quantiles of the observed TEST voxel means
 
 
 # Panels b and c, in this order. Values are model-space features (the max-abs normalised
-# waveforms the model sees), so the slopes are in normalised amplitude per time, not volts.
+# waveforms the model sees), so the slopes are in normalised amplitude per time, not volts. The
+# slopes' colour range is narrower, so a few extreme voxels do not flatten their maps.
 PANEL_FEATURES = (
-    PanelFeature("spike_width_secs", "Spike width", "ms", 1e3),
-    PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0),
-    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3),
-    PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3),
+    PanelFeature("spike_width_secs", "Spike width", "ms", 1e3, (0.02, 0.98)),
+    PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0, (0.02, 0.98)),
+    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3, (0.15, 0.85)),
+    PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3, (0.15, 0.85)),
 )
 
 
@@ -302,16 +311,10 @@ def _build_methods(bundle):
         "Cosmos Gaussian": {"method_kind": "cosmos_gaussian", "baseline": baselines["Cosmos Gaussian"]},
         "Beryl Gaussian": {"method_kind": "beryl_gaussian", "baseline": baselines["Beryl Gaussian"]},
         "KDE": {"method_kind": "kde", "baseline": baselines["KDE"]},
-        "Conditional GMM": {
-            "method_kind": "experimental",
-            "gmm": bundle.gmm,
-            "conditional_model": bundle.context_model,
-        },
-        "Conditional + local exemplars": {
-            "method_kind": "experimental_knn",
-            "gmm": bundle.gmm,
-            "conditional_model": bundle.context_model,
-            "empirical_decoder": bundle.knn_decoder,
+        MODEL_NAME: {
+            "method_kind": "hierarchical",
+            "context_model": bundle.context_model,
+            "readout": bundle.readout,
         },
     }
 
@@ -420,12 +423,8 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
             bundle.latent_scaler,
             cfg,
             feature_indices=feature_indices,
-            method_kind=spec_m["method_kind"],
+            spec=spec_m,
             sagittal_coord_um=coord_um,
-            gmm=spec_m.get("gmm"),
-            conditional_model=spec_m.get("conditional_model"),
-            baseline=spec_m.get("baseline"),
-            empirical_decoder=spec_m.get("empirical_decoder"),
         )
 
     observed = _observed_test_feature_data(
@@ -457,7 +456,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         # voxel means and centred on their median.
         norm = _centred_norm(
             np.asarray(observed["bin_means"][:, row], dtype=float) * feature.scale,
-            fig_cfg.panel_b_color_quantiles,
+            feature.color_quantiles,
         )
         for col, name in enumerate(PANEL_B_COLUMN_ORDER):
             ax = fig.add_subplot(gs[row, col])
@@ -591,189 +590,6 @@ def draw_panel_c(fig, ax, nll_mean, nll_se, feature_names, voxel_um):
     _panel_label_figure(fig, ax, "c", dy=0.025)
 
 
-def _temporary_scale_diagnostics(predictions, feature_indices, feature_names, fig_cfg):
-    """Compare every predicted marginal with the correctly loaded TEST marginal."""
-    outdir = Path(fig_cfg.diagnostics_dir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for row, (fidx, fname) in enumerate(zip(feature_indices, feature_names)):
-        observed = np.asarray(predictions["Observed TEST"]["all_test_features"][:, row], float)
-        observed = observed[np.isfinite(observed)]
-        obs_q25, obs_median, obs_q75 = np.quantile(observed, [.25, .5, .75])
-        obs_iqr = max(float(obs_q75 - obs_q25), 1e-12)
-        obs_std = max(float(np.std(observed)), 1e-12)
-        for method in PANEL_B_COLUMN_ORDER:
-            source_key = "all_test_features" if method == "Observed TEST" else "features"
-            x = np.asarray(predictions[method][source_key][:, row], float)
-            x = x[np.isfinite(x)]
-            if not len(x):
-                continue
-            q01, q05, q25, q50, q75, q95, q99 = np.quantile(x, [.01,.05,.25,.5,.75,.95,.99])
-            iqr = q75-q25
-            central90 = q95-q05
-            tail_span = q99-q01
-            rows.append([
-                fname, method, len(x), np.mean(x), np.std(x), q01, q05, q25,
-                q50, q75, q95, q99, iqr, central90, tail_span,
-                tail_span / max(iqr, 1e-12), np.std(x) / obs_std,
-                iqr / obs_iqr, (q50 - obs_median) / obs_iqr,
-                (
-                    "too_narrow" if iqr / obs_iqr < 0.5 else
-                    "too_wide" if iqr / obs_iqr > 2.0 else
-                    "shifted" if abs((q50 - obs_median) / obs_iqr) > 1.0 else
-                    "approximately_calibrated"
-                ),
-            ])
-    header = (
-        "feature,method,n,mean,std,q01,q05,q25,median,q75,q95,q99,iqr,"
-        "central90,tail_span_q99_q01,tail_to_iqr,std_ratio_to_test,"
-        "iqr_ratio_to_test,median_shift_in_test_iqr,scale_flag"
-    )
-    path = outdir / "panel_b_scale_diagnostics.csv"
-    with path.open("w", encoding="utf8") as f:
-        f.write(header+"\n")
-        for r in rows:
-            f.write(",".join(map(str,r))+"\n")
-    print(f"[TEMP diagnostics] panel-b scale statistics: {path}")
-    for fname in feature_names:
-        print(f"\n[Panel b scale] {fname}")
-        for r in rows:
-            if r[0] == fname:
-                print(f"  {r[1]:20s} std={r[4]:.4g} IQR={r[12]:.4g} "
-                      f"std/test={r[16]:.2f} IQR/test={r[17]:.2f} "
-                      f"median shift={r[18]:+.2f} test-IQR")
-
-    # Compact calibration view: 0 means the predicted and TEST widths match.
-    model_rows = [r for r in rows if r[1] != "Observed TEST"]
-    matrix_sd = np.full((len(METHOD_ORDER), len(feature_names)), np.nan)
-    matrix_shift = np.full_like(matrix_sd, np.nan)
-    for r in model_rows:
-        i = METHOD_ORDER.index(r[1])
-        j = list(feature_names).index(r[0])
-        matrix_sd[i, j] = np.log2(max(float(r[16]), 1e-12))
-        matrix_shift[i, j] = abs(float(r[18]))
-
-    fig, axes = plt.subplots(2, 1, figsize=(max(7, 1.25 * len(feature_names)), 5.2))
-    for ax, matrix, title, cmap, vmin, vmax in [
-        (axes[0], matrix_sd, "Predicted width relative to TEST (log2 SD ratio)", "coolwarm", -3, 3),
-        (axes[1], matrix_shift, "Absolute median error (TEST IQR units)", "magma", 0, None),
-    ]:
-        im = ax.imshow(matrix, aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax)
-        ax.set_yticks(np.arange(len(METHOD_ORDER)), METHOD_ORDER)
-        ax.set_xticks(np.arange(len(feature_names)), feature_names, rotation=25, ha="right")
-        ax.set_title(title)
-        fig.colorbar(im, ax=ax, shrink=.8)
-        for i in range(matrix.shape[0]):
-            for j in range(matrix.shape[1]):
-                if np.isfinite(matrix[i, j]):
-                    ax.text(j, i, f"{matrix[i, j]:.2f}", ha="center", va="center", fontsize=6)
-    fig.tight_layout()
-    fig.savefig(outdir / "panel_b_scale_calibration.pdf", dpi=250)
-    plt.close(fig)
-
-
-def _temporary_nll_sign_diagnostics(nll, feature_names):
-    """TEMP: explain negative differential NLL values in panel c."""
-    print("\n[TEMP diagnostics] Panel-c NLL sign check")
-    print("  Continuous-density NLL is -log p(x); it can be negative whenever density p(x) > 1.")
-    for j, fname in enumerate(feature_names):
-        vals = {m: float(np.asarray(nll[m])[j]) for m in METHOD_ORDER}
-        print(f"  {fname}: " + ", ".join(f"{m}={v:.4f}" for m,v in vals.items()))
-
-
-def _temporary_region_method_diagnostics(bundle, methods, feature_indices, feature_names, fig_cfg):
-    """TEMP: Cosmos-region method comparison using exactly the existing NLL helper.
-
-    Produces (1) regional mean NLL heatmap and CSV, and (2) sampled unit-level
-    winner counts per Cosmos region. The latter is intentionally capped because
-    calling the existing NLL helper once per unit is expensive.
-    """
-    data = bundle.data
-    outdir = Path(fig_cfg.diagnostics_dir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    original_split = np.asarray(data.split).copy()
-    test_ids = np.flatnonzero(original_split == 2)
-    cosmos = np.abs(np.asarray(data.cosmos_ids, dtype=np.int64))
-    br = __import__("iblatlas.regions", fromlist=["BrainRegions"]).BrainRegions()
-    id_to_acr = {abs(int(i)): str(a) for i,a in zip(br.id, br.acronym)}
-    region_ids, counts = np.unique(cosmos[test_ids], return_counts=True)
-    order = np.argsort(counts)[::-1]
-    region_ids = region_ids[order]
-    region_names = [id_to_acr.get(int(r), str(int(r))) for r in region_ids]
-
-    regional = np.full((len(METHOD_ORDER), len(region_ids)), np.nan)
-    winners = np.zeros((len(METHOD_ORDER), len(region_ids)), dtype=int)
-    evaluated = np.zeros(len(region_ids), dtype=int)
-    rng = np.random.default_rng(int(fig_cfg.seed)+404)
-
-    try:
-        for c, rid in enumerate(region_ids):
-            ids = test_ids[cosmos[test_ids] == rid]
-            # Regional aggregate: train unchanged, TEST restricted to this region.
-            tmp = original_split.copy()
-            tmp[(original_split == 2)] = 1
-            tmp[ids] = 2
-            data.split = tmp
-            reg_nll = feature_nll_comparison(
-                bundle.autoencoder, data, bundle.z_scaled, bundle.latent_scaler, bundle.cfg,
-                feature_indices=feature_indices, methods=methods,
-                samples_per_test_unit=int(fig_cfg.region_diagnostic_samples_per_unit),
-            )
-            for m, method in enumerate(METHOD_ORDER):
-                regional[m,c] = float(np.nanmean(np.asarray(reg_nll[method], float)))
-
-            # Unit-level winner counts, sampled for runtime.
-            use = ids if len(ids) <= fig_cfg.region_diagnostic_max_units else rng.choice(
-                ids, int(fig_cfg.region_diagnostic_max_units), replace=False)
-            for uid in use:
-                tmp = original_split.copy()
-                tmp[(original_split == 2)] = 1
-                tmp[int(uid)] = 2
-                data.split = tmp
-                one = feature_nll_comparison(
-                    bundle.autoencoder, data, bundle.z_scaled, bundle.latent_scaler, bundle.cfg,
-                    feature_indices=feature_indices, methods=methods,
-                    samples_per_test_unit=int(fig_cfg.region_diagnostic_samples_per_unit),
-                )
-                scores = np.asarray([np.nanmean(np.asarray(one[m],float)) for m in METHOD_ORDER])
-                if np.any(np.isfinite(scores)):
-                    winners[int(np.nanargmin(scores)), c] += 1
-                    evaluated[c] += 1
-    finally:
-        data.split = original_split
-
-    # CSVs
-    with (outdir/"cosmos_region_mean_nll.csv").open("w",encoding="utf8") as f:
-        f.write("method,"+",".join(region_names)+"\n")
-        for m, method in enumerate(METHOD_ORDER):
-            f.write(method+","+",".join(map(str,regional[m]))+"\n")
-    with (outdir/"cosmos_region_unit_winner_counts.csv").open("w",encoding="utf8") as f:
-        f.write("method,"+",".join(region_names)+"\n")
-        for m, method in enumerate(METHOD_ORDER):
-            f.write(method+","+",".join(map(str,winners[m]))+"\n")
-
-    # Heatmaps
-    for matrix, title, fname, fmt in [
-        (regional, "Mean held-out feature NLL by Cosmos region", "cosmos_region_mean_nll_heatmap.pdf", ".2f"),
-        (winners, "Best-method counts by Cosmos region (sampled test units)", "cosmos_region_winner_counts_heatmap.pdf", "d")]:
-        fig, ax = plt.subplots(figsize=(max(8, .65*len(region_names)), 3.4))
-        im=ax.imshow(matrix, aspect="auto")
-        ax.set_yticks(np.arange(len(METHOD_ORDER)), METHOD_ORDER)
-        ax.set_xticks(np.arange(len(region_names)), region_names, rotation=60, ha="right")
-        ax.set_title(title)
-        fig.colorbar(im, ax=ax, shrink=.8)
-        if len(region_names) <= 15:
-            for i in range(matrix.shape[0]):
-                for j in range(matrix.shape[1]):
-                    val=matrix[i,j]
-                    txt = (f"{int(val)}" if fmt=="d" else f"{val:.2f}") if np.isfinite(val) else ""
-                    ax.text(j,i,txt,ha="center",va="center",fontsize=6)
-        fig.tight_layout(); fig.savefig(outdir/fname, dpi=250); plt.close(fig)
-    print(f"[TEMP diagnostics] Cosmos diagnostics written to {outdir}")
-    print("[TEMP diagnostics] unit winner counts are based on at most "
-          f"{fig_cfg.region_diagnostic_max_units} TEST units/region; see evaluated counts in console.")
-    for name,n in zip(region_names,evaluated): print(f"  {name}: n_unit_winner_evaluated={n}")
-
 def _voxel_nll_summary(voxel_nll, feature_names, reference=None):
     """Per-method mean voxel-conditional NLL, its probe-clustered SE, and printed paired contrasts.
 
@@ -802,7 +618,7 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     figure_style()
     bundle = unit_release(
         fig_cfg.repo_id,
-        fig_cfg.vintage,
+        fig_cfg.revision,
         prepared_data_dir=fig_cfg.prepared_data_dir,
     )
     data = bundle.data
@@ -822,7 +638,7 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     methods = _build_methods(bundle)
     # Scored with a location-agnostic reference that is not plotted: TRAIN units drawn at random.
     scored = dict(methods)
-    if fig_cfg.run_diagnostics:
+    if fig_cfg.score_location_agnostic:
         scored[LOCATION_AGNOSTIC] = {"method_kind": "train_marginal"}
     voxel_nll = voxel_conditional_feature_nll(
         bundle.autoencoder,
@@ -834,11 +650,12 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
         voxel_um=fig_cfg.voxel_um,
         min_units=fig_cfg.min_units_per_voxel,
         samples_per_test_unit=fig_cfg.nll_samples_per_test_unit,
+        n_seeds=fig_cfg.nll_seeds,
     )
     nll_mean, nll_se = _voxel_nll_summary(
         voxel_nll,
         feature_names,
-        reference=LOCATION_AGNOSTIC if fig_cfg.run_diagnostics else None,
+        reference=LOCATION_AGNOSTIC if fig_cfg.score_location_agnostic else None,
     )
 
     fig = double_column_fig()
@@ -849,28 +666,11 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
     ax_c = fig.add_subplot(outer[2])
     draw_panel_c(fig, ax_c, nll_mean, nll_se, [f.label for f in PANEL_FEATURES], fig_cfg.voxel_um)
 
-    if fig_cfg.run_diagnostics:
-        # The previous panel-c metric, one KDE over all TEST units: it scores only the marginal.
-        pooled = feature_nll_comparison(
-            bundle.autoencoder,
-            data,
-            bundle.z_scaled,
-            bundle.latent_scaler,
-            cfg,
-            feature_indices=feature_indices,
-            methods=methods,
-            samples_per_test_unit=4,
-        )
-        print()
-        print("[TEMP diagnostics] pooled (marginal) NLL, for comparison with panel c:")
-        _temporary_nll_sign_diagnostics(pooled, feature_names)
-        _temporary_scale_diagnostics(predictions, feature_indices, feature_names, fig_cfg)
-        _temporary_region_method_diagnostics(bundle, methods, feature_indices, feature_names, fig_cfg)
-
     fig.subplots_adjust(left=0.07, right=0.99, top=0.98, bottom=0.09)
     _size_voxel_markers(markers)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.02)
+    fig.savefig(fig_cfg.save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
     plt.close(fig)
 
     np.savez_compressed(

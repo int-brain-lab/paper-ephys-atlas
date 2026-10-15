@@ -1,8 +1,8 @@
-"""Purity of each putative cell type (GMM component) for one MERFISH class and one brain region.
+"""Purity of each putative cell type for one MERFISH class and one brain region.
 
 Uses the neuronal class-level deconvolution (s13): posterior class of every unit
 q_it ~ pi_t(x_i) sum_k r_ik A_tk, then P(t | k) = sum_i r_ik q_it / sum_i r_ik. Region purity is the
-share of the component's units (hard labels) in its most frequent Cosmos region.
+share of the type's units (top-down hard labels) in its most frequent Cosmos region.
 """
 import numpy as np
 import pandas as pd
@@ -23,7 +23,7 @@ np.save(DATA / "q_class_neuronal.npy", q.astype(np.float32))
 Ptk = (q.T @ resp) / resp.sum(0)[None]
 acg = np.load(DATA / "unit_acg_stpc.npz")
 df["burst_index"] = acg["burst_index"]; df["stpc_peak"] = acg["stpc_peak"]
-lab = df.gmm_label.to_numpy()
+lab = df["type"].to_numpy()
 rows = []
 for k in range(resp.shape[1]):
     s = df[lab == k]

@@ -1,4 +1,5 @@
-"""Supplementary Figure 6: adding unit-level evidence to histology-based auto-alignment.
+"""Supplementary Figure 5 (this script's name is historical): adding unit-level evidence to
+histology-based auto-alignment.
 
 a. One held-out insertion: the channel-level cost matrix and the fused channel + unit cost matrix,
    each with its dynamic-time-warping path and the human alignment for reference.
@@ -7,6 +8,8 @@ b. Per held-out insertion, the high-confidence Cosmos accuracy, Beryl accuracy a
 
 The alignments come from ``ibleatools/scripts/run_alignment_heldout.py`` (the reconstructed
 histology track, ``--trace picks``); insertions missing from its output are aligned here first.
+The unit cost is the likelihood of the units under the unit-level model (``UNIT_MODEL`` at
+``UNIT_MODEL_REVISION`` of ``_release.py``).
 """
 
 from pathlib import Path
@@ -28,10 +31,10 @@ from ephysatlas.alignment.result import AlignmentResult
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
-from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL_REPO_ID, VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL, UNIT_MODEL_REVISION, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
-ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
+ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}_unit_{UNIT_MODEL_REVISION}"
 EXAMPLE_PID = "e92f8734-2c06-4168-9271-d00b3bf57c02"  # held-out insertion whose channel-level cost is ambiguous along the trace
 RUN_MISSING = True  # align held-out insertions missing from ALIGNMENT_DIR before plotting
 METHODS = ("histology", "histology_unit")
@@ -48,7 +51,8 @@ def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MI
         run_alignments(
             pids,
             RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE,
-                        channel_repo_id=CHANNEL_MODEL_REPO_ID, unit_repo_id=UNIT_MODEL_REPO_ID),
+                        channel_repo_id=CHANNEL_MODEL_REPO_ID, unit_repo_id=UNIT_MODEL,
+                        unit_revision=UNIT_MODEL_REVISION),
             split_of={p: "test" for p in pids},
         )
     df = pd.read_csv(alignment_dir / "alignment_metrics.csv")
