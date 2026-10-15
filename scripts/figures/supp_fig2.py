@@ -54,18 +54,22 @@ class FigureConfig:
     reconstruction_examples_per_modality: int = 2
     # Spatial resolution of the figure. Panel b predicts the model maps on a grid of this step and
     # pools the observed TEST units in cubes of this size centred on the grid points; panel c scores
-    # every TEST unit against each method's predictions pooled over its cube. Only cubes holding at
-    # least min_units_per_voxel TEST units are shown (b) and scored (c).
+    # every TEST unit against each method's predictions pooled over its cube. Panel c scores the
+    # cubes holding at least min_units_per_voxel TEST units; panel b shows, and sets its colour
+    # scale from, those holding at least panel_b_min_units_per_voxel, whose means are reliable
+    # enough to show the spatial signal rather than the sampling noise of a few units.
     voxel_um: float = 200.0
     min_units_per_voxel: int = 5
+    panel_b_min_units_per_voxel: int = 15
     # Panel c: draws of each method's predictive distribution per TEST unit, and independent
     # repetitions of the draws (and of the spike-width dequantization) averaged per unit.
     nll_samples_per_test_unit: int = 16
     nll_seeds: int = 5
-    # Panel-b colour scale: per row, the quantiles of PANEL_FEATURES of the observed TEST voxel
-    # means, centred on their median -- the spatial signal, not the unit-to-unit spread. The observed
-    # column shows the voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel
-    # at print size, so their colour stays visible).
+    # Panel-b colour scale: per row, these quantiles of the observed TEST voxel means, centred on
+    # their median -- the spatial signal, not the unit-to-unit spread. The observed column shows the
+    # voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel at print size, so
+    # their colour stays visible).
+    panel_b_color_quantiles: tuple[float, float] = (0.02, 0.98)
     panel_b_cmap: str = "berlin"
     panel_b_dot_diameter_pt: float = 3.0
     # Panel a: per modality, candidates are drawn from this many random TEST units and kept when
@@ -97,17 +101,15 @@ class PanelFeature(NamedTuple):
     label: str  # readable name: panel-c tick, panel-b row
     unit: str  # panel-b unit after ``scale``; "" when dimensionless
     scale: float  # panel-b display units per model-space unit
-    color_quantiles: tuple  # panel-b colour range: quantiles of the observed TEST voxel means
 
 
 # Panels b and c, in this order. Values are model-space features (the max-abs normalised
-# waveforms the model sees), so the slopes are in normalised amplitude per time, not volts. The
-# slopes' colour range is narrower, so a few extreme voxels do not flatten their maps.
+# waveforms the model sees), so the slopes are in normalised amplitude per time, not volts.
 PANEL_FEATURES = (
-    PanelFeature("spike_width_secs", "Spike width", "ms", 1e3, (0.02, 0.98)),
-    PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0, (0.02, 0.98)),
-    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3, (0.15, 0.85)),
-    PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3, (0.15, 0.85)),
+    PanelFeature("spike_width_secs", "Spike width", "ms", 1e3),
+    PanelFeature("peak_to_trough_ratio_log", "Peak/trough ratio (log)", "", 1.0),
+    PanelFeature("depolarisation_slope", "Depolarization slope", "norm. amp./ms", 1e-3),
+    PanelFeature("repolarisation_slope", "Repolarization slope", "norm. amp./ms", 1e-3),
 )
 
 
@@ -433,7 +435,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         feature_indices,
         coord_um,
         fig_cfg.voxel_um,
-        fig_cfg.min_units_per_voxel,
+        fig_cfg.panel_b_min_units_per_voxel,
     )
     predictions = {"Observed TEST": observed, **predictions}
 
@@ -456,7 +458,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         # voxel means and centred on their median.
         norm = _centred_norm(
             np.asarray(observed["bin_means"][:, row], dtype=float) * feature.scale,
-            feature.color_quantiles,
+            fig_cfg.panel_b_color_quantiles,
         )
         for col, name in enumerate(PANEL_B_COLUMN_ORDER):
             ax = fig.add_subplot(gs[row, col])
@@ -493,8 +495,9 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
                 title = textwrap.fill(name, 18)
                 if observed_column:
                     title = (
-                        f"Observed TEST probes\n(n={payload['n_probes']}, "
-                        f"{fig_cfg.voxel_um:.0f} µm voxels)"
+                        f"Observed TEST probes (n={payload['n_probes']})\n"
+                        f"{fig_cfg.voxel_um:.0f} µm voxels, "
+                        f"≥{fig_cfg.panel_b_min_units_per_voxel} units"
                     )
                 ax.set_title(title, fontsize=6.5, pad=2)
             if col == 0:

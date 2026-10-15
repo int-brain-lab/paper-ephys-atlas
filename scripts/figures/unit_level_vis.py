@@ -38,6 +38,14 @@ QUANTIZED_FEATURES = ("spike_width_secs",)
 
 
 def _decode_waveform_scaled_latents(ae, scaler, z_scaled, cfg):
+    """Decode standardized latents to waveforms, max-abs normalized like the recorded ones.
+
+    The autoencoder is trained on waveforms scaled to a maximum absolute value of one, and the
+    recorded units' features are extracted from those. A reconstruction does not keep that scale
+    exactly (its peak is typically lower), so each decoded waveform is rescaled to it before its
+    features are extracted: otherwise every amplitude-dependent feature (the slopes) of a decoded
+    sample would be shrunk toward zero.
+    """
     z_scaled = np.asarray(z_scaled, np.float32)
     raw = scaler.inverse_transform(z_scaled).astype(np.float32)
     out = []
@@ -46,7 +54,10 @@ def _decode_waveform_scaled_latents(ae, scaler, z_scaled, cfg):
             joint = torch.from_numpy(raw[start:start + cfg.eval_batch_size]).to(cfg.device)
             lat = ae.split_joint_latent(joint, cfg.modality_latent_dim)
             out.append(ae.decode(lat)["waveform"].cpu().numpy())
-    return np.concatenate(out).astype(np.float32) if out else np.empty((0, *cfg.waveform_shape), np.float32)
+    if not out:
+        return np.empty((0, *cfg.waveform_shape), np.float32)
+    wave = np.concatenate(out).astype(np.float32)
+    return wave / np.maximum(np.abs(wave).max(axis=(1, 2), keepdims=True), 1e-12)
 
 
 def get_model_space_waveform_features(data, cfg):
@@ -198,7 +209,7 @@ def _kde_train_center_features(ae, scaler, baseline, cfg, layout):
     """
     path = (
         Path(cfg.prepared_data_dir)
-        / f"kde_train_center_waveform_features_{_autoencoder_tag(ae)}.npy"
+        / f"kde_train_center_waveform_features_maxabs_{_autoencoder_tag(ae)}.npy"
     )
     if path.exists():
         cached = np.load(path, allow_pickle=False)
