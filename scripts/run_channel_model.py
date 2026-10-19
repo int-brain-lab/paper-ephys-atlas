@@ -51,7 +51,7 @@ _logger = logging.getLogger("run_channel_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
-VINTAGE = "2026_W41"  # feature release to train on, and the Hub tag the model is published under
+VINTAGE = "2026_W42"  # feature release to train on, and the Hub tag the model is published under
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 
@@ -113,24 +113,27 @@ def _neighbor_handles(train_loader) -> dict:
     }
 
 
-def _frozen_split(frozen_release: str, vintage: str):
+def _frozen_split(frozen_release: str, revision: str):
     """Split and context volumes of an already-published release, to retrain it reproducibly."""
     from ephysatlas import load_pretrained
 
-    released = load_pretrained(frozen_release, revision=vintage)
+    released = load_pretrained(frozen_release, revision=revision)
     return released.split(), released.context_dir
 
 
-def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None) -> Path:
+def train(
+    vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None, frozen_revision: str = None
+) -> Path:
     """Train the channel-level model from scratch and write its publish-ready release directory.
 
     Args:
         vintage (str): Feature release to train on, e.g. ``"2026_W39"``.
         device: torch device.
         cfg (TrainConfig): Hyperparameters.
-        frozen_release (str, optional): A published release (Hub repo id or local directory) of
-            the same vintage whose probe split and context PCA volumes are reused instead of being
-            regenerated -- retraining then stays compatible with the unit-level model built on it.
+        frozen_release (str, optional): A published release (Hub repo id or local directory)
+            whose probe split and context PCA volumes are reused instead of being regenerated --
+            retraining then stays compatible with the unit-level model built on it.
+        frozen_revision (str, optional): Hub tag of ``frozen_release``; defaults to ``vintage``.
 
     Returns:
         Path: The release directory.
@@ -177,7 +180,7 @@ def train(vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None)
     split_manifest = None
     ctx_cfg = AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs)
     if frozen_release:
-        split_manifest, context_dir = _frozen_split(frozen_release, vintage)
+        split_manifest, context_dir = _frozen_split(frozen_release, frozen_revision or vintage)
         for name in model_registry.ENCODER_CONTEXT_FILES:
             shutil.copy2(Path(context_dir).joinpath(name), path_model.joinpath(name))
     ctx_manager = ContextAtlasManager(
@@ -465,7 +468,13 @@ def main(argv=None):
         "--frozen-release",
         default=None,
         help="train: reuse the split and context volumes of this published release (repo id or "
-        "directory) of the same vintage, e.g. to retrain without invalidating the unit model",
+        "directory), e.g. to retrain without invalidating the unit model",
+    )
+    parser.add_argument(
+        "--frozen-revision",
+        default=None,
+        help="train: the Hub tag of --frozen-release (default: --vintage), e.g. 2026_W41 to train "
+        "2026_W42 on the 2026_W41 split and context volumes",
     )
     parser.add_argument(
         "--model",
@@ -486,7 +495,13 @@ def main(argv=None):
         cfg = TrainConfig()
         cfg.epochs = args.epochs if args.epochs is not None else cfg.epochs
         cfg.conf_epochs = args.conf_epochs if args.conf_epochs is not None else cfg.conf_epochs
-        path_model = train(args.vintage, device, cfg, frozen_release=args.frozen_release)
+        path_model = train(
+            args.vintage,
+            device,
+            cfg,
+            frozen_release=args.frozen_release,
+            frozen_revision=args.frozen_revision,
+        )
         package_and_publish(path_model, args.vintage, upload=args.upload)
     else:
         from ephys_atlas.publishing import publish_model

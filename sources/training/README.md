@@ -58,9 +58,14 @@ extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help
 ## 2. Interpolation models (channel and unit level)
 
 ```bash
-python scripts/run_channel_model.py --mode train --vintage 2026_W39 [--no-upload]
+python scripts/refresh_alignments.py  # once per vintage: channel and unit positions from the current Alyx alignments
+python scripts/run_channel_model.py --mode train --vintage 2026_W42     --frozen-release int-brain-lab/ea-encoder-channel --frozen-revision 2026_W41 [--no-upload]
 python scripts/run_unit_model.py --mode train --vintage 2026_W41 --release-tag 2026_W42 [--no-upload]
 ```
+
+The 2026_W42 channel release is trained on the 2026_W42 feature tables with the probe split and
+context volumes of the 2026_W41 release (`--frozen-release`, `--frozen-revision`). The 2026_W42 unit
+release, trained on the 2026_W41 units, split and context volumes, therefore stays consistent with it.
 
 ## 3. Unit-level region decoder (Point Transformer, figure 4)
 

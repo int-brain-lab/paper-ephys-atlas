@@ -12,6 +12,10 @@ the probe axis, re-labels them in the Allen atlas, and writes:
   re-derived from their peak channel; the large unit arrays are hard-linked;
 - a manifest (refresh_manifest.json) with the insertions, their displacement and the Alyx source.
 
+When NEW_LABEL is also the label of the S3 release it derives from (e.g. 2026_W42), download that
+release to a staging folder first (SOURCE_DATA_DIR) so that the source and the derived tables
+are different files.
+
 Settings at the top; run once before training a release on NEW_LABEL.
 """
 import json
@@ -26,8 +30,9 @@ import pandas as pd
 from ephys_atlas.paths import DATA_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-SOURCE_LABEL = "2026_W39"
-NEW_LABEL = "2026_W41"
+SOURCE_LABEL = "2026_W42"
+NEW_LABEL = "2026_W42"
+SOURCE_DATA_DIR = DATA_DIR / "_s3_staging"  # where SOURCE_LABEL's tables are (DATA_DIR, or a staging copy of the S3 release)
 PROJECT = "ea_active"
 UNIT_PROJECT = "ibl_neuropixel_brainwide_01"
 REVISION_SHEET = Path.home() / "Downloads" / "Alignment and data revision.xlsx"
@@ -82,8 +87,10 @@ def main():
     one = ONE(base_url=ALYX, silent=True, mode="remote")
     ba = AllenAtlas(25)
     pids = new_upload_pids()
-    src = DATA_DIR / PROJECT / SOURCE_LABEL / "agg_full"
+    src = SOURCE_DATA_DIR / PROJECT / SOURCE_LABEL / "agg_full"
     dst = DATA_DIR / PROJECT / NEW_LABEL / "agg_full"
+    if src.resolve() == dst.resolve():
+        raise ValueError(f"the source and derived tables are the same folder ({src}): set SOURCE_DATA_DIR")
     channels = pd.read_parquet(src / "channels.pqt")
     report, new_pos = [], {}
     for pid in pids:
@@ -152,7 +159,7 @@ def main():
             print("patched", f.name)
         elif f.is_file():
             link_or_copy(f, udst / f.name)
-    manifest = {"source_label": SOURCE_LABEL, "new_label": NEW_LABEL, "created": datetime.now().isoformat(timespec="seconds"),
+    manifest = {"source_label": SOURCE_LABEL, "source_dir": str(src), "new_label": NEW_LABEL, "created": datetime.now().isoformat(timespec="seconds"),
                 "alyx": ALYX, "trajectory_provenance": "Ephys aligned histology track", "insertions": report}
     for d in (dst, udst):
         (d / "refresh_manifest.json").write_text(json.dumps(manifest, indent=1))
