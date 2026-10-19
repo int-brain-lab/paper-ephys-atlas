@@ -16,10 +16,11 @@ import pandas as pd
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-VINTAGE = "2026_W41"
+VINTAGE = "2026_W42"
+UNIT_DATA_VINTAGE = "2026_W41"  # units the unit-level release was trained on (same insertions and positions)
 PROJECT = "ea_active"
 CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"  # for split.json
-UNIT_PREPARED = None  # prepared unit data directory; None: the unit model's default for VINTAGE
+UNIT_PREPARED = None  # prepared unit data directory; None: the unit model's default for UNIT_DATA_VINTAGE
 REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
 MIN_CHANNELS_PER_REGION = 100  # a region counts as covered with at least this many channels
 ALYX = "https://alyx.internationalbrainlab.org"
@@ -109,7 +110,7 @@ def main():
     if prepared is None:
         from ephysatlas.unit_level_encoder import Config
 
-        prepared = Path(Config(vintage=VINTAGE).prepared_data_dir)
+        prepared = Path(Config(vintage=UNIT_DATA_VINTAGE).prepared_data_dir)
     if (prepared / "pids.npy").exists():
         unit_pids = np.load(prepared / "pids.npy", allow_pickle=True).astype(str)
         out["NUnitCount"] = int(len(unit_pids))

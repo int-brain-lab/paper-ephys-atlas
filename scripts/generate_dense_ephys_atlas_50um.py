@@ -42,13 +42,20 @@ from ephysatlas.spatial_encoder.utils import (
 # Grid queries belong to no insertion: an id absent from the neighbour bank excludes nothing.
 GRID_PID = "dense_atlas_voxel"
 
+VINTAGE = "2026_W42"
+# The local release directory written by ``scripts/run_channel_model.py --mode train --no-upload``
+# is used when present (same files as the published release); otherwise the Hub release.
+LOCAL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"
+
 
 @dataclass
 class ExportConfig:
-    vintage: str = "2026_W41"
+    vintage: str = VINTAGE
 
     # Released model: a Hugging Face repo id (at revision=vintage) or a local release directory.
-    hf_repo_id: Optional[str] = "int-brain-lab/ea-encoder-channel"
+    hf_repo_id: Optional[str] = (
+        str(LOCAL_RELEASE) if LOCAL_RELEASE.is_dir() else "int-brain-lab/ea-encoder-channel"
+    )
 
     # Output, outside the repository
     output_dir: Path = RESULTS_DIR / "dense_atlas"

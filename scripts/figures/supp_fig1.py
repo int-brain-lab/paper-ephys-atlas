@@ -61,7 +61,7 @@ METHODS = [
 ]
 COMBINED_METHOD = METHODS[-1]
 # Tokens of feature names written as abbreviations, and name suffixes the unit already states.
-_ABBREVIATIONS = {"psd": "PSD", "rms": "RMS", "lf": "LF", "ap": "AP", "csd": "CSD", "lfp": "LFP"}
+_ABBREVIATIONS = {"psd": "PSD", "rms": "RMS", "lf": "LF", "ap": "AP", "csd": "CSD", "bpr": "BPR", "lfp": "LFP"}
 _UNIT_SUFFIXES = ("um", "secs", "s", "per", "m")
 # A longer row title puts its unit on a second line, so it stays within its row of slices and
 # clear of the panel letter.

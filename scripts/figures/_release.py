@@ -18,12 +18,21 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 logger = logging.getLogger(__name__)
 
 # The published interpolation models, and the vintage the figures are made from.
-CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
+CHANNEL_MODEL_HUB_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W41"
-# The unit-level release (trained on the units, split and context volumes of VINTAGE). Its local
+VINTAGE = "2026_W42"
+# The channel-level release of VINTAGE. Its local release directory, written by
+# ``scripts/run_channel_model.py --mode train --no-upload``, is used when present, so the figures
+# can be made before the release is published on the Hub.
+CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{VINTAGE}_encoder")
+CHANNEL_MODEL_REPO_ID = (
+    str(CHANNEL_MODEL_LOCAL_RELEASE) if CHANNEL_MODEL_LOCAL_RELEASE.is_dir() else CHANNEL_MODEL_HUB_REPO_ID
+)
+# The unit-level release, trained on the units, probe split and context volumes of
+# UNIT_DATA_VINTAGE (the channel release of VINTAGE reuses that split and those volumes). Its local
 # release directory, written by ``scripts/run_unit_model.py --mode train --no-upload``, is used
-# when present, so the figures can be made before the release is published on the Hub.
+# when present, as for the channel model.
+UNIT_DATA_VINTAGE = "2026_W41"
 UNIT_MODEL_REVISION = "2026_W42"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
 UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
@@ -207,7 +216,7 @@ def unit_release(repo_id=UNIT_MODEL, revision=UNIT_MODEL_REVISION, *, prepared_d
     from ephysatlas.unit_level_encoder import Config, load_unit_model
 
     cfg = Config(
-        vintage=VINTAGE,
+        vintage=UNIT_DATA_VINTAGE,
         data_dir=Path(data_dir),
         prepared_data_dir=Path(
             prepared_data_dir or Path(data_dir).joinpath("unit_level_model_data", "prepared_data")
