@@ -1,12 +1,10 @@
 """Figure 6: electrophysiology-only probe localization.
 
 a. An example held-out insertion: its recording on the manual alignment, averaged in 100 µm depth
-   bins, and the likelihood of one depth bin over the brain under the channel-level model. A
-   single bin matches several regions; the sequence of bins along the probe, with the planned
-   trajectory as a prior, does not.
-b. The ephys-only localization of that insertion, with the manual alignment and the planned
-   trajectory it started from.
-c. Held-out insertions: Cosmos accuracy, Beryl accuracy and mean channel distance of the planned
+   bins, and the likelihood of three of its bins (top, middle, bottom) over the brain under the
+   channel-level model. A single bin matches several regions; the sequence of bins along the probe,
+   with the planned trajectory as a prior, does not.
+b. Held-out insertions: Cosmos accuracy, Beryl accuracy and mean channel distance of the planned
    trajectory, the ephys-only localization and the histology-based alignment (channel-level cost
    along the reconstructed histological track). Boxes: median and quartiles.
 
@@ -21,6 +19,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
+from scipy import ndimage
+from scipy.interpolate import RegularGridInterpolator
 from scipy.stats import wilcoxon
 
 from ibl_style.style import figure_style
@@ -42,10 +42,13 @@ ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
 EXAMPLE_PID = None  # None: the held-out insertion closest to the median ephys-only Cosmos accuracy and distance
 RUN_MISSING = True  # localize / align held-out insertions missing from ALIGNMENT_DIR first
 METHODS = ("histology", "ephys_only")
-ORDER = ("planned", "ephys_only", "histology")  # left to right in panel c
+ORDER = ("planned", "ephys_only", "histology")  # left to right in panel b
 LABELS = {"histology": "Histology-based", "ephys_only": "Ephys-only", "planned": "Planned"}
 COLORS = {"histology": "tab:blue", "ephys_only": "tab:green", "planned": "0.55"}
-HUMAN_COLOR, BIN_COLOR = "tab:red", "tab:orange"
+BIN_COLORS = ("tab:blue", "tab:orange", "tab:purple")
+HUMAN_COLOR = "tab:red"
+BOUNDARY_ALPHA = 0.45  # region boundaries drawn over the likelihood maps
+MAP_SMOOTH_UM = 75.0  # Gaussian sigma of the display smoothing of the likelihood maps
 DISTANCE_MAX_UM = 2000.0  # larger distances are drawn at this value
 SAVE_PATH = FIGURES_DIR / "figure6_ephys_only_localization.pdf"
 
@@ -132,61 +135,100 @@ def bin_means(xyz: np.ndarray, bin_index: np.ndarray, n_bins: int) -> np.ndarray
     return out
 
 
-def panel_a(fig, spec, brain_atlas, human_left, human_bins, grid_xyz, nll, xlim, ylim):
-    """The recording on its manual alignment, and the likelihood of its middle depth bin."""
-    gs = GridSpecFromSubplotSpec(1, 3, subplot_spec=spec, width_ratios=[1, 1, 0.05], wspace=0.12)
-    good = np.flatnonzero(np.isfinite(human_bins).all(axis=1))
-    b = good[len(good) // 2]
-    p = human_bins[b] * 1e6
+def smooth_coronal_map(brain_atlas, ap_um, grid_um, values):
+    """Voxel values of the likelihood lattice, as a smooth map of one coronal atlas slice.
 
+    The lattice layer nearest to ``ap_um`` is interpolated bilinearly onto the atlas pixels of the
+    slice (left hemisphere, inside the brain; NaN elsewhere) and smoothed with a Gaussian of
+    ``MAP_SMOOTH_UM``. Lattice cells outside the brain take the value of their nearest voxel first,
+    so that the map reaches the brain outline.
+
+    Returns:
+        tuple: ``(image [nz, nx], labels [nz, nx], x_um [nx], z_um [nz])``, rows from top to bottom.
+    """
+    layers = np.unique(grid_um[:, 1])
+    rows = grid_um[:, 1] == layers[np.argmin(np.abs(layers - ap_um))]
+    xs, zs = np.unique(grid_um[rows, 0]), np.unique(grid_um[rows, 2])
+    lattice = np.full((zs.size, xs.size), np.nan)
+    lattice[np.searchsorted(zs, grid_um[rows, 2]), np.searchsorted(xs, grid_um[rows, 0])] = values[rows]
+    nearest = ndimage.distance_transform_edt(np.isnan(lattice), return_distances=False, return_indices=True)
+    lattice = lattice[tuple(nearest)]
+
+    b = brain_atlas.bc
+    labels = brain_atlas.label[b.y2i(ap_um * 1e-6)].T  # [dv, ml], top row first
+    x_um, z_um = b.xscale * 1e6, b.zscale * 1e6
+    zz, xx = np.meshgrid(z_um, x_um, indexing="ij")
+    query = np.c_[np.clip(zz.ravel(), zs[0], zs[-1]), np.clip(xx.ravel(), xs[0], xs[-1])]
+    image = RegularGridInterpolator((zs, xs), lattice)(query).reshape(zz.shape)
+    outside = (labels == 0) | (xx > 0)
+    # Light Gaussian smoothing inside the brain only (normalised convolution), for display.
+    sigma = MAP_SMOOTH_UM / (x_um[1] - x_um[0])
+    inside = (~outside).astype(float)
+    image = ndimage.gaussian_filter(np.where(outside, 0.0, image), sigma) / np.maximum(
+        ndimage.gaussian_filter(inside, sigma), 1e-6)
+    image[outside] = np.nan
+    return image, labels, x_um, z_um
+
+
+def show_grid(ax, image, x_um, z_um, **kwargs):
+    """imshow of an image on the atlas pixel centres (rows from top to bottom)."""
+    dx, dz = abs(x_um[1] - x_um[0]), abs(z_um[1] - z_um[0])
+    extent = (x_um.min() - dx / 2, x_um.max() + dx / 2, z_um.min() - dz / 2, z_um.max() + dz / 2)
+    return ax.imshow(image, extent=extent, origin="upper", interpolation="nearest", **kwargs)
+
+
+def region_boundaries(labels):
+    """RGBA overlay with the borders between atlas regions (and the brain outline) in black."""
+    edge = np.zeros(labels.shape, dtype=bool)
+    edge[1:, :] |= labels[1:, :] != labels[:-1, :]
+    edge[:, 1:] |= labels[:, 1:] != labels[:, :-1]
+    rgba = np.zeros(labels.shape + (4,))
+    rgba[edge, 3] = BOUNDARY_ALPHA
+    return rgba
+
+
+def panel_a(fig, spec, brain_atlas, human_left, human_bins, grid_xyz, nll, xlim, ylim):
+    """The recording on its manual alignment, and the likelihood of three of its depth bins."""
+    gs = GridSpecFromSubplotSpec(1, 5, subplot_spec=spec, width_ratios=[1, 1, 1, 1, 0.05],
+                                 wspace=0.12)
     ax_probe = fig.add_subplot(gs[0])
+    n_bins = len(human_bins)
+    good = np.flatnonzero(np.isfinite(human_bins).all(axis=1))
+    chosen = [good[0], good[len(good) // 2], good[-1]]  # top, middle, bottom
     coronal_background(ax_probe, brain_atlas, np.nanmedian(human_left[:, 1]) * 1e6)
     ax_probe.plot(human_left[:, 0] * 1e6, human_left[:, 2] * 1e6, color=HUMAN_COLOR, lw=2,
                   solid_capstyle="round", label="Manual alignment")
-    ax_probe.scatter(*human_bins[good][:, [0, 2]].T * 1e6, s=3, color="white", lw=0, zorder=5)
-    ax_probe.scatter(p[0], p[2], marker="s", s=22, fc=BIN_COLOR, ec="white", lw=0.8, zorder=6,
-                     label="One depth bin")
+    for b, color in zip(chosen, BIN_COLORS):
+        p = human_bins[b] * 1e6
+        ax_probe.scatter(p[0], p[2], marker="s", s=22, fc=color, ec="white", lw=0.8, zorder=5)
     brain_axes(ax_probe, xlim, ylim)
-    ax_probe.set_title(f"Recording, {len(human_bins)} depth bins", pad=3)
+    ax_probe.set_title(f"Recording in {n_bins} depth bins", pad=3)
     ax_probe.legend(frameon=False, fontsize=5, loc="lower left")
 
-    ax = fig.add_subplot(gs[1])
     grid_um = grid_xyz * 1e6
-    loglik = -(nll[b] - np.nanmin(nll[b]))  # 0 at the best voxel
-    mask = np.abs(grid_um[:, 1] - p[1]) <= 100.0
-    coronal_background(ax, brain_atlas, p[1])
-    sc = ax.scatter(grid_um[mask, 0], grid_um[mask, 2], c=loglik[mask], cmap="magma",
-                    vmin=np.nanpercentile(loglik[mask], 2), vmax=0, s=7.5, marker="s", lw=0, zorder=3)
-    ax.scatter(p[0], p[2], marker="s", s=18, fc=BIN_COLOR, ec="white", lw=0.8, zorder=5)
-    brain_axes(ax, xlim, ylim, ylabel=False)
-    ax.set_title("Its likelihood under the atlas", pad=3)
-    cbar = fig.colorbar(sc, cax=fig.add_subplot(gs[2]))
-    cbar.set_label("Log-likelihood\n(relative to maximum)", fontsize=5.5)
+    loglik = -(nll - np.nanmin(nll, axis=1, keepdims=True))  # per bin, 0 at the best voxel
+    maps = [smooth_coronal_map(brain_atlas, human_bins[b, 1] * 1e6, grid_um, loglik[b]) for b in chosen]
+    lo = np.nanpercentile(np.concatenate([m[0][np.isfinite(m[0])] for m in maps]), 2)
+    for k, (b, (image, labels, x_um, z_um), color) in enumerate(zip(chosen, maps, BIN_COLORS)):
+        ax = fig.add_subplot(gs[k + 1])
+        im = show_grid(ax, image, x_um, z_um, cmap="magma", vmin=lo, vmax=0, zorder=1, rasterized=True)
+        show_grid(ax, region_boundaries(labels), x_um, z_um, zorder=2, rasterized=True)
+        ax.plot(human_left[:, 0] * 1e6, human_left[:, 2] * 1e6, color=HUMAN_COLOR, lw=1, alpha=0.8,
+                zorder=4)
+        p = human_bins[b] * 1e6
+        ax.scatter(p[0], p[2], marker="s", s=18, fc=color, ec="white", lw=0.8, zorder=5)
+        for spine in ax.spines.values():
+            spine.set_edgecolor(color)
+            spine.set_linewidth(1.5)
+        brain_axes(ax, xlim, ylim, ylabel=False)
+        ax.set_title(f"{('Top', 'Middle', 'Bottom')[k]} bin (AP {p[1]:.0f} µm)", color=color, pad=3)
+    cbar = fig.colorbar(im, cax=fig.add_subplot(gs[4]))
+    cbar.set_label("Bin log-likelihood\n(relative to its maximum)", fontsize=5.5)
     cbar.ax.tick_params(labelsize=5)
     return ax_probe
 
 
-def panel_b(ax, brain_atlas, human_left, final_left, init_left, xlim, ylim, scores):
-    """The ephys-only localization of the example, zoomed on the probe."""
-    coronal_background(ax, brain_atlas, np.nanmedian(human_left[:, 1]) * 1e6)
-    ax.plot(human_left[:, 0] * 1e6, human_left[:, 2] * 1e6, color=HUMAN_COLOR, lw=3, alpha=0.6,
-            label="Manual alignment", zorder=6, solid_capstyle="round")
-    label = f"Ephys-only (Cosmos {100 * scores['cosmos_acc']:.0f}%, {scores['mean_distance_um']:.0f} µm)"
-    ax.plot(final_left[:, 0] * 1e6, final_left[:, 2] * 1e6, color=COLORS["ephys_only"], lw=3,
-            alpha=0.8, label=label, zorder=7, solid_capstyle="round")
-    ax.plot(init_left[:, 0] * 1e6, init_left[:, 2] * 1e6, ls="--", color="0.15", lw=1.1,
-            label="Planned", zorder=8)
-    pts = np.concatenate([human_left, final_left, init_left]) * 1e6
-    pad = 900.0
-    x0, x1 = np.nanmin(pts[:, 0]) - pad, min(np.nanmax(pts[:, 0]) + pad, 0.0)
-    z0, z1 = np.nanmin(pts[:, 2]) - pad, np.nanmax(pts[:, 2]) + pad
-    x0 = min(x0, x1 - 0.8 * (z1 - z0))  # not narrower than 0.8x its height
-    brain_axes(ax, (max(x0, xlim[0]), x1), (max(z0, ylim[0]), min(z1, ylim[1])))
-    ax.set_title("Ephys-only localization", pad=3)
-    ax.legend(fontsize=5, loc="upper left", facecolor="white", framealpha=0.85, edgecolor="none")
-
-
-def panel_c(ax, df, column, ylabel, *, fmt, clip=None):
+def panel_b(ax, df, column, ylabel, *, fmt, clip=None):
     """Planned, ephys-only and histology-based scores of the held-out insertions: points, and a
     box with the median and the quartiles (whiskers 1.5 IQR)."""
     w = wide_scores(df, column)
@@ -227,7 +269,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     print(f"[figure6] example insertion {pid}: Cosmos {scores['cosmos_acc']:.3f}, "
           f"{scores['mean_distance_um']:.0f} um")
 
-    # The example's held-out localization, as scored in panel c.
+    # The example's depth bins, as in its held-out localization.
     res = np.load(ALIGNMENT_DIR / "results" / "ephys_only" / f"{pid}.npz", allow_pickle=True)
     probe = load_probe(pid, VINTAGE)
     localizer = EphysOnlyLocalizer(ChannelModel(CHANNEL_MODEL_REPO_ID, VINTAGE), brain_atlas)
@@ -235,31 +277,26 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     human_left = mirror_left(probe["human_xyz"])[valid_xyz_mask(probe["human_xyz"])]
     human_bins = bin_means(mirror_left(probe["human_xyz"]), np.asarray(res["diag_bin_channel_index"]),
                            len(res["diag_bin_centre_um"]))
-    final_left = mirror_left(np.asarray(res["trace_xyz"]))
-    init_left = mirror_left(np.asarray(res["diag_init_xyz"]))
     xlim, ylim = left_limits(brain_atlas)
 
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 5.2)
-    outer = fig.add_gridspec(2, 1, height_ratios=[1.15, 0.85], hspace=0.38,
+    fig.set_size_inches(fig.get_size_inches()[0], 4.6)
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.1, 0.9], hspace=0.42,
                              left=0.07, right=0.97, top=0.95, bottom=0.08)
-    gs_top = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[2.1, 1], wspace=0.34)
-    ax_a = panel_a(fig, gs_top[0], brain_atlas, human_left, human_bins, grid_xyz, nll, xlim, ylim)
-    ax_b = fig.add_subplot(gs_top[1])
-    panel_b(ax_b, brain_atlas, human_left, final_left, init_left, xlim, ylim, scores)
+    ax_a = panel_a(fig, outer[0], brain_atlas, human_left, human_bins, grid_xyz, nll, xlim, ylim)
 
-    gs_c = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[1], wspace=0.4)
-    axes_c = [fig.add_subplot(gs_c[i]) for i in range(3)]
-    panel_c(axes_c[0], df, "cosmos_acc", "Cosmos accuracy", fmt="{:.2f}")
-    panel_c(axes_c[1], df, "beryl_acc", "Beryl accuracy", fmt="{:.2f}")
-    panel_c(axes_c[2], df, "mean_distance_um", "Mean channel distance (µm)", fmt="{:.0f} µm",
+    gs_b = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[1], wspace=0.4)
+    axes_b = [fig.add_subplot(gs_b[i]) for i in range(3)]
+    panel_b(axes_b[0], df, "cosmos_acc", "Cosmos accuracy", fmt="{:.2f}")
+    panel_b(axes_b[1], df, "beryl_acc", "Beryl accuracy", fmt="{:.2f}")
+    panel_b(axes_b[2], df, "mean_distance_um", "Mean channel distance (µm)", fmt="{:.0f} µm",
             clip=DISTANCE_MAX_UM)
-    for ax in axes_c[:2]:
+    for ax in axes_b[:2]:
         ax.set_ylim(0, 1.0)
-    axes_c[2].set_ylim(0, DISTANCE_MAX_UM)
-    axes_c[2].set_yticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", f"≥{DISTANCE_MAX_UM:.0f}"])
+    axes_b[2].set_ylim(0, DISTANCE_MAX_UM)
+    axes_b[2].set_yticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", f"≥{DISTANCE_MAX_UM:.0f}"])
 
-    for ax, letter in zip((ax_a, ax_b, axes_c[0]), "abc"):
+    for ax, letter in zip((ax_a, axes_b[0]), "ab"):
         panel_label(fig, ax, letter)
     save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0.02)
