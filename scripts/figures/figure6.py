@@ -1,8 +1,8 @@
 """Figure 6: electrophysiology-only probe localization.
 
-a. An example held-out insertion: its recording on the manual alignment, averaged in 100 µm depth
-   bins, and the likelihood of three of its bins (top, middle, bottom) over the brain under the
-   channel-level model. A single bin matches several regions; the sequence of bins along the probe,
+a. An example held-out insertion through the isocortex, the hippocampal formation and the thalamus:
+   its recording on the manual alignment, averaged in 100 µm depth bins, and the likelihood of one
+   bin in each of the three regions over the brain under the channel-level model. A single bin matches several regions; the sequence of bins along the probe,
    with the planned trajectory as a prior, does not.
 b. Held-out insertions: Cosmos accuracy, Beryl accuracy and mean channel distance of the planned
    trajectory, the ephys-only localization and the histology-based alignment (channel-level cost
@@ -39,7 +39,12 @@ from _release import CHANNEL_MODEL_REPO_ID, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
-EXAMPLE_PID = None  # None: the held-out insertion closest to the median ephys-only Cosmos accuracy and distance
+# The example passes through the isocortex, the hippocampal formation and the thalamus: of the 26
+# held-out insertions with at least 40 manually aligned channels in each of the three, it is the one
+# whose ephys-only Cosmos accuracy and distance are closest to the medians (see pick_example).
+# None: the held-out insertion closest to the medians, whatever its regions.
+EXAMPLE_PID = "220bca21-4cf8-43f1-a213-71645899c571"
+EXAMPLE_REGIONS = ("Isocortex", "HPF", "TH")  # Cosmos regions of the three bins shown; None: top, middle, bottom
 RUN_MISSING = True  # localize / align held-out insertions missing from ALIGNMENT_DIR first
 METHODS = ("histology", "ephys_only")
 ORDER = ("planned", "ephys_only", "histology")  # left to right in panel b
@@ -187,14 +192,30 @@ def region_boundaries(labels):
     return rgba
 
 
+def shown_bins(brain_atlas, human_bins, regions=EXAMPLE_REGIONS):
+    """The depth bins shown in panel a and their names: the central bin of each Cosmos region of
+    ``regions`` along the manual alignment, or the top, middle and bottom bins."""
+    good = np.flatnonzero(np.isfinite(human_bins).all(axis=1))
+    if not regions:
+        return [good[0], good[len(good) // 2], good[-1]], ("Top", "Middle", "Bottom")
+    ids = brain_atlas.get_labels(human_bins[good], mapping="Cosmos")
+    acronyms = np.asarray(brain_atlas.regions.id2acronym(ids))
+    chosen = []
+    for region in regions:
+        rows = good[acronyms == region]
+        if not rows.size:
+            raise ValueError(f"the example has no depth bin in {region}: set EXAMPLE_REGIONS")
+        chosen.append(int(rows[len(rows) // 2]))
+    return chosen, tuple(regions)
+
+
 def panel_a(fig, spec, brain_atlas, human_left, human_bins, grid_xyz, nll, xlim, ylim):
     """The recording on its manual alignment, and the likelihood of three of its depth bins."""
     gs = GridSpecFromSubplotSpec(1, 5, subplot_spec=spec, width_ratios=[1, 1, 1, 1, 0.05],
                                  wspace=0.12)
     ax_probe = fig.add_subplot(gs[0])
     n_bins = len(human_bins)
-    good = np.flatnonzero(np.isfinite(human_bins).all(axis=1))
-    chosen = [good[0], good[len(good) // 2], good[-1]]  # top, middle, bottom
+    chosen, names = shown_bins(brain_atlas, human_bins)
     coronal_background(ax_probe, brain_atlas, np.nanmedian(human_left[:, 1]) * 1e6)
     ax_probe.plot(human_left[:, 0] * 1e6, human_left[:, 2] * 1e6, color=HUMAN_COLOR, lw=2,
                   solid_capstyle="round", label="Manual alignment")
@@ -221,7 +242,7 @@ def panel_a(fig, spec, brain_atlas, human_left, human_bins, grid_xyz, nll, xlim,
             spine.set_edgecolor(color)
             spine.set_linewidth(1.5)
         brain_axes(ax, xlim, ylim, ylabel=False)
-        ax.set_title(f"{('Top', 'Middle', 'Bottom')[k]} bin (AP {p[1]:.0f} µm)", color=color, pad=3)
+        ax.set_title(f"{names[k]} bin (AP {p[1]:.0f} µm)", color=color, pad=3)
     cbar = fig.colorbar(im, cax=fig.add_subplot(gs[4]))
     cbar.set_label("Bin log-likelihood\n(relative to its maximum)", fontsize=5.5)
     cbar.ax.tick_params(labelsize=5)
