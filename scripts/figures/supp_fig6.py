@@ -90,9 +90,10 @@ def paired_histogram(ax, df: pd.DataFrame, column: str, xlabel: str, *, bins, fm
         v = wide[method].to_numpy(dtype=float)
         if clip is not None:
             v = np.minimum(v, clip)
-        m = float(np.mean(wide[method]))
+        m = float(np.median(wide[method]))
+        print(f"[supp_fig6] {column} {method}: median {m:.4f}, mean {np.mean(wide[method]):.4f}, n {len(wide)}")
         ax.hist(v, bins=bins, color=COLORS[method], alpha=0.55,
-                label=f"{LABELS[method]}, mean {fmt.format(m)}")
+                label=f"{LABELS[method]}, median {fmt.format(m)}")
         ax.axvline(m, color=COLORS[method], lw=1.2)
     p = wilcoxon(wide[METHODS[0]], wide[METHODS[1]]).pvalue
     ax.text(0.5, 1.0, f"n = {len(wide)}, paired Wilcoxon p = {p:.1g}", transform=ax.transAxes,

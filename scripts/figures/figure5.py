@@ -40,6 +40,8 @@ from _release import (
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
 TARGET_PID = "2c7b7191-cb21-4f4e-ac8f-3345803337f7"
+# Panel c: probes whose mean channel error exceeds this are not drawn (the median includes them).
+PANEL_C_DISTANCE_MAX_UM = 1000.0
 
 def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
     return np.concatenate([cell_pc, gene_pc], axis=1).astype(np.float32)
@@ -1642,13 +1644,13 @@ def _plot_panel_e_histograms(
         bins = np.linspace(0, 1, 26)
 
         if acc_good.size:
-            m_good = float(np.nanmean(acc_good))
-            ax_acc.hist(acc_good, bins=bins, alpha=0.65, label=f"high confidence, mean={m_good:.2f}")
+            m_good = float(np.nanmedian(acc_good))
+            ax_acc.hist(acc_good, bins=bins, alpha=0.65, label=f"high confidence, median={m_good:.2f}")
             ax_acc.axvline(m_good, color="black", lw=1.0, ls="-")
 
         if acc_suspicious.size:
-            m_susp = float(np.nanmean(acc_suspicious))
-            ax_acc.hist(acc_suspicious, bins=bins, alpha=0.65, label=f"low confidence, mean={m_susp:.2f}")
+            m_susp = float(np.nanmedian(acc_suspicious))
+            ax_acc.hist(acc_suspicious, bins=bins, alpha=0.65, label=f"low confidence, median={m_susp:.2f}")
             ax_acc.axvline(m_susp, color="black", lw=1.0, ls="--")
 
         ax_acc.set_xlabel("Cosmos region classification accuracy")
@@ -1657,10 +1659,10 @@ def _plot_panel_e_histograms(
         ax_acc.legend(frameon=False, fontsize=5.5)
 
     elif cosmos_accuracy.size:
-        m = float(np.nanmean(cosmos_accuracy))
+        m = float(np.nanmedian(cosmos_accuracy))
         ax_acc.hist(cosmos_accuracy, bins=np.linspace(0, 1, 26))
         ax_acc.axvline(m, color="black", lw=1.0)
-        ax_acc.text(0.04, 0.92, f"mean={m:.2f}", transform=ax_acc.transAxes, ha="left", va="top")
+        ax_acc.text(0.04, 0.92, f"median={m:.2f}", transform=ax_acc.transAxes, ha="left", va="top")
         ax_acc.set_xlabel("Cosmos region classification accuracy")
         ax_acc.set_ylabel("Number of probes")
         ax_acc.set_xlim(0, 1)
@@ -1671,17 +1673,20 @@ def _plot_panel_e_histograms(
         ax_acc.set_yticks([])
 
     if alignment_distance_um.size:
-        m_dist = float(np.nanmean(alignment_distance_um))
-        ax_dist.hist(alignment_distance_um, bins=25)
+        # The median is over all probes; the few beyond PANEL_C_DISTANCE_MAX_UM are not drawn.
+        m_dist = float(np.nanmedian(alignment_distance_um))
+        shown = alignment_distance_um[alignment_distance_um <= PANEL_C_DISTANCE_MAX_UM]
+        ax_dist.hist(shown, bins=np.linspace(0, PANEL_C_DISTANCE_MAX_UM, 21))
         ax_dist.axvline(m_dist, color="black", lw=1.0)
         ax_dist.text(
             0.96,
             0.92,
-            f"mean={m_dist:.1f} µm",
+            f"median={m_dist:.0f} µm",
             transform=ax_dist.transAxes,
             ha="right",
             va="top",
         )
+        ax_dist.set_xlim(0, PANEL_C_DISTANCE_MAX_UM)
         ax_dist.set_xlabel("Mean channel error (µm)")
         ax_dist.set_ylabel("Number of probes")
     else:
@@ -2114,25 +2119,21 @@ def evaluate_heldout_test_set_alignments(
     print(f"Requested test probes: {n_total}")
     print(f"Successful alignments: {len(per_probe)}")
     print(f"Failed alignments: {len(failed)}")
-    if np.isfinite(region_acc).any():
-        print(
-            f"Mean Cosmos accuracy: "
-            f"{np.nanmean(region_acc):.3f}"
-        )
+    for name, values, unit in (
+        ("Cosmos accuracy", region_acc, ""),
+        ("probe-wise channel error", mean_errors, " um"),
+        ("high-confidence Cosmos accuracy", acc_good, ""),
+        ("low-confidence Cosmos accuracy", acc_suspicious, ""),
+    ):
+        if np.isfinite(values).any():
+            print(
+                f"{name}: median {np.nanmedian(values):.4f}{unit}, "
+                f"mean {np.nanmean(values):.4f}{unit} (n={int(np.isfinite(values).sum())})"
+            )
     if np.isfinite(mean_errors).any():
         print(
-            f"Mean probe-wise channel error: "
-            f"{np.nanmean(mean_errors):.1f} um"
-        )
-    if acc_good.size:
-        print(
-            f"Mean high-confidence Cosmos accuracy: "
-            f"{np.nanmean(acc_good):.3f}"
-        )
-    if acc_suspicious.size:
-        print(
-            f"Mean low-confidence Cosmos accuracy: "
-            f"{np.nanmean(acc_suspicious):.3f}"
+            f"probes with a channel error above {PANEL_C_DISTANCE_MAX_UM:.0f} um (not drawn): "
+            f"{int((mean_errors > PANEL_C_DISTANCE_MAX_UM).sum())}"
         )
 
     return {

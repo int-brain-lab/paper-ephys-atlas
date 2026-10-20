@@ -27,7 +27,7 @@ from _release import figures_dir as FIGURES_DIR
 from ephys_atlas.paths import RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "hier_gmm_2026_10_15" / "arXiv_figures"  # destination folder
+OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "w42_medians_2026_10_20" / "arXiv_figures"  # destination folder
 # -------------------------------------------------------------------------------------------------
 
 FIGURES = {
