@@ -28,6 +28,7 @@ from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.lines import Line2D
 
 from iblatlas.atlas import AllenAtlas
+from scipy.spatial import cKDTree
 from iblatlas.plots import plot_points_on_slice
 
 from ibl_style.style import figure_style
@@ -467,6 +468,7 @@ def plot_ephys_atlas_interpolation_summary(
     train_xyz_m,
     train_ephys,
     r2,
+    train_pid=None,
     ablation_scores_csv="interpolation_model_ablation_scores.csv",
     brain_atlas=None,
     coord_um=-1200,
@@ -496,7 +498,6 @@ def plot_ephys_atlas_interpolation_summary(
         "spike_width_secs": 1e3,  # seconds -> ms
     }
 
-    rng = np.random.default_rng(seed)
     ephys = np.asarray(ephys)
     probe_positions_um = _to_um(probe_positions)
 
@@ -571,13 +572,13 @@ def plot_ephys_atlas_interpolation_summary(
     # Figure
     # ------------------------------------------------------------------
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 9.35)
+    fig.set_size_inches(fig.get_size_inches()[0], 10.0)
 
     outer = fig.add_gridspec(
         4,
         1,
-        height_ratios=[1.05, 1.12, 2.75, 0.95],
-        hspace=0.24,
+        height_ratios=[1.05, 1.62, 2.75, 0.95],
+        hspace=0.26,
     )
 
     # ------------------------------------------------------------------
@@ -685,21 +686,25 @@ def plot_ephys_atlas_interpolation_summary(
         for i in range(5)
     ]
 
-    _draw_neighbor_cartoon_slice(
+    bank_xyz_um = np.asarray(train_xyz_m, dtype=float) * 1e6
+    bank_pid = np.asarray(train_pid).astype(str)
+    query = pick_query_voxel(bank_xyz_um, bank_pid, brain_atlas, coord_um=coord_um,
+                             n_neighbors=n_neighbors, neighbor_radius_um=neighbor_radius_um, seed=seed)
+    draw_query_neighborhood(
         ax=ax_slice,
-        probe_positions_um=probe_positions_um,
-        ephys=ephys,
+        query=query,
+        bank_xyz_um=bank_xyz_um,
+        bank_pid=bank_pid,
         brain_atlas=brain_atlas,
         neighbor_radius_um=neighbor_radius_um,
-        n_neighbors=n_neighbors,
-        rng=rng,
+        voxel_size_um=voxel_size_um,
     )
 
     ax_in.axis("off")
     ax_in.text(
         0.5,
         0.78,
-        "Molecular/cellular PCs",
+        "Molecular/cellular PCs\nat the query voxel",
         ha="center",
         va="center",
         color="red",
@@ -715,7 +720,7 @@ def plot_ephys_atlas_interpolation_summary(
     ax_in.text(
         0.5,
         0.43,
-        "Recorded ephys from\nneighboring probes",
+        "Recorded ephys of the\nneighboring channels",
         ha="center",
         va="center",
         color="green",
@@ -1412,287 +1417,242 @@ def _panel_label(ax, label):
     )
 
 
-def _draw_neighbor_cartoon_slice(
+def _beryl_ids(brain_atlas, xyz_um):
+    """Beryl region id (Allen ontology) of positions in µm; 0 outside the brain."""
+    return np.asarray(
+        brain_atlas.get_labels(np.asarray(xyz_um, dtype=float) / 1e6, mapping="Beryl", mode="clip")
+    )
+
+
+def _in_brain(region_ids):
+    """True for positions inside a brain region (not void, not the root label)."""
+    region_ids = np.asarray(region_ids)
+    return (region_ids != 0) & (region_ids != 997)
+
+
+def find_query_voxel(
+    bank_xyz_um,
+    bank_pid,
+    brain_atlas,
     *,
-    ax,
-    probe_positions_um,
-    ephys,
-    brain_atlas=None,
+    y0_um,
     neighbor_radius_um=500,
     n_neighbors=8,
-    rng=None,
-    zoom_half_width_um=500,
+    voxel_size_um=200,
+    nearest_range_um=(220, 450),
+    max_off_plane_um=250,
+    min_probes=2,
+    max_probe_share=0.75,
+    window_half_um=800,
+    familiar_regions=("Isocortex", "HPF"),
+    seed=0,
 ):
-    if rng is None:
-        rng = np.random.default_rng(0)
+    """The clearest example query voxel on the coronal plane ``y0_um`` (None if there is none).
 
-    probe_xyz = np.asarray(
-        probe_positions_um,
-        dtype=float,
+    A query voxel of the 200 µm grid qualifies when it holds no recording (its nearest training
+    channel is ``nearest_range_um`` away, so the gap the model bridges is visible) and when the
+    training channels within ``neighbor_radius_um`` -- the candidates the model draws its
+    ``n_neighbors`` neighbors from -- number at least ``n_neighbors``, come from at least
+    ``min_probes`` probes, none holding more than ``max_probe_share`` of them, and lie within
+    ``max_off_plane_um`` of the plane (so the coronal view does not distort the distances). Among
+    those, the score prefers a nearest distance near 320 µm, candidate probes on several sides of
+    the query, more probes, several labelled regions around it and a query in one of the
+    ``familiar_regions`` (Cosmos), which most readers know. The ``n_neighbors`` channels the
+    model reads are drawn at random among the candidates, as during training.
+    """
+    tree = cKDTree(bank_xyz_um)
+    bc = brain_atlas.bc
+    xs = np.arange(-voxel_size_um, bc.xlim.min() * 1e6, -voxel_size_um)  # left hemisphere
+    zs = np.arange(bc.zlim.max() * 1e6, bc.zlim.min() * 1e6, -voxel_size_um)
+    X, Z = np.meshgrid(xs, zs, indexing="ij")
+    grid = np.column_stack([X.ravel(), np.full(X.size, float(y0_um)), Z.ravel()])
+    grid = grid[_in_brain(_beryl_ids(brain_atlas, grid))]
+    cosmos = brain_atlas.regions.id2acronym(
+        brain_atlas.get_labels(grid / 1e6, mapping="Cosmos", mode="clip")
     )
-
-    n_probes, n_channels, _ = probe_xyz.shape
-
-    valid_per_channel = (
-        np.isfinite(
-            probe_xyz
-        ).all(axis=-1)
-        & ~np.all(
-            probe_xyz == 0.0,
-            axis=-1,
-        )
-    )
-
-    valid_probe_ids = np.where(
-        valid_per_channel.sum(
-            axis=1
-        )
-        > 20
-    )[0]
-
-    if len(valid_probe_ids) == 0:
-        raise ValueError(
-            "No valid probe trajectories found."
-        )
-
-    query_pid = int(
-        rng.choice(
-            valid_probe_ids
-        )
-    )
-
-    query_trace = probe_xyz[
-        query_pid
-    ]
-
-    query_valid_ch = np.where(
-        valid_per_channel[
-            query_pid
-        ]
-    )[0]
-
-    query_ch = int(
-        rng.choice(
-            query_valid_ch
-        )
-    )
-
-    query_xyz = query_trace[
-        query_ch
-    ]
-
-    all_xyz = probe_xyz.reshape(
-        -1,
-        3,
-    )
-    all_pid = np.repeat(
-        np.arange(n_probes),
-        n_channels,
-    )
-
-    good = (
-        np.isfinite(
-            all_xyz
-        ).all(axis=1)
-        & ~np.all(
-            all_xyz == 0.0,
-            axis=1,
-        )
-        & (
-            all_pid
-            != query_pid
-        )
-    )
-
-    candidate_xyz = all_xyz[
-        good
-    ]
-    candidate_pid = all_pid[
-        good
-    ]
-
-    if len(candidate_xyz) == 0:
-        raise ValueError(
-            "No valid neighboring probe channels found."
-        )
-
-    d = np.linalg.norm(
-        candidate_xyz
-        - query_xyz[None, :],
-        axis=1,
-    )
-
-    within = np.where(
-        d
-        <= neighbor_radius_um
-    )[0]
-
-    if len(within) > 0:
-        order = within[
-            np.argsort(
-                d[within]
-            )[:n_neighbors]
-        ]
-    else:
-        order = np.argsort(
-            d
-        )[:n_neighbors]
-
-    nn_xyz = candidate_xyz[
-        order
-    ]
-    nn_pids = np.unique(
-        candidate_pid[
-            order
-        ]
-    )
-
-    for pid in nn_pids:
-        tr = probe_xyz[
-            pid
-        ]
-
-        good_tr = (
-            np.isfinite(
-                tr
-            ).all(axis=1)
-            & ~np.all(
-                tr == 0.0,
-                axis=1,
-            )
-        )
-
-        if good_tr.sum() < 2:
+    familiar = np.isin(cosmos, familiar_regions)
+    best = None
+    for q, is_familiar in zip(grid, familiar):
+        idx = np.asarray(tree.query_ball_point(q, r=neighbor_radius_um), dtype=int)
+        if len(idx) < n_neighbors:
             continue
-
-        ax.plot(
-            tr[good_tr, 0],
-            tr[good_tr, 2],
-            color="0.55",
-            lw=0.6,
-            alpha=0.8,
-            zorder=2,
+        pts = bank_xyz_um[idx]
+        dist = np.linalg.norm(pts - q, axis=1)
+        if not (nearest_range_um[0] <= dist.min() <= nearest_range_um[1]):
+            continue
+        if np.any(np.abs(pts[:, 1] - y0_um) > max_off_plane_um):
+            continue
+        probes, per_probe = np.unique(bank_pid[idx], return_counts=True)
+        if len(probes) < min_probes or per_probe.max() > max_probe_share * len(idx):
+            continue
+        centres = np.array([pts[bank_pid[idx] == p].mean(axis=0) for p in probes])
+        angles = np.sort(np.degrees(np.arctan2(centres[:, 2] - q[2], centres[:, 0] - q[0])) % 360)
+        spread = 360.0 - np.diff(np.r_[angles, angles[0] + 360]).max()
+        step = 50.0
+        gx, gz = np.meshgrid(
+            np.arange(q[0] - window_half_um, q[0] + window_half_um + 1, step),
+            np.arange(q[2] - window_half_um, q[2] + window_half_um + 1, step),
+            indexing="ij",
         )
-
-    good_q = (
-        np.isfinite(
-            query_trace
-        ).all(axis=1)
-        & ~np.all(
-            query_trace == 0.0,
-            axis=1,
+        labels = _beryl_ids(
+            brain_atlas, np.column_stack([gx.ravel(), np.full(gx.size, float(y0_um)), gz.ravel()])
         )
-    )
+        labels = labels[_in_brain(labels)]
+        _, counts = np.unique(labels, return_counts=True)
+        n_regions = int(np.sum(counts > 0.04 * gx.size))
+        score = (
+            -abs(dist.min() - 320.0) / 100.0
+            + min(len(probes), 4)
+            + spread / 180.0
+            + min(n_regions, 5) / 2.0
+            + 1.5 * float(is_familiar)
+        )
+        if best is None or score > best["score"]:
+            rng = np.random.default_rng(seed)
+            best = {
+                "score": float(score),
+                "y0_um": float(y0_um),
+                "xyz": q,
+                "nearest_um": float(dist.min()),
+                "n_candidates": len(idx),
+                "n_probes": len(probes),
+                "spread_deg": float(spread),
+                "n_regions": n_regions,
+                "candidate_idx": idx,
+                "nn_idx": rng.choice(idx, size=n_neighbors, replace=False),
+            }
+    return best
 
-    ax.plot(
-        query_trace[good_q, 0],
-        query_trace[good_q, 2],
-        color="black",
-        lw=0.9,
-        alpha=0.95,
-        zorder=3,
-        clip_on=True,
-    )
 
-    ax.scatter(
-        nn_xyz[:, 0],
-        nn_xyz[:, 2],
-        s=6,
-        color="green",
-        edgecolor="none",
-        alpha=0.9,
-        zorder=5,
-        clip_on=True,
-    )
+def pick_query_voxel(bank_xyz_um, bank_pid, brain_atlas, *, coord_um, plane_step_um=200, n_planes=5, **kwargs):
+    """The clearest query voxel on the coronal planes around ``coord_um`` (the section of panels a
+    and c), with a small preference for the section itself."""
+    best = None
+    for k in range(-n_planes, n_planes + 1):
+        y0 = coord_um + k * plane_step_um
+        q = find_query_voxel(bank_xyz_um, bank_pid, brain_atlas, y0_um=y0, **kwargs)
+        if q is None:
+            continue
+        q["score"] -= 0.25 * abs(k)
+        if best is None or q["score"] > best["score"]:
+            best = q
+    if best is None:
+        raise RuntimeError("No query voxel satisfies the panel b criteria around this section.")
+    return best
 
-    ax.scatter(
-        [query_xyz[0]],
-        [query_xyz[2]],
-        s=12,
-        color="red",
-        edgecolor="none",
-        zorder=6,
-        clip_on=True,
-    )
 
-    ax.set_xlim(
-        query_xyz[0]
-        - zoom_half_width_um,
-        query_xyz[0]
-        + zoom_half_width_um,
-    )
-    ax.set_ylim(
-        query_xyz[2]
-        - zoom_half_width_um,
-        query_xyz[2]
-        + zoom_half_width_um,
-    )
+def draw_query_neighborhood(
+    *,
+    ax,
+    query,
+    bank_xyz_um,
+    bank_pid,
+    brain_atlas,
+    neighbor_radius_um=500,
+    voxel_size_um=200,
+    window_half_um=800,
+    probe_off_plane_um=250,
+):
+    """Panel b: a query voxel, the training channels the model reads for it, and the anatomy.
 
-    ax.set_aspect(
-        "equal",
-        adjustable="box",
-    )
-    ax.set_anchor("C")
+    The coronal section through the query shows the Beryl region boundaries and labels; training
+    probes near the section are grey lines, the training channels within ``neighbor_radius_um`` are
+    light green, the ones the model reads are dark green and linked to the query, and the query
+    voxel is the red square. No probe passes through the query: the model predicts it from these neighbors and from
+    the molecular and cellular context at the query.
+    """
+    from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-    ax.set_xlabel(
-        "ML (µm)"
-    )
-    ax.set_ylabel(
-        "DV (µm)"
-    )
-    ax.set_title(
-        "Query voxel and neighbors",
-        pad=2,
-    )
+    q = np.asarray(query["xyz"], dtype=float)
+    y0 = query["y0_um"]
+    x_lo, x_hi = q[0] - window_half_um, q[0] + window_half_um
+    z_lo, z_hi = q[2] - window_half_um, q[2] + window_half_um
 
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
+    # Anatomy: Beryl regions of the section, light fill, boundaries and labels.
+    step = 10.0
+    gx = np.arange(x_lo, x_hi + step / 2, step)
+    gz = np.arange(z_lo, z_hi + step / 2, step)
+    X, Z = np.meshgrid(gx, gz)  # rows: DV, columns: ML
+    ids = _beryl_ids(brain_atlas, np.column_stack([X.ravel(), np.full(X.size, y0), Z.ravel()]))
+    ids = ids.reshape(X.shape)
+    inside = _in_brain(ids)
+    rgb = np.ones(ids.shape + (3,))
+    regions = brain_atlas.regions
+    for rid in np.unique(ids[inside]):
+        color = regions.rgb[np.flatnonzero(regions.id == rid)[0]] / 255.0
+        rgb[ids == rid] = 0.80 + 0.20 * color  # pale version of the Allen color
+    rgb[~inside] = 0.93
+    extent = [x_lo - step / 2, x_hi + step / 2, z_lo - step / 2, z_hi + step / 2]
+    ax.imshow(rgb, extent=extent, origin="lower", interpolation="nearest", zorder=0)
+    for rid in np.unique(ids):  # boundaries, smoothed over the atlas's 25 µm steps
+        mask = gaussian_filter((ids == rid).astype(float), sigma=2.0)
+        ax.contour(gx, gz, mask, levels=[0.5], colors="0.45", linewidths=0.45, zorder=1)
+    outside_circle = (np.hypot(X - q[0], Z - q[2]) > neighbor_radius_um + 60) & ~(
+        (X < x_lo + 750) & (Z < z_lo + 300)  # the scale bar's corner
+    )
+    for rid in np.unique(ids[inside]):
+        mask = ids == rid
+        if mask.sum() < 0.03 * mask.size:
+            continue
+        free = mask & outside_circle  # keep the labels clear of the neighbors where possible
+        depth = distance_transform_edt(
+            np.pad(free if free.sum() > 0.02 * mask.size else mask, 1)
+        )[1:-1, 1:-1]
+        r, c = np.unravel_index(np.argmax(depth), depth.shape)
+        if depth[r, c] * step < 70:
+            continue
+        ax.text(gx[c], gz[r], regions.acronym[np.flatnonzero(regions.id == rid)[0]], ha="center",
+                va="center", fontsize=5.5, color="0.25", zorder=2)
 
-    legend_handles = [
-        Line2D(
-            [0],
-            [0],
-            marker="o",
-            color="none",
-            markerfacecolor="red",
-            markersize=3.5,
-            label="query voxel",
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="o",
-            color="none",
-            markerfacecolor="green",
-            markersize=3.5,
-            label="neighboring voxels",
-        ),
-        Line2D(
-            [0],
-            [0],
-            color="black",
-            lw=0.9,
-            label="query probe",
-        ),
-        Line2D(
-            [0],
-            [0],
-            color="0.55",
-            lw=0.9,
-            label="neighboring probes",
-        ),
+    # Training probes passing near the section (only the part inside the window).
+    near = (
+        (np.abs(bank_xyz_um[:, 1] - y0) <= probe_off_plane_um)
+        & (bank_xyz_um[:, 0] >= x_lo) & (bank_xyz_um[:, 0] <= x_hi)
+        & (bank_xyz_um[:, 2] >= z_lo) & (bank_xyz_um[:, 2] <= z_hi)
+    )
+    for p in np.unique(bank_pid[near]):
+        pts = bank_xyz_um[near & (bank_pid == p)]
+        pts = pts[np.argsort(pts[:, 2])]
+        ax.plot(pts[:, 0], pts[:, 2], color="0.35", lw=1.1, alpha=0.9, solid_capstyle="round", zorder=3)
+
+    # The query's neighborhood, its neighbors and the query voxel.
+    ax.add_patch(plt.Circle((q[0], q[2]), neighbor_radius_um, fill=False, ls=(0, (3, 2)), lw=0.8,
+                            color="0.2", zorder=4))
+    cand = bank_xyz_um[query["candidate_idx"]]
+    ax.scatter(cand[:, 0], cand[:, 2], s=3, color="#81c784", edgecolor="none", zorder=5)
+    nn = bank_xyz_um[query["nn_idx"]]
+    for p in nn:
+        ax.plot([q[0], p[0]], [q[2], p[2]], color="#2e7d32", lw=0.6, alpha=0.8, zorder=5)
+    ax.scatter(nn[:, 0], nn[:, 2], s=14, color="#2e7d32", edgecolor="white", linewidth=0.5, zorder=6)
+    ax.add_patch(Rectangle((q[0] - voxel_size_um / 2, q[2] - voxel_size_um / 2), voxel_size_um,
+                           voxel_size_um, facecolor="#d32f2f", edgecolor="#7f0000", lw=0.6, zorder=7))
+
+    # Scale bar instead of axes.
+    bar_x0, bar_z = x_lo + 80, z_lo + 90
+    ax.plot([bar_x0, bar_x0 + 500], [bar_z, bar_z], color="black", lw=1.5, solid_capstyle="butt", zorder=8)
+    ax.text(bar_x0 + 250, bar_z + 40, "500 µm", ha="center", va="bottom", fontsize=5.5, zorder=8)
+    ax.set_xlim(x_lo, x_hi)
+    ax.set_ylim(z_lo, z_hi)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for spine in ax.spines.values():
+        spine.set_linewidth(0.6)
+        spine.set_color("0.5")
+    ax.set_title("Query voxel and its neighbors", pad=3)
+    handles = [
+        Line2D([0], [0], marker="s", color="none", markerfacecolor="#d32f2f", markeredgecolor="#7f0000",
+               markersize=5, label="query voxel (no recording)"),
+        Line2D([0], [0], marker="o", color="none", markerfacecolor="#81c784", markeredgecolor="none",
+               markersize=3, label=f"training channels within {neighbor_radius_um} µm"),
+        Line2D([0], [0], marker="o", color="#2e7d32", markerfacecolor="#2e7d32", markeredgecolor="white",
+               markersize=4.5, lw=0.6, label=f"the {len(nn)} the model reads"),
+        Line2D([0], [0], color="0.35", lw=1.1, label="training probes"),
+        Line2D([0], [0], color="0.2", lw=0.8, ls=(0, (3, 2)), label=f"{neighbor_radius_um} µm radius"),
     ]
-
-    ax.legend(
-        handles=legend_handles,
-        frameon=False,
-        loc="lower left",
-        fontsize=5.5,
-        handlelength=1.0,
-        handletextpad=0.4,
-        borderaxespad=0.1,
-        labelspacing=0.25,
-    )
+    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=2, frameon=False,
+              fontsize=5.5, handlelength=1.4, handletextpad=0.5, borderaxespad=0.0, columnspacing=1.0,
+              labelspacing=0.4)
 
 
 # =============================================================================
@@ -2161,6 +2121,9 @@ def main():
         e_mean,
         e_std,
     )
+    train_pid = np.array(
+        [pid_names[int(i)] for i in np.asarray(train_loader.collate_fn.bank_pid)], dtype=str
+    )
 
     predict_fn = make_ephys_atlas_predict_fn(
         model=model,
@@ -2178,6 +2141,7 @@ def main():
         context_manager=ctx_manager,
         train_xyz_m=train_xyz_m,
         train_ephys=train_ephys,
+        train_pid=train_pid,
         r2=r2_np,
         ablation_scores_csv=cfg.ablation_scores_csv,
         brain_atlas=AllenAtlas(),

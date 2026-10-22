@@ -311,6 +311,11 @@ DISPLAY_FEATURE_NAMES = {
 # Cosmos "root" is intentionally excluded from every Figure 1 panel.
 EXCLUDED_REGION_IDS = {1}
 
+# Panel d: distance along the probe of one channel row (Neuropixels 1.0: two channels every
+# 20 um), and the length of its scale bar.
+CHANNEL_ROW_UM = 10.0
+SCALE_BAR_UM = 1000.0
+
 
 def _root_region_ids(
     brain_atlas: AllenAtlas,
@@ -728,7 +733,9 @@ def _plot_probe_feature_panel(
     Visual conventions:
       - thin borders separate every feature column
       - thicker borders separate feature groups
-      - y ticks are omitted
+      - rows are drawn at their distance along the probe (Neuropixels 1.0: two channels every
+        20 um, so 10 um per channel row); excluded rows (outside the brain) stay as grey gaps
+      - no y ticks: a scale bar gives the distance along the probe
       - group labels sit directly above the heatmap
       - the panel title is placed higher to avoid overlap with group labels
     """
@@ -801,14 +808,22 @@ def _plot_probe_feature_panel(
     vmax = float(np.nanpercentile(finite_abs, 99)) if finite_abs.size else 1.0
     vmax = max(vmax, 1.0)
 
+    # Rows at their distance along the probe, from the first to the last kept channel.
+    first, last = int(valid_indices.min()), int(valid_indices.max())
+    z_rows = np.full((last - first + 1, z.shape[1]), np.nan)
+    z_rows[valid_indices - first] = z
+    top_um, bottom_um = first * CHANNEL_ROW_UM, (last + 1) * CHANNEL_ROW_UM
+    cmap = plt.get_cmap("RdBu_r").copy()
+    cmap.set_bad("0.85")
     im = ax.imshow(
-        z,
+        z_rows,
         aspect="auto",
         interpolation="nearest",
-        cmap="RdBu_r",
+        cmap=cmap,
         vmin=-vmax,
         vmax=vmax,
         origin="upper",
+        extent=[-0.5, z.shape[1] - 0.5, bottom_um, top_um],
     )
 
     display_labels = [
@@ -824,10 +839,15 @@ def _plot_probe_feature_panel(
         fontsize=6,
     )
 
-    # No individual channel tick labels in panel c.
+    # No channel ticks: a vertical scale bar gives the distance along the probe.
     ax.set_yticks([])
     ax.tick_params(axis="y", left=False, labelleft=False)
-    ax.set_ylabel("Recording channels")
+    ax.set_ylabel("Depth along the probe", labelpad=14)
+    bar_x = -0.5 - 0.35
+    ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
+            solid_capstyle="butt", clip_on=False)
+    ax.text(bar_x - 0.2, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
+            rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
     ax.set_xlabel("Electrophysiological feature")
 
     # Put the title clearly above the feature-group labels.
