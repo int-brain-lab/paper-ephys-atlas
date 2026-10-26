@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .data import sha256
+from .recording import array_hash
 from .transparency_analysis import compare, unique_comparisons
 
 
@@ -119,6 +120,44 @@ def location_evidence(records, roots):
     return result
 
 
+def zero_hidden_evidence(records, roots):
+    """Compare each zero-alpha control to the equivalent hidden-family case."""
+    rows = []
+    mapping = {
+        "points-zero": "mesh+plane",
+        "plane-zero": "mesh+points",
+        "mesh-zero": "points+plane",
+    }
+    ids = {r["id"] for r in records}
+    for record in records:
+        control = record.get("control")
+        if control not in mapping:
+            continue
+        parent = record["parent"]
+        hidden = f"{parent}--{mapping[control]}--stride1"
+        if hidden not in ids:
+            raise ValueError("missing hidden-family counterpart")
+        for order in ("A", "B"):
+            a = np.array(
+                Image.open(
+                    roots[record["id"]] / "images" / f"{record['id']}-{order}.png"
+                )
+            )
+            b = np.array(Image.open(roots[hidden] / "images" / f"{hidden}-{order}.png"))
+            delta = np.abs(a.astype(np.int16) - b.astype(np.int16))
+            rows.append(
+                {
+                    "parent": parent,
+                    "control": control,
+                    "hidden": hidden,
+                    "order": order,
+                    "max_rgba": int(delta.max()),
+                    "changed_pixels": int(np.count_nonzero(np.any(delta, axis=-1))),
+                }
+            )
+    return {"all_exact": all(r["max_rgba"] == 0 for r in rows), "comparisons": rows}
+
+
 def write_csv(records, path):
     fields = [
         "id",
@@ -168,6 +207,44 @@ def write_csv(records, path):
             )
 
 
+def compact_assets(records, output):
+    """Share byte-identical PNGs; reserve optional overlays for ordinary cases.
+
+    No source pixels, crops or maps are resampled or removed from comparisons.
+    Diagnostic cases still have original A/B, heat/raw/amplified differences,
+    exact crops, coordinates and static sheets; their overlay button uses A.
+    """
+    output = Path(output)
+    for record in records:
+        record["overlay_available"] = record["group"] not in ("ablation", "control")
+        if not record["overlay_available"]:
+            record["assets"]["locations"] = record["assets"]["A"]
+    referenced = {p for r in records for p in r["assets"].values()}
+    for path in (output / "assets").glob("*.png"):
+        if path.relative_to(output).as_posix() not in referenced:
+            path.unlink()
+    hashes, replacements = {}, {}
+    removed_bytes = 0
+    for name in sorted(referenced):
+        path = output / name
+        digest = sha256(path)
+        if digest in hashes:
+            replacements[name] = hashes[digest]
+            removed_bytes += path.stat().st_size
+            path.unlink()
+        else:
+            hashes[digest] = name
+    for record in records:
+        record["assets"] = {
+            key: replacements.get(name, name) for key, name in record["assets"].items()
+        }
+    return {
+        "byte_identical_pngs_shared": len(replacements),
+        "deduplicated_bytes": removed_bytes,
+        "note": "Optional boxes only for ordinary cases. All exact raw A/B pairs and crops retained via relative shared assets.",
+    }
+
+
 def build(reports, output, old=None):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -184,6 +261,9 @@ def build(reports, output, old=None):
     if old:
         old = Path(old)
         report = json.loads(old.read_text())
+        historical_hashes = {
+            case["case_id"]: case["native_rgba_sha256"] for case in report["cases"]
+        }
         for case in report["cases"]:
             if case["draw_order"] != "plane-points":
                 continue
@@ -198,7 +278,10 @@ def build(reports, output, old=None):
                 "group": "earlier-640",
                 "state": case["state"],
                 "metrics": m,
-                "rgba_hashes": [],
+                "rgba_hashes": [
+                    historical_hashes[f"{name}-{s}"]
+                    for s in ("points-plane", "plane-points")
+                ],
                 "old_image_names": [
                     f"{name}-{s}.png" for s in ("points-plane", "plane-points")
                 ],
@@ -206,6 +289,8 @@ def build(reports, output, old=None):
             }
             records.append(record)
             roots[record["id"]] = old.parent
+    zero_hidden = zero_hidden_evidence(records, roots)
+    (output / "zero-hidden.json").write_text(json.dumps(zero_hidden, indent=2) + "\n")
     locations = location_evidence(records, roots)
     (output / "locations.json").write_text(json.dumps(locations, indent=2) + "\n")
     write_csv(records, output / "metrics.csv")
@@ -315,13 +400,16 @@ def build(reports, output, old=None):
         dest = assets / f"{name}-sheet.png"
         sheet.save(dest)
         r["assets"]["sheet"] = dest.relative_to(output).as_posix()
+    compact = compact_assets(records, output)
     portable = {
+        "asset_compaction": compact,
         "records": records,
         "aggregate": summary,
         "duplicate_exact_pair_groups": unique_comparisons(
             [r for r in records if r["rgba_hashes"]]
         ),
         "locations": locations,
+        "zero_hidden": zero_hidden,
         "limits": [
             "Not scientific acceptance or a depth oracle. No tolerance relaxation. No temporal flicker test. Diagnostic subsets are not production."
         ],
@@ -382,14 +470,34 @@ def validate(output):
             with Image.open(output / p) as im:
                 im.verify()
             checked += 1
-        with Image.open(output / r["assets"]["A"]) as im:
-            w, h = im.size
+        originals = [
+            np.array(Image.open(output / r["assets"][key])) for key in ("A", "B")
+        ]
+        if originals[0].shape != originals[1].shape:
+            raise ValueError("pair shape mismatch")
+        h, w = originals[0].shape[:2]
+        if (
+            r.get("rgba_hashes")
+            and [array_hash(im) for im in originals] != r["rgba_hashes"]
+        ):
+            raise ValueError("native RGBA hash mismatch")
         x0, y0, x1, y1 = r["crop_xyxy_exclusive"]
         if not 0 <= x0 < x1 <= w or not 0 <= y0 < y1 <= h:
             raise ValueError("crop outside full image")
-        with Image.open(output / r["assets"]["cropA"]) as im:
-            if im.size != (x1 - x0, y1 - y0):
-                raise ValueError("crop shape mismatch")
+        for key, im in zip(("cropA", "cropB"), originals):
+            if not np.array_equal(
+                np.array(Image.open(output / r["assets"][key])), im[y0:y1, x0:x1]
+            ):
+                raise ValueError("crop pixels do not match native original")
+        for p in r["metrics"]["top_pixels"]:
+            x, y = p["x"], p["y"]
+            if not (0 <= x < w and 0 <= y < h):
+                raise ValueError("top pixel outside full image")
+            if (
+                originals[0][y, x].tolist() != p["a_rgba"]
+                or originals[1][y, x].tolist() != p["b_rgba"]
+            ):
+                raise ValueError("top pixel table differs from originals")
     html = (output / "index.html").read_text()
     for prohibited in (
         "https://",
@@ -415,6 +523,8 @@ def validate(output):
         "files_hashed": len(files),
         "offline_dependencies": 0,
         "crop_dimensions_valid": True,
+        "all_native_rgba_hashes_and_exact_crop_pixels_valid": True,
+        "top_pixel_coordinates_and_values_valid": True,
     }
     (output / "validation.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
@@ -423,7 +533,7 @@ def validate(output):
 HTML = r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>WBOIT order evidence</title>
 <style>body{font:15px system-ui;margin:20px;background:#eee;color:#111}button,select{font:inherit;margin:3px;padding:5px}h1{font-size:23px}pre{white-space:pre-wrap;font-size:12px}.controls{position:sticky;top:0;background:#eee;padding:8px;z-index:1}.scroll{overflow:auto;max-height:76vh;background:#aaa}#full{display:block;max-width:none;image-rendering:pixelated}.crops{display:flex;gap:15px;overflow:auto}.crops img{image-rendering:pixelated;display:block}.warning{background:#fff4bb;padding:8px}table{border-collapse:collapse}td,th{padding:4px;border:1px solid #bbb}a{color:#164b8e}</style>
 <h1>WBOIT draw-order review — exact native pixels</h1><p class="warning">Strict gate remains separate from practical review. A = mesh → points → plane; B = plane → points → mesh. Diagnostic point-record controls also reverse point rows in B. No video/compression diffs; no temporal-flicker claim.</p>
-<p><a href="REPORT.md">Decision report</a> · <a href="metrics.csv">All case CSV</a> · <a href="metrics.json">Full metrics/pixels</a> · <a href="locations.json">Location/footprint evidence</a> · <a href="ablations.png">Static ablation chart</a> · <a href="runtime.json">Runtime hashes</a> · <a href="SOURCE_AUDIT.md">Source audit</a></p>
+<p><a href="REPORT.md">Decision report</a> · <a href="metrics.csv">All case CSV</a> · <a href="metrics.json">Full metrics/pixels</a> · <a href="locations.json">Location/footprint evidence</a> · <a href="zero-hidden.json">Zero vs hidden controls</a> · <a href="ablations.png">Static ablation chart</a> · <a href="runtime.json">Runtime hashes</a> · <a href="SOURCE_AUDIT.md">Source audit</a></p>
 <div class="controls"><label>Rank <select id="rank"><option value="max">max delta</option><option value="area">pixels &gt;1</option></select></label><label>Group <select id="group"><option value="all">all</option></select></label><select id="case"></select><br>
 <button id="toggle">Toggle A/B</button><button id="blink">Start blink (700ms)</button><select id="view"><option value="A">Original A (unamplified)</option><option value="B">Original B (unamplified)</option><option value="locations">A + boxes (largest 30 components &gt;1)</option><option value="heat">DIAGNOSTIC heatmap</option><option value="rawdelta">Raw absolute RGB delta (unamplified black image)</option><option value="amplified">DIAGNOSTIC abs RGB ×32 (clipped)</option></select><select id="scale"><option value="1">1:1 — one image pixel per CSS pixel</option><option value="0.35">Fit overview (scaled; not 1:1)</option><option value="2">Nearest 2×</option></select></div>
 <p id="legend"></p><div class="scroll"><img id="full" alt="Exact original or labelled diagnostic"></div>
@@ -433,10 +543,10 @@ HTML = r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="view
 for(const g of [...new Set(D.records.map(r=>r.group))]){const o=new Option(g,g);$('group').add(o)}
 function stop(){if(timer)clearInterval(timer);timer=null;$('blink').textContent='Start blink (700ms)'}
 function list(){stop();rows=D.records.filter(r=>$('group').value==='all'||r.group===$('group').value);rows.sort((a,b)=>$('rank').value==='area'?b.metrics.full.rgb_counts_gt['1']-a.metrics.full.rgb_counts_gt['1']:b.metrics.full.rgb_max-a.metrics.full.rgb_max||b.metrics.full.rgb_counts_gt['1']-a.metrics.full.rgb_counts_gt['1']);$('case').replaceChildren(...rows.map((r,i)=>new Option(`${r.id} | max ${r.metrics.full.rgb_max} | >1 ${r.metrics.full.rgb_counts_gt['1']}`,i)));select()}
-function select(){stop();current=rows[Number($('case').value)];const r=current,m=r.metrics,f=m.full,q=m.scene_roi;$('title').textContent=r.id;$('counts').textContent=`Strict gate: ${m.strict_rgba8_delta_le1?'PASS':'FAIL'}. RGB max ${f.rgb_max}/255; alpha max ${f.alpha_max}, alpha changed ${f.alpha_changed}. Counts >0/>1/>2/>4: ${[0,1,2,4].map(t=>f.rgb_counts_gt[t]).join(' / ')}. >1 full-frame ${(100*f.rgb_fractions_gt['1']).toFixed(6)}%; scene ROI ${(100*q.rgb_fractions_gt['1']).toFixed(6)}%. Whole-ROI mean maxRGB ${q.mean_max_rgb_whole.toFixed(6)}; changed-only ${q.mean_max_rgb_changed.toFixed(4)}. Outside ROI RGB max ${m.outside_roi.rgb_max}.`;$('meta').textContent=JSON.stringify(r,null,2);$('pixels').replaceChildren(...m.top_pixels.map(p=>{const tr=document.createElement('tr');for(const v of [p.x,p.y,p.a_rgba,p.b_rgba,p.abs_rgba]){const td=document.createElement('td');td.textContent=Array.isArray(v)?v.join(', '):v;tr.append(td)}return tr}));$('cropnote').textContent=`Top-left coordinate origin, exclusive end. Crop [x0,y0,x1,y1] = ${r.crop_xyxy_exclusive.join(', ')}. CSS 1:1 is not guaranteed a physical Retina display pixel; use nearest 4× or Preview actual size.`;for(const [id,key]of [['sheet','sheet'],['rawA','A'],['rawB','B']])$(id).href=r.assets[key];show();crops()}
-function show(){if(!current)return;const v=$('view').value;$('full').src=current.assets[v];$('full').style.width=(current.id.startsWith('old640-')?640:2560)*Number($('scale').value)+'px';const max=current.metrics.full.rgb_max;$('legend').textContent=v==='heat'?`DIAGNOSTIC ONLY: black=0; red intensity 0..255 maps linearly to max abs RGB 0..${max} LSB, green marks >1; blue marks any change. Per-case normalization; not ordinary appearance.`:v==='rawdelta'?'RAW DELTA: exact per-channel absolute RGB bytes, no amplification; alpha delta is separately quantified. Black/dark image is not original appearance.':v==='amplified'?'DIAGNOSTIC ONLY: per-channel absolute RGB delta ×32, clipped at255 on black. Not ordinary appearance.':v==='locations'?'Original A with magenta boxes around the 30 largest >1 components; boxes are annotations, not artifacts.':'UNAMPLIFIED native original. Scroll for 1:1; toggle A/B or inspect identical-coordinate crops.'}
+function select(){stop();current=rows[Number($('case').value)];const r=current,m=r.metrics,f=m.full,q=m.scene_roi;$('title').textContent=r.id;$('counts').textContent=`Strict gate: ${m.strict_rgba8_delta_le1?'PASS':'FAIL'}. RGB max ${f.rgb_max}/255; alpha max ${f.alpha_max}, alpha changed ${f.alpha_changed}. Counts >0/>1/>2/>4: ${[0,1,2,4].map(t=>f.rgb_counts_gt[t]).join(' / ')}. >1 full-frame ${(100*f.rgb_fractions_gt['1']).toFixed(6)}%; ${r.group==='earlier-640'?'full-frame fallback (historical ROI unavailable)':'scene ROI'} ${(100*q.rgb_fractions_gt['1']).toFixed(6)}%. Whole-ROI mean maxRGB ${q.mean_max_rgb_whole.toFixed(6)}; changed-only ${q.mean_max_rgb_changed.toFixed(4)}. Outside ROI RGB max ${m.outside_roi.rgb_max}.`;$('meta').textContent=JSON.stringify(r,null,2);$('pixels').replaceChildren(...m.top_pixels.map(p=>{const tr=document.createElement('tr');for(const v of [p.x,p.y,p.a_rgba,p.b_rgba,p.abs_rgba]){const td=document.createElement('td');td.textContent=Array.isArray(v)?v.join(', '):v;tr.append(td)}return tr}));$('cropnote').textContent=`Top-left coordinate origin, exclusive end. Crop [x0,y0,x1,y1] = ${r.crop_xyxy_exclusive.join(', ')}. CSS 1:1 is not guaranteed a physical Retina display pixel; use nearest 4× or Preview actual size.`;for(const [id,key]of [['sheet','sheet'],['rawA','A'],['rawB','B']])$(id).href=r.assets[key];show();crops()}
+function show(){if(!current)return;const v=$('view').value;$('full').src=current.assets[v];$('full').style.width=(current.id.startsWith('old640-')?640:2560)*Number($('scale').value)+'px';const max=current.metrics.full.rgb_max;$('legend').textContent=v==='heat'?`DIAGNOSTIC ONLY: black=0; red intensity 0..255 maps linearly to max abs RGB 0..${max} LSB, green marks >1; blue marks any change. Per-case normalization; not ordinary appearance.`:v==='rawdelta'?'RAW DELTA: exact per-channel absolute RGB bytes, no amplification; alpha delta is separately quantified. Black/dark image is not original appearance.':v==='amplified'?'DIAGNOSTIC ONLY: per-channel absolute RGB delta ×32, clipped at255 on black. Not ordinary appearance.':v==='locations'?(current.overlay_available?'Original A with magenta boxes around the 30 largest >1 components; boxes are annotations, not artifacts.':'Original A: no optional boxes for diagnostic cases; use heatmap and top-pixel coordinates instead.'):'UNAMPLIFIED native original. Scroll for 1:1; toggle A/B or inspect identical-coordinate crops.'}
 function crops(){for(const s of ['A','B'])$('crop'+s).src=current.assets[($('zoom').value==='4'?'crop4x':'crop')+s]}
-$('rank').onchange=list;$('group').onchange=list;$('case').onchange=select;$('view').onchange=()=>{stop();show()};$('scale').onchange=show;$('zoom').onchange=crops;$('toggle').onclick=()=>{$('view').value=$('view').value==='A'?'B':'A';show()};$('blink').onclick=()=>{if(timer){stop();return}$('view').value='A';show();timer=setInterval(()=>{$('view').value=$('view').value==='A'?'B':'A';show()},700);$('blink').textContent='Stop blink'};list();</script></html>"""
+$('rank').onchange=list;$('group').onchange=list;$('case').onchange=select;$('view').onchange=()=>{stop();show()};$('scale').onchange=show;$('zoom').onchange=crops;$('toggle').onclick=()=>{$('view').value=$('view').value==='A'?'B':'A';show()};$('blink').onclick=()=>{if(timer){stop();return}$('view').value='A';show();timer=setInterval(()=>{$('view').value=$('view').value==='A'?'B':'A';show()},700);$('blink').textContent='Stop blink'};$('group').value='actual-video';if(!$('group').value)$('group').value='all';list();</script></html>"""
 
 
 def main():

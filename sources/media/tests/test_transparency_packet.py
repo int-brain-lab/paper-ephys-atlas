@@ -3,6 +3,7 @@ import json
 import numpy as np
 from PIL import Image
 
+from media.recording import array_hash
 from media.transparency_analysis import compare
 from media.transparency_packet import aggregate, boundary, build, footprint, validate
 
@@ -19,7 +20,7 @@ def test_packet_exact_assets_crops_and_offline_links(tmp_path):
         "id": "case",
         "group": "scientific-grid",
         "state": {},
-        "rgba_hashes": ["a", "b"],
+        "rgba_hashes": [array_hash(a), array_hash(b)],
         "metrics": compare(a, b, [0, 1, 14, 12]),
     }
     context = {
@@ -66,3 +67,47 @@ def test_aggregate_retains_worst_and_weighted_counts():
     assert r["strict_failures"] == 1
     assert r["full"]["max_rgb"] == 6
     assert r["full"]["fractions_gt"]["1"] == 1 / 8
+
+
+def test_zero_hidden_controls_require_pixel_identity(tmp_path):
+    from media.transparency_packet import zero_hidden_evidence
+
+    root = tmp_path
+    (root / "images").mkdir()
+    records = [
+        {"id": "p--points-zero", "parent": "p", "control": "points-zero"},
+        {"id": "p--mesh+plane--stride1"},
+    ]
+    roots = {r["id"]: root for r in records}
+    a = np.zeros((2, 2, 4), np.uint8)
+    for r in records:
+        for s in ("A", "B"):
+            Image.fromarray(a).save(root / "images" / f"{r['id']}-{s}.png")
+    assert zero_hidden_evidence(records, roots)["all_exact"]
+    a[0, 0, 0] = 2
+    Image.fromarray(a).save(root / "images" / "p--points-zero-B.png")
+    report = zero_hidden_evidence(records, roots)
+    assert not report["all_exact"]
+    assert report["comparisons"][1]["max_rgba"] == 2
+
+
+def test_compaction_shares_only_byte_identical_images(tmp_path):
+    from media.transparency_packet import compact_assets
+
+    a = np.zeros((2, 2, 4), np.uint8)
+    (tmp_path / "assets").mkdir()
+    for name in ("a", "b", "overlay"):
+        Image.fromarray(a).save(tmp_path / "assets" / f"{name}.png")
+    r = {
+        "group": "ablation",
+        "assets": {
+            "A": "assets/a.png",
+            "B": "assets/b.png",
+            "locations": "assets/overlay.png",
+        },
+    }
+    result = compact_assets([r], tmp_path)
+    assert result["byte_identical_pngs_shared"] == 1
+    assert r["assets"]["A"] == r["assets"]["B"] == r["assets"]["locations"]
+    assert not r["overlay_available"]
+    assert np.array_equal(np.array(Image.open(tmp_path / r["assets"]["A"])), a)
