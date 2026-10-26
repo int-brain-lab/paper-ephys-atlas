@@ -79,7 +79,9 @@ def launch_command(config, mode, arguments=(), *, environment=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("features", "sweep", "recording"))
+    parser.add_argument(
+        "mode", choices=("features", "sweep", "recording", "native_acceptance")
+    )
     parser.add_argument("--config", type=Path, default=Path("build/media/runtime.json"))
     args, rest = parser.parse_known_args(argv)
     try:
