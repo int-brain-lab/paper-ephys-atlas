@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 import json
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -70,7 +71,7 @@ def run_probes(bundle, output, width=640, height=360):
         "media": code_receipt(Path(__file__).parent),
         "library_sha256": sha256(os.environ["DATOVIZ_LIBRARY"]),
         "dependencies": {
-            name: code_receipt(Path(sys.modules[name].__file__).parent)
+            name: code_receipt(Path(importlib.import_module(name).__file__).parent)
             for name in ("datoviz", "ibl_datoviz", "ibl_anatomy")
         },
     }
