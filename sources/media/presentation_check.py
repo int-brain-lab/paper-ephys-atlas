@@ -18,13 +18,10 @@ from .renderer import FEATURES, MediaRenderer, validate_layouts
 from .timeline import VideoTimeline
 
 
-INDICES = {
-    "features": (0, 179, 180, 359, 360, 539),
-    "sweep": (0, 1, 269, 270, 271, 538, 539),
-}
+from .review_packet import boundary_indices
 
 
-def run_check(bundle, output):
+def run_check(bundle, output, width=2560, height=1440):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     data = load_bundle(bundle)
@@ -39,10 +36,15 @@ def run_check(bundle, output):
         Image.fromarray(pixels).save(path)
         result["images"][path.name] = sha256(path)
 
-    for mode, indices in INDICES.items():
+    for mode, count in (("features", 360), ("sweep", 300)):
+        indices = boundary_indices(mode, count)
         controller = DemoController(data, resolve_state(mode, preset="balanced")[1])
-        timeline = VideoTimeline(controller.state, controller.ap_bounds_um)
-        renderer = MediaRenderer(controller, render_profile="shared-wboit")
+        timeline = VideoTimeline(
+            controller.state, controller.ap_bounds_um, frame_count=count
+        )
+        renderer = MediaRenderer(
+            controller, width, height, render_profile="shared-wboit"
+        )
         records = []
         first_ramp = None
         try:
@@ -57,13 +59,15 @@ def run_check(bundle, output):
                     raise RuntimeError("unsettled boundary capture")
                 save(
                     f"{mode}-{index:06d}",
-                    annotate_frame(pixels, controller.frame(), mode),
+                    annotate_frame(
+                        pixels, controller.frame(), mode, renderer.layout_receipt()
+                    ),
                 )
                 layout = renderer.layout_receipt()
                 rect = layout["plots"].get("prediction", layout["plots"]["scene"])
-                x = round(rect["x"] + rect["width"] + 12)
+                x = round(rect["x"] + rect["width"] + 12 * height / 720)
                 y, h = round(rect["y"]), round(rect["height"])
-                ramp = pixels[y : y + h, x : x + 20].copy()
+                ramp = pixels[y : y + h, x : x + round(20 * height / 720)].copy()
                 if first_ramp is None:
                     first_ramp = ramp
                 elif pixel_difference(first_ramp, ramp)["changed_pixels"]:
@@ -118,8 +122,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--width", type=int, default=2560)
+    parser.add_argument("--height", type=int, default=1440)
     args = parser.parse_args(argv)
-    print(run_check(args.bundle, args.output)["status"])
+    print(run_check(args.bundle, args.output, args.width, args.height)["status"])
 
 
 if __name__ == "__main__":

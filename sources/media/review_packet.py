@@ -12,43 +12,64 @@ import numpy as np
 from .controller import DemoController, DemoState
 from .data import load_bundle, sha256
 from .export import _capture, _probe
-from .recording import apply_frame
-from .renderer import validate_layouts
+from .recording import apply_frame, array_hash
+from .renderer import colorbar_ramp, validate_layouts
 from .timeline import VideoTimeline
 
-INDICES = {
-    "features": (0, 179, 180, 359, 360, 539),
-    "sweep": (0, 1, 269, 270, 271, 538, 539),
-}
+
+def boundary_indices(mode, count):
+    """Cuts bracketed on both sides, plus sweep endpoints and midpoint neighbors."""
+    if mode == "features":
+        if count < 3 or count % 3:
+            raise ValueError("feature shot needs three equal holds")
+        hold = count // 3
+        return (0, hold - 1, hold, 2 * hold - 1, 2 * hold, count - 1)
+    if mode != "sweep" or count < 2:
+        raise ValueError("invalid sweep timeline")
+    middle = count // 2
+    return tuple(
+        sorted(
+            {
+                0,
+                1,
+                max(0, middle - 1),
+                middle,
+                min(count - 1, middle + 1),
+                count - 2,
+                count - 1,
+            }
+        )
+    )
+
+
+# Historical reference retained for callers reviewing old 18-second captures.
+INDICES = {mode: boundary_indices(mode, 540) for mode in ("features", "sweep")}
 
 
 def validate_plan(plan, data, bundle, mode):
     """Recompute every scientific state independently of captured controller state."""
     if (
-        plan["mode"],
-        plan["frame_count"],
-        plan["fps"],
-        plan["width"],
-        plan["height"],
-    ) != (
-        mode,
-        540,
-        30,
-        1280,
-        720,
+        plan["mode"] != mode
+        or plan["fps"] <= 0
+        or min(plan["width"], plan["height"]) <= 0
     ):
-        raise ValueError("review packet requires the full default shot profile")
+        raise ValueError("invalid review shot profile")
+    boundary_indices(mode, plan["frame_count"])
     if plan["bundle_manifest_sha256"] != sha256(bundle):
         raise ValueError("review bundle differs from recording plan")
     controller = DemoController(data, DemoState(**plan["initial_state"]))
-    timeline = VideoTimeline(controller.state, controller.ap_bounds_um)
-    expected = [apply_frame(controller, timeline, i) for i in range(540)]
+    timeline = VideoTimeline(
+        controller.state, controller.ap_bounds_um, plan["fps"], plan["frame_count"]
+    )
+    expected = [
+        apply_frame(controller, timeline, i) for i in range(plan["frame_count"])
+    ]
     if plan["frames"] != expected:
         raise ValueError(
             "recorded scientific frame states differ from recomputed timeline"
         )
-    if mode == "features" and any(f["ap_um"] != -1200 for f in expected):
-        raise ValueError("feature plane differs from specified -1200 um")
+    if mode == "features" and len({f["ap_um"] for f in expected}) != 1:
+        raise ValueError("feature plane moved during the shot")
     return expected
 
 
@@ -99,6 +120,20 @@ def make_packet(bundle, features, sweep, output):
                 layout["view_matrix"] != layouts[0]["view_matrix"] for layout in layouts
             ):
                 raise ValueError("sweep native camera moved")
+        if layouts[0] and "presentation_scale" in layouts[0]:
+            from PIL import Image
+
+            ramp_hashes = set()
+            for path, record in zip(paths, manifest["frames"]):
+                with Image.open(path) as image:
+                    ramp_hash = array_hash(
+                        colorbar_ramp(np.asarray(image), record["layout"])
+                    )
+                if ramp_hash != record["native_ramp_sha256"]:
+                    raise ValueError("composed ramp differs from actual native ramp")
+                ramp_hashes.add(ramp_hash)
+            if len(ramp_hashes) != 1:
+                raise ValueError("colorbar ramp moved or changed across frames")
         video = directory.with_suffix(".mp4")
         receipt_path = video.with_suffix(".mp4.json")
         receipt = json.loads(receipt_path.read_text())
@@ -119,8 +154,12 @@ def make_packet(bundle, features, sweep, output):
         frames,
         metadata,
     ) in validated.items():
-        contact_sheet(paths, INDICES[mode], output / f"{mode}-contact-sheet.png")
-        selections = {"overlap": 270 if mode == "sweep" else 0}
+        contact_sheet(
+            paths,
+            boundary_indices(mode, len(paths)),
+            output / f"{mode}-contact-sheet.png",
+        )
+        selections = {"overlap": len(paths) // 2 if mode == "sweep" else 0}
         if mode == "features":
             # AP plane is normal to Y: smallest absolute camera Y is edge-on.
             selections["edge"] = int(
@@ -135,8 +174,8 @@ def make_packet(bundle, features, sweep, output):
             "frame_count": len(paths),
             "capture_sha256": sha256(directory / "capture.json"),
             "plan_sha256": sha256(directory / "plan.json"),
-            "scientific_states": "all 540 recomputed and matched",
-            "pngs": "all 540 hashes, ordering, shape and PNG integrity verified",
+            "scientific_states": f"all {len(paths)} recomputed and matched",
+            "pngs": f"all {len(paths)} hashes, ordering, shape and PNG integrity verified",
             "metadata": metadata,
             "status": manifest["status"],
             "components": manifest["components"],
@@ -167,7 +206,7 @@ def make_packet(bundle, features, sweep, output):
     (output / "MANUAL_REVIEW.md").write_text(
         "# User review — not automated acceptance\n\n"
         "- Play both encoded MP4s at normal speed: camera, framing/crop, opacity, overlap and label legibility.\n"
-        "- Features: check 6s/12s cuts, all three colorbars, orbit speed and loop boundary.\n"
+        "- Features: check both feature cuts, all three colorbars, orbit speed and loop boundary.\n"
         "- Sweep: fixed camera, endpoint empty slices, snapped AP motion, linked panels and proximity fading.\n"
         "- Review separate native results: strict draw-order evidence may remain failed despite valid exports.\n"
         "- Approve captions: pooled bilateral regional means, learned LF RMS prediction, proximity not uncertainty.\n"

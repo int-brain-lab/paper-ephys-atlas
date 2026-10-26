@@ -59,3 +59,33 @@ def test_contact_sheet_exact_boundaries_and_partial_last_row(tmp_path):
         assert sheet.getpixel((20, 556)) == (120, 0, 0)
         assert sheet.getpixel((600, 556)) == (255, 255, 255)
     assert Path(tmp_path / "sheet.png").is_file()
+
+
+@pytest.mark.parametrize(
+    "mode,count,size", [("features", 360, (2560, 1440)), ("sweep", 300, (2560, 1440))]
+)
+def test_short_packet_recomputes_last_frame_and_new_cuts(
+    data, tmp_path, mode, count, size
+):
+    from media.review_packet import boundary_indices
+
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text("{}")
+    data.provenance = {}
+    controller = DemoController(data, DemoState(mode=mode))
+    plan = make_plan(
+        controller,
+        VideoTimeline(controller.state, controller.ap_bounds_um, frame_count=count),
+        bundle,
+        *size,
+    )
+    assert len(validate_plan(plan, data, bundle, mode)) == count
+    indices = boundary_indices(mode, count)
+    assert indices == (
+        (0, 119, 120, 239, 240, 359)
+        if mode == "features"
+        else (0, 1, 149, 150, 151, 298, 299)
+    )
+    plan["frames"][-1]["channel_rgba_sha256"] = "corrupted endpoint"
+    with pytest.raises(ValueError, match="scientific"):
+        validate_plan(plan, data, bundle, mode)

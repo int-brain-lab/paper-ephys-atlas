@@ -10,7 +10,7 @@ from .controller import FEATURES, DemoState
 
 @dataclass(frozen=True)
 class VideoTimeline:
-    """Provisional 18-second shots with direct, out-of-order frame access.
+    """Deterministic configurable shots with direct, out-of-order frame access.
 
     Encoded timestamps are index/FPS. The sweep includes both volume endpoints;
     the orbit omits a duplicate closing pose. Feature holds use integer frames.

@@ -85,3 +85,37 @@ def test_invalid_timeline_configuration(changes):
 def test_invalid_frame_requests(index):
     with pytest.raises(ValueError):
         VideoTimeline(DemoState(), (0, 150)).state_at_frame(index)
+
+
+def test_short_orbit_cut_boundaries_and_sweep_endpoints(data):
+    from media.controller import DemoController, DemoState
+
+    controller = DemoController(data, DemoState(mode="features", ap_um=100))
+    orbit = VideoTimeline(controller.state, controller.ap_bounds_um, frame_count=360)
+    assert orbit.duration_s == 12
+    assert [orbit.state_at_frame(i).feature for i in (0, 119, 120, 239, 240, 359)] == [
+        "rms_lf",
+        "rms_lf",
+        "rms_ap",
+        "rms_ap",
+        "spike_amplitude",
+        "spike_amplitude",
+    ]
+    # Every degree occurs once, with one final one-degree step back to the start.
+    eyes = np.array([orbit.state_at_frame(i).camera_eye for i in range(360)])
+    angles = np.unwrap(np.arctan2(eyes[:, 1], eyes[:, 0]))
+    np.testing.assert_allclose(np.diff(angles), np.pi / 180, atol=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(eyes, axis=1), np.linalg.norm(eyes[0]))
+    controller = DemoController(data, DemoState(mode="sweep"))
+    sweep = VideoTimeline(controller.state, controller.ap_bounds_um, frame_count=300)
+    assert sweep.duration_s == 10
+    actual = []
+    for i in range(300):
+        from dataclasses import asdict
+
+        controller.set_state(**asdict(sweep.state_at_frame(i)))
+        actual.append(controller.frame().ap_um)
+        assert controller.state.camera_eye == sweep.initial.camera_eye
+    assert actual[0] == controller.ap_bounds_um[1]
+    assert actual[-1] == controller.ap_bounds_um[0]
+    assert np.all(np.diff(actual) <= 0)

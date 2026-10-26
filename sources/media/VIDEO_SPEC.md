@@ -158,3 +158,15 @@ colorbar ramp constant at feature changes; retain the intended orbit, sweep,
 scientific ranges, units, palette and rendering profile. No cropping/rescaling of
 native captures is used. This presentation approval does not waive the strict
 real-workload draw-order failure or final motion/scientific review.
+
+## Current short-retina override — October 26, 2026
+
+Recording CLI defaults supersede the historical 18s/720p review targets:
+2560×1440 native capture, 30fps; features 360 frames/12s with 120-frame holds
+and 4s/8s cuts; sweep 300 frames/10s including both snapped actual AP endpoints.
+One feature orbit, fixed sweep camera, unchanged scientific state/ranges/LUT.
+All presentation geometry is 2×; see README for the explicit capture-side
+colorbar text composition required by the prebuilt API's fixed native font sizes.
+Primary viewing files are CRF18 slow H.264/YUV420p; retain the lossless PNG
+sequences as scientific render masters. No rescaling of prior 720p exports.
+Scientific/manual acceptance and the strict draw-order gate remain pending.

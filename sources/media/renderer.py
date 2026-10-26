@@ -70,6 +70,15 @@ def fixed_scale_layout(ranges):
     return width, max(160, math.ceil(12 + 20 + 6 + 6 + 7.2 * width + 8 + 16 + 16))
 
 
+def colorbar_ramp(rgba, layout):
+    """Actual native ramp ROI, excluding tick strokes at the right edge."""
+    scale = rgba.shape[0] / 720
+    rect = layout["plots"].get("prediction", layout["plots"]["scene"])
+    x = round(rect["x"] + rect["width"] + 12 * scale)
+    y, h = round(rect["y"]), round(rect["height"])
+    return rgba[y : y + h, x : x + round(20 * scale)]
+
+
 def validate_layouts(layouts):
     """Fail on actual plot/frustum movement, not merely label-width changes."""
     first = layouts[0]
@@ -104,6 +113,7 @@ class MediaRenderer:
         self.reverse_order = bool(reverse_order)
         self.controller = controller
         self.width, self.height = int(width), int(height)
+        self.presentation_scale = self.height / 720
         if min(self.width, self.height) <= 0:
             raise ValueError("window dimensions must be positive")
         self.scene = self.app = self.view = None
@@ -282,7 +292,8 @@ class MediaRenderer:
                 PointCollection.from_arrays(
                     self.controller.data.positions_um,
                     frame.channel_colors,
-                    sizes_px=self.controller.state.point_size_px,
+                    sizes_px=self.controller.state.point_size_px
+                    * self.presentation_scale,
                 ),
                 transform=self.mesh.normalize_points,
                 alpha_mode="blended"
@@ -352,7 +363,20 @@ class MediaRenderer:
         desc.anchor = dvz.DVZ_SCENE_ANCHOR_PANEL_RIGHT
         desc.orientation = dvz.DVZ_COLORBAR_ORIENTATION_VERTICAL
         self._label_width, reserve = fixed_scale_layout(self.controller.data.ranges)
-        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = reserve, 20, 12
+        scale = self.presentation_scale
+        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = (
+            reserve * scale,
+            20 * scale,
+            12 * scale,
+        )
+        desc.tick_length_px, desc.label_gap_px = 6 * scale, 6 * scale
+        # Explicit margins suppress the native fixed 32px defaults. Bare sweep
+        # scene stays edge-to-edge, exactly as at 720p.
+        margins = dvz.DvzPanelReserve(*(32 * scale for _ in range(4)))
+        self._check(
+            dvz.dvz_panel_set_reserve(self.right or self.left, ctypes.byref(margins)),
+            "scaled colorbar panel margins",
+        )
         self.colorbar = self._required(
             dvz.dvz_colorbar(self.right or self.left, self.scale, ctypes.byref(desc)),
             "colorbar",
@@ -369,7 +393,7 @@ class MediaRenderer:
         if previous is None or previous.channel_colors is not frame.channel_colors:
             self.point_layer.update_colors(frame.channel_colors)
         if state.point_size_px != self._last_point_size:
-            self.point_layer.update_sizes(state.point_size_px)
+            self.point_layer.update_sizes(state.point_size_px * self.presentation_scale)
         if state.brain_opacity != self._last_brain_opacity:
             colors = np.tile(
                 np.array([170, 184, 196, round(255 * state.brain_opacity)], np.uint8),
@@ -568,6 +592,13 @@ class MediaRenderer:
             "view_matrix": np.array(state.view_matrix).tolist(),
             "projection_matrix": np.array(state.projection_matrix).tolist(),
             "colorbar_reserve_px": float(self.colorbar_desc.reserve_px),
+            "colorbar_label_characters": self._label_width,
+            "presentation_scale": self.presentation_scale,
+            "colorbar_text": "native"
+            if self.presentation_scale == 1
+            else "capture-composed-exact-labels",
+            "tick_font_px": 12 * self.presentation_scale,
+            "colorbar_title_font_px": 16 * self.presentation_scale,
         }
 
     def component_capabilities(self):

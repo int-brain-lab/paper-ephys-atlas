@@ -469,3 +469,58 @@ changes. `review_packet` revalidates that evidence; older captures without layou
 receipts are explicitly labelled as such. Do not rerun the broad transparency or
 package suite solely for a presentation change; preserve its separate strict
 real-workload draw-order failure and outstanding scientific/manual gates.
+
+## Short native 1440p exports (current recording CLI defaults)
+
+`recording` now defaults deliberately to **2560×1440, 30 fps**, with **360
+frames / 12 s features** (120-frame holds, cuts at 4/8 s, one complete orbit
+without a duplicate closing pose) and **300 frames / 10 s sweep** (fixed camera,
+both actual bundle AP endpoints included and snapped by the controller).
+`VideoTimeline`'s low-level historical 540-frame default remains for old callers;
+CLI options override dimensions, FPS and count explicitly for repeatability.
+Existing captures are never reused or resized. Scientific PNGs are the lossless
+render masters; H.264/YUV420p MP4 is a lossy, Mac-compatible viewing derivative.
+Export uses CRF18 and the slow preset by default; `--crf 16` is a higher-bitrate
+option. No H.264 4:4:4 requirement is introduced.
+
+At 1440p all presentation geometry is 2× the 720p baseline: 192px header,
+60px bold title, 320px fixed colorbar gutter, 40px native ramp, 24px plot gap,
+64px outer margins, 24px tick labels, 32px colorbar title and doubled point sizes.
+The audited prebuilt colorbar API has **no font-size fields** and hardcodes native
+12/16px text. Therefore capture **explicitly replaces only the gutter's text/tick
+strokes with fresh target-resolution DejaVu Sans glyphs**, using the real native
+plot rectangle and the same exact five values/labels/units. The native ramp,
+LUT, domains, camera, data and plot pixels are retained without resizing. Native
+interactive colorbar text remains the API's fixed size; this is a capture
+composition, not a claim to have changed the native engine. Missing layout/fonts
+fail rather than silently selecting small or resized text.
+
+From the repository root, with an audited local runtime receipt (see above) and
+the compatible prebuilt Vulkan environment already enabled:
+
+```sh
+RUN=build/media/retina-short-20261026  # choose a NEW run directory on repeat
+CONFIG="$RUN/runtime-candidate.json"
+xvfb-run -a python -m sources.media.launch presentation_check \
+  --config "$CONFIG" --width 2560 --height 1440 --output "$RUN/diagnostic"
+for MODE in features sweep; do
+  COUNT=360; test "$MODE" = features || COUNT=300
+  xvfb-run -a python -m sources.media.launch recording --config "$CONFIG" \
+    --mode "$MODE" --width 2560 --height 1440 --fps 30 --frame-count "$COUNT" \
+    --render-profile shared-wboit --capture-preview --output "$RUN/videos/$MODE"
+  python -m sources.media.export "$RUN/videos/$MODE" \
+    --crf 18 --output "$RUN/videos/$MODE.mp4"
+  ffmpeg -v error -i "$RUN/videos/$MODE.mp4" -f null -
+done
+python -m sources.media.review_packet --bundle build/media/w39-allen-root/manifest.json \
+  --features "$RUN/videos/features" --sweep "$RUN/videos/sweep" --output "$RUN/packet"
+```
+
+The CPU export/packet commands need NumPy and Pillow (the isolated video Python
+may be used with `PYTHONPATH=sources` and `-m media.export`/`media.review_packet`).
+`review_packet` derives all boundary indices from the shot count: features
+0/119/120/239/240/359; sweep 0/1/149/150/151/298/299. It recomputes every scientific
+state and verifies every PNG, actual ramp hash and native viewport/camera receipt.
+PNG/frame counts, MP4 receipt/hash and ffprobe metadata are checked; full FFmpeg
+decode is a separate command above. These technical checks never imply scientific,
+editorial, normal-speed motion or strict native draw-order acceptance.

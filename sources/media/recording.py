@@ -117,7 +117,7 @@ def capture_preview(renderer, timeline, plan, output):
     from PIL import Image
 
     from .captions import annotate_frame
-    from .renderer import validate_layouts
+    from .renderer import colorbar_ramp, validate_layouts
 
     directory = Path(output)
     frames_dir = directory / "frames"
@@ -159,10 +159,21 @@ def capture_preview(renderer, timeline, plan, output):
             )
             if layout is not None:
                 validate_layouts([records[0]["layout"] if records else layout, layout])
+            ramp_hash = None
+            if layout is not None and "presentation_scale" in layout:
+                ramp_hash = array_hash(colorbar_ramp(rgba, layout))
+                if records and ramp_hash != records[0]["native_ramp_sha256"]:
+                    raise RuntimeError(f"native colorbar ramp changed at frame {index}")
+                if (
+                    timeline.initial.mode == "sweep"
+                    and records
+                    and layout["view_matrix"] != records[0]["layout"]["view_matrix"]
+                ):
+                    raise RuntimeError(f"sweep camera changed at frame {index}")
             path = frames_dir / f"{index:06d}.png"
             native_hash = array_hash(rgba)
             rgba = annotate_frame(
-                rgba, renderer.controller.frame(), timeline.initial.mode
+                rgba, renderer.controller.frame(), timeline.initial.mode, layout
             )
             Image.fromarray(rgba).save(path)
             records.append(
@@ -171,6 +182,7 @@ def capture_preview(renderer, timeline, plan, output):
                     "path": f"frames/{path.name}",
                     "sha256": sha256(path),
                     "native_rgba_sha256": native_hash,
+                    "native_ramp_sha256": ramp_hash,
                     "layout": layout,
                 }
             )
@@ -214,9 +226,9 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--preset", choices=tuple(load_presets()), default="balanced")
     parser.add_argument("--fps", type=int, default=30)
-    parser.add_argument("--frame-count", type=int, default=540)
-    parser.add_argument("--width", type=int, default=1280)
-    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--frame-count", type=int, default=None)
+    parser.add_argument("--width", type=int, default=2560)
+    parser.add_argument("--height", type=int, default=1440)
     from .renderer import RENDER_PROFILES
 
     parser.add_argument(
@@ -231,7 +243,12 @@ def main(argv=None):
             load_bundle(bundle), resolve_state(args.mode, preset=args.preset)[1]
         )
         timeline = VideoTimeline(
-            controller.state, controller.ap_bounds_um, args.fps, args.frame_count
+            controller.state,
+            controller.ap_bounds_um,
+            args.fps,
+            args.frame_count
+            if args.frame_count is not None
+            else (360 if args.mode == "features" else 300),
         )
         plan = make_plan(controller, timeline, bundle, args.width, args.height)
         args.output.mkdir(parents=True, exist_ok=False)

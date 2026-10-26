@@ -109,7 +109,7 @@ def _capture(capture_dir: Path):
     return manifest, hashlib.sha256(raw).hexdigest(), paths
 
 
-def _ffmpeg_command(executable, manifest, frame_dir, temporary):
+def _ffmpeg_command(executable, manifest, frame_dir, temporary, crf=CRF):
     return [
         executable,
         "-hide_banner",
@@ -131,7 +131,11 @@ def _ffmpeg_command(executable, manifest, frame_dir, temporary):
         "-pix_fmt",
         PIX_FMT,
         "-crf",
-        str(CRF),
+        str(crf),
+        "-preset",
+        "slow",
+        "-threads",
+        "4",
         "-color_range",
         "tv",
         "-colorspace",
@@ -217,8 +221,10 @@ def _write_json_exclusive(path, payload):
         temp.unlink(missing_ok=True)
 
 
-def export_video(capture_directory, output):
+def export_video(capture_directory, output, *, crf=CRF):
     """Export a verified PNG sequence; write MP4 and adjacent ``.mp4.json`` receipt."""
+    if type(crf) is not int or not 0 <= crf <= 51:
+        raise ValueError("CRF must be an integer from 0 to 51")
     capture_dir = Path(capture_directory).resolve()
     output = Path(output).resolve()
     if output.suffix.lower() != ".mp4":
@@ -241,7 +247,9 @@ def export_video(capture_directory, output):
     receipt_published = False
     video_published = False
     try:
-        command = _ffmpeg_command(ffmpeg, manifest, capture_dir / "frames", temporary)
+        command = _ffmpeg_command(
+            ffmpeg, manifest, capture_dir / "frames", temporary, crf
+        )
         try:
             result = subprocess.run(
                 command, check=False, capture_output=True, text=True
@@ -270,7 +278,8 @@ def export_video(capture_directory, output):
                 "frame_count": manifest["frame_count"],
                 "codec": CODEC,
                 "pixel_format": PIX_FMT,
-                "crf": CRF,
+                "crf": crf,
+                "preset": "slow",
                 **COLOR,
                 "rgb_input_range": "full",
                 "yuv_output_range": "limited",
@@ -303,9 +312,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture_directory", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--crf", type=int, default=CRF)
     args = parser.parse_args(argv)
     try:
-        receipt = export_video(args.capture_directory, args.output)
+        receipt = export_video(args.capture_directory, args.output, crf=args.crf)
     except (ValueError, FileExistsError, FileNotFoundError, RuntimeError) as exc:
         parser.error(str(exc))
     print(receipt)
