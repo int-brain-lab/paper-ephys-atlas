@@ -383,3 +383,59 @@ duration, rate, dimensions and H.264/BT.709 limited-range YUV420 metadata. Encod
 is lossy; its RGB values are not byte-identical to scientific reference PNGs.
 The preview status is preserved through export. Publication through ibl-media
 and final mixed-transparency/depth acceptance remain separate steps.
+
+## Explicit physical recording profiles (October 26 follow-up)
+
+The historical preview above remains available as `legacy-preview` (the default).
+The current package additionally exposes physical textured planes and WBOIT
+points. Request these explicitly; no failed native profile falls back to overlay:
+
+- `--render-profile shared-wboit`: envelope, points and physical plane use WBOIT;
+  the separate 2-D prediction panel remains an overlay.
+- `--render-profile plane-depth-cutout`: physical plane uses alpha mask (cutoff
+  0.5) and depth writes; points/envelope use WBOIT. This is a diagnostic profile,
+  not a new accepted opacity design.
+- `--reverse-order`: reverse attachment of all three 3-D transparent families.
+
+Use a **new ignored receipt** selecting an audited existing source/facade/library
+pair, not a refreshed hash on the stale October 13 receipt. Run the package's
+strict doctor, ctypes ABI validation and focused geometric native tests first.
+Never rebuild, switch shared checkouts or change dependency pins for recording.
+A receipt does not independently certify the build's origin.
+
+With the Vulkan environment configured and a private display on headless Linux:
+
+```sh
+RUN=build/media/my-new-review
+mkdir -p "$RUN"
+# Create $RUN/runtime-candidate.json using the schema above after auditing it.
+xvfb-run -a python -m sources.media.launch native_acceptance \
+  --config "$RUN/runtime-candidate.json" --output "$RUN/native-probes"
+for MODE in features sweep; do
+  xvfb-run -a python -m sources.media.launch recording \
+    --config "$RUN/runtime-candidate.json" --mode "$MODE" \
+    --render-profile shared-wboit --capture-preview --output "$RUN/$MODE"
+  PYTHONPATH=sources .venv/bin/python -m media.export "$RUN/$MODE" \
+    --output "$RUN/$MODE.mp4"
+done
+PYTHONPATH=sources .venv/bin/python -m media.review_packet \
+  --bundle build/media/w39-allen-root/manifest.json \
+  --features "$RUN/features" --sweep "$RUN/sweep" --output "$RUN/packet"
+```
+
+First use `--frame-count 12 --width 960 --height 540` with a separate diagnostic
+destination. Full defaults remain 540 frames, 30 fps, 1280×720, 18 seconds.
+`native_acceptance` compares the 72 real scientific cases in both draw orders,
+repeats captures to test settling, isolates fixed-camera feature updates, checks
+linked AP updates, and probes invisible plane texels with labelled negative
+controls. Diagnostic altered texels never replace scientific bundle data or
+appear in review exports. Native geometric package tests remain necessary to
+establish depth ordering, mask cutoff and depth writes independently.
+
+`review_packet` rechecks every PNG, scientific frame state, export receipt and
+ffprobe metadata, then creates the specified boundary contact sheets and edge/
+overlap stills. Its result is technical evidence, **not** scientific/editorial
+signoff or normal-speed motion acceptance. Review both encoded MP4s manually;
+confirm camera, framing, opacity, orbit/loop, snapped sweep, caption wording,
+amplitude units and the final immutable snapshot before publication. Outputs
+stay under ignored `build/`; no canonical asset or ibl-media publication occurs.

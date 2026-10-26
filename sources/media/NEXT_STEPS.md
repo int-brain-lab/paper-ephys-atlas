@@ -18,6 +18,74 @@ acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
 
+## Fresh autonomous review packet — October 26 2026
+
+Paper-only migration and review exports are complete on `feature/datoviz-media`.
+The existing package `feature/datoviz-v04` remains at `6a29c33`; no package or
+native source, shared environment, revision or dependency pin was changed.
+October 13 exports and all previous runtime receipts are preserved byte-for-byte.
+
+The stale October 13 runtime was not refreshed. The new ignored run receipt
+selects the existing pinned scientific prebuilt checkout `73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858`
+with library SHA256 `9116d2cada10cb9802ef2f1c2076bf7b75fc1f781055a6b4124d5ede02fc9b3f`.
+Strict package doctor, 210 ctypes ABI layouts, native geometric tests and real
+captures validate this exercised Linux pairing, not independently reproducible
+build origin, a baseline upgrade or another platform.
+
+Implemented paper fixes/tooling:
+
+- Explicit `shared-wboit` and diagnostic `plane-depth-cutout` recording profiles,
+  plus reversed attachment order for all three 3-D families. The original overlay
+  remains the explicit/default `legacy-preview`; failures never select it silently.
+- Renderer-owned immutable copies of direct mesh attribute uploads. Existing
+  component ownership, callback/scene lifetime and synchronous capture stay intact.
+- `native_acceptance.py`: 72 real-bundle cases, repeated-capture settling,
+  per-family real pixel contributions, fixed-camera feature transitions, separate
+  3-D/prediction AP-update pixel evidence and transparent-hole negative controls.
+- `review_packet.py`: all-frame scientific recomputation and PNG verification,
+  MP4 provenance/ffprobe checks, exact requested contact sheets and edge/overlap
+  stills. Portable commands are in `README.md`.
+
+New ignored artifacts are under `build/media/autonomous-20261026/`:
+
+- `videos/{features,sweep}.mp4`, adjacent export receipts, complete PNG sequences,
+  frame plans, capture receipts and native/export/decode logs.
+- `packet/{features,sweep}-contact-sheet.png`, full-resolution edge/overlap stills,
+  `results.json` and `MANUAL_REVIEW.md`.
+- `native-final-verified/results.json` and 93 diagnostic images; `cpu-reference/`
+  contains the independent 72-case/12-slice CPU report and reference sheets.
+- `pairing-audit.json`, `abi.log`, `runtime-candidate.json`, baseline/check logs,
+  timestamped `STATUS.md` and `FINAL_REPORT.md`.
+
+Both videos pass technical export acceptance: 1280×720, 30 fps, 540 frames,
+18 seconds, H.264/YUV420P, BT.709 limited range. All 1,080 PNGs and scientific
+frame states revalidate. Features retain AP −1200 µm with three 180-frame holds;
+sweep retains a fixed camera and linked snapped AP +5400…−7750 µm. Its 264 unique
+native images across 540 frames reflect the 264 voxel centers, not dropped frames.
+
+**Native production acceptance remains open.** All real repeated captures settle
+exactly, each 3-D family contributes pixels, fixed-camera scientific updates change
+the appropriate image regions, and front/back zero-alpha/mask-hole controls pass.
+However, all 36 real WBOIT order comparisons fail the deliberately strict one-LSB
+criterion; maximum RGBA8 channel delta is 6. The threshold was not relaxed. The
+package's controlled geometric depth/cutout/order tests pass, but do not override
+this full-population failure. No upstream native implementation was modified.
+
+Validation: 106 paper CPU tests, zero skips; Ruff lint/format and whitespace pass.
+The unchanged package passes 1,177 tests with two existing optional skips, plus
+57 focused component/physical-profile tests without skips, strict doctor, lint,
+strict documentation and both bounded headless review apps. Both paper apps also
+pass bounded startup. Clean logs are not a claim of enabled Vulkan validation-layer
+coverage. Initial probe attempts and their failures are retained; the dependency
+receipt initialization bug was fixed and the complete final probe rerun.
+
+Contact sheets, short diagnostics and representative full-size stills were visually
+inspected for legibility, transitions, framing and linked slices. This does **not**
+establish normal-speed motion, editorial or scientific acceptance. The user must
+review both encoded videos, orbit/loop, snapped sweep, camera/opacity, pooled-mean
+and learned-prediction captions, signed amplitude V/µV overlay and the final immutable
+snapshot. No canonical asset replacement or ibl-media publication was performed.
+
 ## Acceptance reporting follow-up — October 13 2026
 
 `acceptance_report.py` links the existing 72 scientific cases to 12 shared CPU
