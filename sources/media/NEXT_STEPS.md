@@ -18,6 +18,57 @@ acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
 
+## Short native retina exports — October 26, 2026
+
+The current user-authorized follow-up supersedes the earlier 18s/720p targets.
+Two fresh **native 2560×1440 / 30fps** review exports are complete under ignored
+`build/media/retina-short-20261026/`; old runs are preserved. Features is **360
+frames / 12s**, three 120-frame holds with cuts at 4/8s and one full orbit at AP
+−1200µm. Sweep is **300 frames / 10s**, fixed camera and linked snapped actual
+AP endpoints +5400…−7750µm. PNGs are lossless scientific render masters;
+`videos/{features,sweep}.mp4` are CRF18 slow H.264/YUV420p viewing copies.
+
+All presentation geometry is 2× the earlier baseline, including 60px main title,
+320px fixed gutter, native ramp/gaps/margins, annotations and point sizes. Source
+and supported facade inspection established that native colorbar fonts are fixed
+12/16px without a size setter. Capture therefore explicitly composes fresh
+24/32px exact tick/unit text in the reserved gutter, anchored to the actual
+native viewport, while retaining the native LUT ramp and all scientific pixels.
+No bitmap text resizing, old-video upscaling, native build or pin change occurred.
+Native interactive text remains fixed-size; this is a documented capture path.
+
+Validation: **117 CPU tests, zero skips**, lint/format/whitespace, both three-frame
+1440p native app startups, settled full-size boundary diagnostics and all-frame
+checks pass. All **660 scientific states and PNG hashes** revalidate, as do MP4
+hashes/metadata/full decodes. Actual plot rectangles are exactly 2× their earlier
+720p equivalents within 0.0001px; normalized model/projection matrices are
+unchanged, sweep view stays constant and native ramp pixels are invariant across
+all frames. Minimum feature plot margin is 9px (retain for user framing review).
+Title/tick crops were inspected at 1:1 against 720p, including encoded tick text;
+contact sheets and boundary/edge stills were inspected, not motion accepted.
+
+Evidence: `diagnostic-final/results.json`, `full-layout-results.json`,
+`packet/results.json`, `native-font-api-audit.txt`, `FINAL_REPORT.md`,
+`DELIVERABLES.sha256` and timestamped `STATUS.md` in the run directory.
+`review-packet.tar.gz` packages the contact sheets, edge/overlap stills, results
+and manual checklist for copying alongside the two MP4s. Portable repeat commands
+and deliberately changed CLI defaults are in README; packet boundaries are now
+count-derived instead of assuming 540 frames.
+
+MP4 SHA256:
+
+- Features: `9b5bebac8b7c998cf50f264dd4f6f883861aef60ac63108ca69ce4bd93fdf9f8`
+- Sweep: `4d2882fde90303df10ca43587f50a3d27d3c38c56ea554e4b4237430a4004732`
+
+The existing audited prebuilt source/library/facade pairing and dependency bytes
+are unchanged. Package remains `6a29c33`; no package/native/main or shared
+environment changes. Old original run (1,386 files) and prior presentation run
+(1,166 files) preservation hashes pass. Broad native/package suites were not
+rerun for this paper-only change. **All 36 strict real-workload WBOIT draw-order
+failures (max RGBA8 delta6) remain open** without tolerance changes. Scientific,
+editorial, Mac playback and normal-speed motion acceptance remain with the user;
+no publication or canonical asset replacement occurred.
+
 ## Fixed-layout presentation follow-up — October 26 2026
 
 The user-requested presentation fix is implemented and both complete videos were
