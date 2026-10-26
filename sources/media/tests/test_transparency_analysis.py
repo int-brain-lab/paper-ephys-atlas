@@ -86,3 +86,21 @@ def test_outside_region_denominator():
     r = compare(a, a, [1, 1, 3, 3])
     assert r["scene_roi"]["pixels"] == 4
     assert r["outside_roi"]["pixels"] == 12
+
+
+def test_explicit_ablation_selection_is_exact():
+    from media.transparency_capture import select_ablations
+
+    records = [{"id": "one"}, {"id": "two"}]
+    assert select_ablations(records, ["two"]) == [records[1]]
+    with pytest.raises(ValueError):
+        select_ablations(records, ["missing"])
+
+
+def test_channel_histograms_and_empty_outside():
+    a = np.zeros((2, 2, 4), np.uint8)
+    b = a.copy()
+    b[0, 0] = [6, 0, 0, 1]
+    r = compare(a, b)
+    assert r["full"]["absolute_channel_histograms_rgba"][0] == {"0": 3, "6": 1}
+    assert r["outside_roi"]["pixels"] == 0

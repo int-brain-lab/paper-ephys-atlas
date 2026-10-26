@@ -39,7 +39,7 @@ def test_packet_exact_assets_crops_and_offline_links(tmp_path):
     r = report["records"][0]
     assert np.array_equal(np.array(Image.open(out / r["assets"]["A"])), a)
     assert np.array_equal(np.array(Image.open(out / r["assets"]["cropB"])), b)
-    assert validate(out)["image_links_checked"] == 12
+    assert validate(out)["image_links_checked"] == 13
     assert "fetch(" not in (out / "index.html").read_text()
     assert report["aggregate"]["scientific-grid"]["full"]["counts_gt"]["1"] == 1
 

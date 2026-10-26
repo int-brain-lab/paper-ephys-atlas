@@ -234,7 +234,22 @@ def build(reports, output, old=None):
             shutil.copyfile(source, dest)
             r["assets"][s] = dest.relative_to(output).as_posix()
             images.append(Image.open(dest).convert("RGBA"))
-        a, b = [np.asarray(im).astype(np.int16) for im in images]
+        exact = [np.asarray(im) for im in images]
+        recomputed = compare(*exact, r["metrics"]["roi_xyxy_exclusive"])
+        for key in ("rgb_max", "rgb_counts_gt", "alpha_max", "alpha_changed"):
+            if recomputed["full"][key] != r["metrics"]["full"][key]:
+                raise ValueError("capture metrics no longer match exact images")
+        r["metrics"] = recomputed
+        r["points_uploaded"] = r.get("input_invariants", [{}])[0].get(
+            "diagnostic_point_count", 399164
+        )
+        r["points_layer_enabled"] = "points" in r.get("layers", ["points"])
+        r["diagnostic_note"] = (
+            "Original values/positions; every stride-th row on owned copy"
+            if r.get("stride", 1) != 1
+            else "Full scientific population unless a layer is hidden or explicit alpha/record-order control is named"
+        )
+        a, b = [im.astype(np.int16) for im in exact]
         delta = np.abs(a - b)
         rgb = delta[..., :3].max(-1)
         maximum = int(rgb.max())
@@ -255,6 +270,7 @@ def build(reports, output, old=None):
             )
         for key, im in (
             ("heat", Image.fromarray(heat)),
+            ("rawdelta", Image.fromarray(delta[..., :3].astype(np.uint8))),
             ("amplified", Image.fromarray(amplified)),
             ("locations", overlay),
         ):
@@ -348,6 +364,7 @@ def build(reports, output, old=None):
         d.rectangle((900, y, 900 + int(480 * n / max(1, maxn)), y + 14), fill="#235ca0")
         d.text((1390, y), str(n), fill="black")
     chart.save(output / "ablations.png")
+    write_csv(records, output / "metrics.csv")
     validate(output)
     return portable
 
@@ -408,7 +425,7 @@ HTML = r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="view
 <h1>WBOIT draw-order review — exact native pixels</h1><p class="warning">Strict gate remains separate from practical review. A = mesh → points → plane; B = plane → points → mesh. Diagnostic point-record controls also reverse point rows in B. No video/compression diffs; no temporal-flicker claim.</p>
 <p><a href="REPORT.md">Decision report</a> · <a href="metrics.csv">All case CSV</a> · <a href="metrics.json">Full metrics/pixels</a> · <a href="locations.json">Location/footprint evidence</a> · <a href="ablations.png">Static ablation chart</a> · <a href="runtime.json">Runtime hashes</a> · <a href="SOURCE_AUDIT.md">Source audit</a></p>
 <div class="controls"><label>Rank <select id="rank"><option value="max">max delta</option><option value="area">pixels &gt;1</option></select></label><label>Group <select id="group"><option value="all">all</option></select></label><select id="case"></select><br>
-<button id="toggle">Toggle A/B</button><button id="blink">Start blink (700ms)</button><select id="view"><option value="A">Original A (unamplified)</option><option value="B">Original B (unamplified)</option><option value="locations">A + boxes (largest 30 components &gt;1)</option><option value="heat">DIAGNOSTIC heatmap</option><option value="amplified">DIAGNOSTIC abs RGB ×32 (clipped)</option></select><select id="scale"><option value="1">1:1 — one image pixel per CSS pixel</option><option value="0.35">Fit overview (scaled; not 1:1)</option><option value="2">Nearest 2×</option></select></div>
+<button id="toggle">Toggle A/B</button><button id="blink">Start blink (700ms)</button><select id="view"><option value="A">Original A (unamplified)</option><option value="B">Original B (unamplified)</option><option value="locations">A + boxes (largest 30 components &gt;1)</option><option value="heat">DIAGNOSTIC heatmap</option><option value="rawdelta">Raw absolute RGB delta (unamplified black image)</option><option value="amplified">DIAGNOSTIC abs RGB ×32 (clipped)</option></select><select id="scale"><option value="1">1:1 — one image pixel per CSS pixel</option><option value="0.35">Fit overview (scaled; not 1:1)</option><option value="2">Nearest 2×</option></select></div>
 <p id="legend"></p><div class="scroll"><img id="full" alt="Exact original or labelled diagnostic"></div>
 <h2>Unamplified crops (same coordinates)</h2><p id="cropnote"></p><select id="zoom"><option value="1">1:1 originals</option><option value="4">Nearest 4× originals</option></select><div class="crops"><div>A<img id="cropA" alt="A unamplified crop"></div><div>B<img id="cropB" alt="B unamplified crop"></div></div><p><a id="sheet">Open static Preview comparison sheet</a> · <a id="rawA">Exact full A</a> · <a id="rawB">Exact full B</a></p>
 <h2 id="title"></h2><p id="counts"></p><table><thead><tr><th>x</th><th>y</th><th>A RGBA</th><th>B RGBA</th><th>absolute RGBA delta</th></tr></thead><tbody id="pixels"></tbody></table><details><summary>Scientific, native layout and numerical metadata</summary><pre id="meta"></pre></details>
@@ -417,7 +434,7 @@ for(const g of [...new Set(D.records.map(r=>r.group))]){const o=new Option(g,g);
 function stop(){if(timer)clearInterval(timer);timer=null;$('blink').textContent='Start blink (700ms)'}
 function list(){stop();rows=D.records.filter(r=>$('group').value==='all'||r.group===$('group').value);rows.sort((a,b)=>$('rank').value==='area'?b.metrics.full.rgb_counts_gt['1']-a.metrics.full.rgb_counts_gt['1']:b.metrics.full.rgb_max-a.metrics.full.rgb_max||b.metrics.full.rgb_counts_gt['1']-a.metrics.full.rgb_counts_gt['1']);$('case').replaceChildren(...rows.map((r,i)=>new Option(`${r.id} | max ${r.metrics.full.rgb_max} | >1 ${r.metrics.full.rgb_counts_gt['1']}`,i)));select()}
 function select(){stop();current=rows[Number($('case').value)];const r=current,m=r.metrics,f=m.full,q=m.scene_roi;$('title').textContent=r.id;$('counts').textContent=`Strict gate: ${m.strict_rgba8_delta_le1?'PASS':'FAIL'}. RGB max ${f.rgb_max}/255; alpha max ${f.alpha_max}, alpha changed ${f.alpha_changed}. Counts >0/>1/>2/>4: ${[0,1,2,4].map(t=>f.rgb_counts_gt[t]).join(' / ')}. >1 full-frame ${(100*f.rgb_fractions_gt['1']).toFixed(6)}%; scene ROI ${(100*q.rgb_fractions_gt['1']).toFixed(6)}%. Whole-ROI mean maxRGB ${q.mean_max_rgb_whole.toFixed(6)}; changed-only ${q.mean_max_rgb_changed.toFixed(4)}. Outside ROI RGB max ${m.outside_roi.rgb_max}.`;$('meta').textContent=JSON.stringify(r,null,2);$('pixels').replaceChildren(...m.top_pixels.map(p=>{const tr=document.createElement('tr');for(const v of [p.x,p.y,p.a_rgba,p.b_rgba,p.abs_rgba]){const td=document.createElement('td');td.textContent=Array.isArray(v)?v.join(', '):v;tr.append(td)}return tr}));$('cropnote').textContent=`Top-left coordinate origin, exclusive end. Crop [x0,y0,x1,y1] = ${r.crop_xyxy_exclusive.join(', ')}. CSS 1:1 is not guaranteed a physical Retina display pixel; use nearest 4× or Preview actual size.`;for(const [id,key]of [['sheet','sheet'],['rawA','A'],['rawB','B']])$(id).href=r.assets[key];show();crops()}
-function show(){if(!current)return;const v=$('view').value;$('full').src=current.assets[v];$('full').style.width=(current.id.startsWith('old640-')?640:2560)*Number($('scale').value)+'px';const max=current.metrics.full.rgb_max;$('legend').textContent=v==='heat'?`DIAGNOSTIC ONLY: black=0; red intensity 0..255 maps linearly to max abs RGB 0..${max} LSB, green marks >1; blue marks any change. Per-case normalization; not ordinary appearance.`:v==='amplified'?'DIAGNOSTIC ONLY: per-channel absolute RGB delta ×32, clipped at255 on black. Not ordinary appearance.':v==='locations'?'Original A with magenta boxes around the 30 largest >1 components; boxes are annotations, not artifacts.':'UNAMPLIFIED native original. Scroll for 1:1; toggle A/B or inspect identical-coordinate crops.'}
+function show(){if(!current)return;const v=$('view').value;$('full').src=current.assets[v];$('full').style.width=(current.id.startsWith('old640-')?640:2560)*Number($('scale').value)+'px';const max=current.metrics.full.rgb_max;$('legend').textContent=v==='heat'?`DIAGNOSTIC ONLY: black=0; red intensity 0..255 maps linearly to max abs RGB 0..${max} LSB, green marks >1; blue marks any change. Per-case normalization; not ordinary appearance.`:v==='rawdelta'?'RAW DELTA: exact per-channel absolute RGB bytes, no amplification; alpha delta is separately quantified. Black/dark image is not original appearance.':v==='amplified'?'DIAGNOSTIC ONLY: per-channel absolute RGB delta ×32, clipped at255 on black. Not ordinary appearance.':v==='locations'?'Original A with magenta boxes around the 30 largest >1 components; boxes are annotations, not artifacts.':'UNAMPLIFIED native original. Scroll for 1:1; toggle A/B or inspect identical-coordinate crops.'}
 function crops(){for(const s of ['A','B'])$('crop'+s).src=current.assets[($('zoom').value==='4'?'crop4x':'crop')+s]}
 $('rank').onchange=list;$('group').onchange=list;$('case').onchange=select;$('view').onchange=()=>{stop();show()};$('scale').onchange=show;$('zoom').onchange=crops;$('toggle').onclick=()=>{$('view').value=$('view').value==='A'?'B':'A';show()};$('blink').onclick=()=>{if(timer){stop();return}$('view').value='A';show();timer=setInterval(()=>{$('view').value=$('view').value==='A'?'B':'A';show()},700);$('blink').textContent='Stop blink'};list();</script></html>"""
 

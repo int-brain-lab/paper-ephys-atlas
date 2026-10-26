@@ -50,6 +50,14 @@ def region_stats(delta):
             for t in THRESHOLDS
         },
         "rgb_max_histogram": {str(i): int(n) for i, n in enumerate(histogram) if n},
+        "absolute_channel_histograms_rgba": [
+            {
+                str(i): int(n)
+                for i, n in enumerate(np.bincount(delta[..., c].ravel(), minlength=256))
+                if n
+            }
+            for c in range(4)
+        ],
         "absolute_channel_sum_rgba": delta.sum(axis=(0, 1)).tolist(),
         "absolute_channel_max_rgba": delta.max(axis=(0, 1)).tolist()
         if rgb.size

@@ -38,7 +38,24 @@ def roi_for(layout):
     ]
 
 
-def run(bundle, output, video_root, *, ablate=None):
+def select_ablations(records, case_ids=None):
+    """Select bounded extremes, or explicitly requested captured cases."""
+    if case_ids:
+        selected = [r for r in records if r["id"] in case_ids]
+        if {r["id"] for r in selected} != set(case_ids):
+            raise ValueError("unknown ablation case id")
+        return selected
+    grid = [r for r in records if r["group"] == "scientific-grid"]
+    video = [r for r in records if r["group"] == "actual-video"]
+    selected = [
+        max(grid, key=lambda r: r["metrics"]["full"]["rgb_max"]),
+        max(grid, key=lambda r: r["metrics"]["full"]["rgb_counts_gt"]["1"]),
+        max(video, key=lambda r: r["metrics"]["full"]["rgb_counts_gt"]["1"]),
+    ]
+    return list({r["id"]: r for r in selected}.values())
+
+
+def run(bundle, output, video_root, *, ablate=None, case_ids=None):
     """All 36 case pairs + exact short-plan states; optional focused ablations."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -117,14 +134,7 @@ def run(bundle, output, video_root, *, ablate=None):
                 )
     else:
         previous = json.loads(Path(ablate).read_text())
-        grid = [r for r in previous["records"] if r["group"] == "scientific-grid"]
-        video = [r for r in previous["records"] if r["group"] == "actual-video"]
-        selected = [
-            max(grid, key=lambda r: r["metrics"]["full"]["rgb_max"]),
-            max(grid, key=lambda r: r["metrics"]["full"]["rgb_counts_gt"]["1"]),
-            max(video, key=lambda r: r["metrics"]["full"]["rgb_counts_gt"]["1"]),
-        ]
-        selected = {r["id"]: r for r in selected}.values()
+        selected = select_ablations(previous["records"], case_ids)
         for r in selected:
             for layers in (
                 "mesh",
@@ -340,8 +350,21 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--video-root", required=True, type=Path)
     parser.add_argument("--ablate", type=Path)
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        help="Captured case ID for focused additional ablation; requires --ablate",
+    )
     args = parser.parse_args()
-    run(args.bundle, args.output, args.video_root, ablate=args.ablate)
+    if args.case_id and not args.ablate:
+        parser.error("--case-id requires --ablate")
+    run(
+        args.bundle,
+        args.output,
+        args.video_root,
+        ablate=args.ablate,
+        case_ids=args.case_id,
+    )
 
 
 if __name__ == "__main__":
