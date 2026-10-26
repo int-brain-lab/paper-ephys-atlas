@@ -24,12 +24,17 @@ from .transparency_analysis import compare, unique_comparisons
 
 
 def roi_for(layout):
+    """Snap float32 viewport roundoff, then cover actual plot pixel extent."""
     r = layout["plots"]["scene"]
+
+    def snap(v):
+        return round(v) if abs(v - round(v)) < 1e-3 else v
+
     return [
-        math.floor(r["x"]),
-        math.floor(r["y"]),
-        math.ceil(r["x"] + r["width"]),
-        math.ceil(r["y"] + r["height"]),
+        math.floor(snap(r["x"])),
+        math.floor(snap(r["y"])),
+        math.ceil(snap(r["x"] + r["width"])),
+        math.ceil(snap(r["y"] + r["height"])),
     ]
 
 
@@ -281,6 +286,9 @@ def run(bundle, output, video_root, *, ablate=None):
             "metrics": compare(*pair, roi_for(layouts[0])),
         }
         records.append(record)
+        (output / "records-partial.json").write_text(
+            json.dumps(records, indent=2) + "\n"
+        )
         (output / "progress.json").write_text(
             json.dumps(
                 {"completed": len(records), "total": len(jobs), "last": job["id"]}

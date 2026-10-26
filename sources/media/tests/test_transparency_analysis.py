@@ -62,3 +62,27 @@ def test_duplicate_pair_groups_preserve_ids_and_direction():
         for i, h in enumerate([["a", "b"], ["a", "b"], ["b", "a"]])
     ]
     assert unique_comparisons(records) == [["0", "1"], ["2"]]
+
+
+def test_float32_plot_roundoff_does_not_add_pixel():
+    from media.transparency_capture import roi_for
+
+    assert roi_for(
+        {
+            "plots": {
+                "scene": {
+                    "x": 0.0,
+                    "y": 192.00001525878906,
+                    "width": 1280.0,
+                    "height": 1248.0,
+                }
+            }
+        }
+    ) == [0, 192, 1280, 1440]
+
+
+def test_outside_region_denominator():
+    a = np.zeros((4, 4, 4), np.uint8)
+    r = compare(a, a, [1, 1, 3, 3])
+    assert r["scene_roi"]["pixels"] == 4
+    assert r["outside_roi"]["pixels"] == 12

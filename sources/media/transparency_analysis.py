@@ -118,8 +118,9 @@ def compare(first, second, roi=None):
                 "abs_rgba": delta[y, x].tolist(),
             }
         )
-    outside = delta.copy()
-    outside[y0:y1, x0:x1] = 0
+    outside_mask = np.ones((height, width), bool)
+    outside_mask[y0:y1, x0:x1] = False
+    outside = delta[outside_mask].reshape(-1, 1, 4)
     return {
         "full": region_stats(delta),
         "scene_roi": region_stats(delta[y0:y1, x0:x1]),
