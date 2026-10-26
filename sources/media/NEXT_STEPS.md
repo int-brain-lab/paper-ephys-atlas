@@ -1,9 +1,11 @@
 # Ephys Atlas media implementation handoff
 
 **Current status:** deterministic timelines, shared IBL components, scientific
-case preparation and preview recording/export are implemented. Final scientific,
-design and mixed-transparency/depth acceptance remain pending. Older validation
-and planning sections are retained as historical evidence.
+case preparation and preview recording/export are implemented. The user accepted
+the small WBOIT draw-order discrepancy for the current review videos after Mac
+image review on October 26, 2026. Final scientific, production design and remaining
+depth acceptance are separate. Older validation and planning sections are retained
+as historical evidence.
 
 ## Active cross-repository work
 
@@ -17,6 +19,23 @@ The follow-up implements reproducible restored-feature examples, an
 acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
+
+## User acceptance of the video draw-order discrepancy — October 26, 2026
+
+After reviewing the lossless comparison images in the local browser on the Mac,
+the user confirmed that the differences look satisfactory and accepted this small
+rendering discrepancy for the current two videos. Record it as a documented
+limitation; further precision investigation or a native fix is not required for
+these videos on the basis of this discrepancy alone.
+
+This decision covers the current fixed-order W39 review renders and the reviewed
+order-comparison evidence. The strict <=1 RGBA8 diagnostic still fails; its results
+and tolerance remain unchanged. Point-record reversal reaching delta14 remains a
+separate diagnostic caveat. Finite-precision accumulation is the leading explanation,
+not proven causality. No renderer, scientific values, native baseline or videos
+were changed by this acceptance. New material rendering changes should be evaluated
+on their own evidence. Final scientific captions/units, immutable paper snapshot,
+production presentation/delivery and publication remain separate decisions.
 
 ## Lossless WBOIT significance investigation — October 26, 2026
 
@@ -55,14 +74,14 @@ Unamplified 1:1 and nearest4× crops are separate from labelled diagnostic maps.
 Focused analysis/packet tests and the paper CPU suite pass; file:// browser smoke
 opens every case without network/errors. Full details are in `FINAL_REPORT.md`.
 
-**Outstanding user decision:** review actual features240, broadest grid sweep
-AP−1200/front and actual sweep150 in original pixels. Consider a documented small
-fixed-order limitation only if satisfactory; keep the strict gate failed while
-review is pending. If precision improvement is desired, first request a validated
-RGBA32F/R32F/intermediate-attachment experiment on these exact scenes. Escalate
-for visible missing geometry, coherent boundary changes or temporal defects; none
-is established by these still tests. Scientific and motion acceptance stay open.
-Portable repeat commands and explicit candidate restrictions are in README.
+**User decision recorded:** the user reviewed the comparison images on the Mac
+and accepted this discrepancy for the current videos; see the acceptance entry
+above. The strict numerical gate remains failed as evidence of the documented
+limitation, rather than an unresolved visual-review blocker for these exports.
+Further native precision work is optional. If requested later, start with a
+validated RGBA32F/R32F/intermediate-attachment experiment on these exact scenes.
+Scientific and motion acceptance remain separate. Portable repeat commands and
+explicit candidate restrictions are in README.
 
 ## Short native retina exports — October 26, 2026
 
