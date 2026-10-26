@@ -18,6 +18,52 @@ acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
 
+## Lossless WBOIT significance investigation — October 26, 2026
+
+The authorized investigation is complete under ignored
+`build/media/transparency-investigation-20261026/`; videos and earlier runs are
+unchanged. Native/package/main sources, dependency pins and baseline are unchanged.
+No native build, tolerance change, baseline promotion or publication occurred.
+
+- All **36 original scientific pairs rerendered at 2560×1440** still fail the
+  strict ≤1 RGBA8 gate: max RGB6, **11,015 pixels >1**, 0.008300% of compared
+  full-frame pixels (0.014078% of actual 3-D scene ROI). Alpha is identical.
+- **13 exact short-video states** use the360/300-frame plans, not540:11 strict
+  failures, max RGB**7** at features240;1,878 pixels >1, 0.003919% full frame.
+  Every A image exactly matches its original video's native RGBA hash and layout.
+  All266 new capture states have exact settled repeats; no temporal-flicker test.
+- **84 focused diagnostic pairs** isolate all singles/pairs/full3 families,
+  100%/25%/≈6.25% deterministic points, alpha/hidden controls and associated
+  point-record reversal. Zero-alpha equals hidden exactly in24 comparisons.
+  Mesh+plane contributes interior differences without points; errors are not
+  confined to dense point overlap or silhouettes. Point-record reversal reaches
+  max14 in a separate diagnostic. Reducing density/alpha is not a monotonic cure
+  and is not proposed for the scientific population.
+- Read-only source shows RGBA16F/R16F additive accumulation and log-transmittance,
+  common WBOIT routing, depth tests and disabled accumulation depth writes.
+  Finite-precision accumulation/resolve is the leading inference, not proved
+  causality. WBOIT's approximation to sorted transparency is a separate issue.
+- Consolidated rc4/integration f99b2e01 was discovered; import/212 ctypes layouts
+  pass, but its available binary lacks validated hash-linked source/build origin.
+  No candidate comparison or higher-precision result is claimed. Baseline retains
+  strict doctor/210 layout evidence and library9116d2ca/source73d0f0bc identity.
+
+`packet/REPORT.md`, `index.html`, `Preview/`, all169 exact historical/new case
+pairs, raw/cropped PNGs, static sheets, CSV/JSON, source snapshots and checksums
+form a self-contained offline Mac review packet (<200MB, identical assets shared).
+Unamplified 1:1 and nearest4× crops are separate from labelled diagnostic maps.
+Focused analysis/packet tests and the paper CPU suite pass; file:// browser smoke
+opens every case without network/errors. Full details are in `FINAL_REPORT.md`.
+
+**Outstanding user decision:** review actual features240, broadest grid sweep
+AP−1200/front and actual sweep150 in original pixels. Consider a documented small
+fixed-order limitation only if satisfactory; keep the strict gate failed while
+review is pending. If precision improvement is desired, first request a validated
+RGBA32F/R32F/intermediate-attachment experiment on these exact scenes. Escalate
+for visible missing geometry, coherent boundary changes or temporal defects; none
+is established by these still tests. Scientific and motion acceptance stay open.
+Portable repeat commands and explicit candidate restrictions are in README.
+
 ## Short native retina exports — October 26, 2026
 
 The current user-authorized follow-up supersedes the earlier 18s/720p targets.

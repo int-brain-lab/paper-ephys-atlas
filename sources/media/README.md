@@ -524,3 +524,75 @@ state and verifies every PNG, actual ramp hash and native viewport/camera receip
 PNG/frame counts, MP4 receipt/hash and ffprobe metadata are checked; full FFmpeg
 decode is a separate command above. These technical checks never imply scientific,
 editorial, normal-speed motion or strict native draw-order acceptance.
+
+## Lossless WBOIT investigation (not an acceptance override)
+
+`transparency_capture` replays all 36 scientific grid pairs at native 2560×1440
+and 13 states from the **actual** short-video plans. It requires the same bundle,
+validated prebuilt source/facade/library receipt and compatible GPU environment;
+it never builds native code. It requires exact settled repeats, original-video
+native RGBA hashes, matched native geometry and invariant scientific inputs.
+The names inherited from the old CPU cases describe points/plane order, but the
+renderer reverses **mesh, points and plane**, not just two families.
+
+Choose fresh ignored output directories; existing evidence is never overwritten:
+
+```sh
+RUN=build/media/my-new-transparency-investigation
+CONFIG=build/media/my-audited-runtime.json
+VIDEOS=build/media/retina-short-20261026/videos
+xvfb-run -a python -m sources.media.launch transparency_capture \
+  --config "$CONFIG" --video-root "$VIDEOS" --output "$RUN/baseline"
+xvfb-run -a python -m sources.media.launch transparency_capture \
+  --config "$CONFIG" --video-root "$VIDEOS" --ablate "$RUN/baseline/results.json" \
+  --output "$RUN/ablations"
+# Optional bounded follow-up of an actual captured outlier (not a new search):
+xvfb-run -a python -m sources.media.launch transparency_capture \
+  --config "$CONFIG" --video-root "$VIDEOS" --ablate "$RUN/baseline/results.json" \
+  --case-id video-features-000240 --output "$RUN/video-outlier"
+PYTHONPATH=sources "$ANALYSIS_PYTHON" -m media.transparency_packet \
+  --reports "$RUN/baseline/results.json" "$RUN/ablations/results.json" \
+    "$RUN/video-outlier/results.json" \
+  --old build/media/autonomous-20261026/native-final-verified/results.json \
+  --output "$RUN/packet"
+```
+
+`ANALYSIS_PYTHON` is any existing compatible Python with NumPy/Pillow. The packet
+builder creates all quantitative/image evidence and an offline `index.html`.
+Add the investigation's authored `REPORT.md` and `SOURCE_AUDIT.md` alongside it
+before delivery (the viewer links to those documents). Run its `validate()` after
+adding documents to refresh `SHA256SUMS`; validate HTML document links too.
+No server, network access, browser canvas readback or image fetch API is needed.
+Identical PNG bytes are shared by relative path; all exact A/B cases are retained.
+Ordinary cases have optional location boxes; diagnostic cases use heatmaps/top
+coordinates instead. Crops retain original RGB and offer nearest-neighbour4×;
+raw absolute RGB deltas, labelled heatmaps and ×32 views are separate diagnostics.
+Alpha metrics, raw channel histograms, whole-ROI and changed-pixel statistics,
+8-connected components, strict failures and both severity/area ranks are retained.
+Earlier640 evidence has no recorded native ROI: its ROI fallback is explicitly
+full-frame, not a reconstructed or resolution-controlled comparison.
+
+Ablations use all three singles, all three pairs and all-three, with deterministic
+100%/25%/≈6.25% point rows. They never change source arrays or export videos.
+Subsets, quarter-alpha, zero/hidden and reversed-point-record controls are
+**nonproduction diagnostics**, not proposals to remove scientific channels.
+`select_ablations()` picks a max-delta grid tie, broadest grid case and broadest
+video case; `--case-id` can add a bounded actual max-delta follow-up. No candidate
+can be claimed without independently validating its source/library/facade receipt.
+This tooling reports failures; it never changes the ≤1 RGBA8 gate.
+
+Focused CPU checks (existing environments; no native build required):
+
+```sh
+PYTHONPATH=.:sources:"$IBL_DATOVIZ_ROOT":"$ANATOMY_ROOT/src" \
+  .venv/bin/python -m pytest -q sources/media/tests tests
+.venv/bin/ruff check sources/media
+.venv/bin/ruff format --check sources/media
+git diff --check
+```
+
+The completed October26 investigation is under ignored
+`build/media/transparency-investigation-20261026/`. Transfer `packet.tar.gz`;
+extract and open `packet/index.html` in Safari/Chrome, or use `packet/Preview/`
+PNG sheets/crops in Preview. `REPORT.md` contains the user decision, not a renderer
+fix, threshold relaxation, baseline promotion, temporal proof or manual acceptance.
