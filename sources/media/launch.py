@@ -87,6 +87,7 @@ def main(argv=None):
             "recording",
             "native_acceptance",
             "presentation_check",
+            "transparency_capture",
         ),
     )
     parser.add_argument("--config", type=Path, default=Path("build/media/runtime.json"))
