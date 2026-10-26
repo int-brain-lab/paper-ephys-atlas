@@ -208,6 +208,12 @@ def main(argv=None):
     parser.add_argument("--frame-count", type=int, default=540)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
+    from .renderer import RENDER_PROFILES
+
+    parser.add_argument(
+        "--render-profile", choices=RENDER_PROFILES, default="legacy-preview"
+    )
+    parser.add_argument("--reverse-order", action="store_true")
     parser.add_argument("--capture-preview", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -224,7 +230,13 @@ def main(argv=None):
         if args.capture_preview:
             from .renderer import MediaRenderer
 
-            renderer = MediaRenderer(controller, args.width, args.height)
+            renderer = MediaRenderer(
+                controller,
+                args.width,
+                args.height,
+                render_profile=args.render_profile,
+                reverse_order=args.reverse_order,
+            )
             capture = capture_preview(renderer, timeline, plan, args.output)
             (args.output / "capture.json").write_text(
                 json.dumps(capture, indent=2) + "\n"

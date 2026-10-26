@@ -14,6 +14,8 @@ import numpy as np
 
 
 FEATURES = ("rms_lf", "rms_ap", "spike_amplitude")
+RENDER_PROFILES = ("legacy-preview", "shared-wboit", "plane-depth-cutout")
+
 UV = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
 
 
@@ -51,7 +53,19 @@ def scale_labels(frame):
 
 
 class MediaRenderer:
-    def __init__(self, controller, width=1280, height=720):
+    def __init__(
+        self,
+        controller,
+        width=1280,
+        height=720,
+        *,
+        render_profile="legacy-preview",
+        reverse_order=False,
+    ):
+        if render_profile not in RENDER_PROFILES:
+            raise ValueError("unknown render profile")
+        self.render_profile = render_profile
+        self.reverse_order = bool(reverse_order)
         self.controller = controller
         self.width, self.height = int(width), int(height)
         if min(self.width, self.height) <= 0:
@@ -96,7 +110,8 @@ class MediaRenderer:
 
     def _data(self, visual, key, value):
         # Own arrays for the scene lifetime even when the facade copies uploads.
-        value = np.ascontiguousarray(value)
+        value = np.array(value, order="C", copy=True)
+        value.setflags(write=False)
         self._arrays[(id(visual), key)] = value
         self._check(self.dvz.dvz_visual_set_data(visual, key, value), key)
 
@@ -118,16 +133,18 @@ class MediaRenderer:
     def _image(self, panel, positions, pixels, *, spatial):
         from ibl_datoviz import SampledPlane, SampledPlaneVisual
 
-        # XYZ placement does not confer depth behavior on the image family.
-        # Explicit overlay is a preview policy until the 3D plane profile lands.
+        # Physical placement is explicit, never an overlay fallback. The 2-D
+        # companion panel remains an image overlay in every profile.
+        physical = spatial and self.render_profile != "legacy-preview"
+        alpha = "mask" if self.render_profile == "plane-depth-cutout" else "wboit"
         layer = SampledPlaneVisual(
             self.dvz,
             self.scene,
             panel,
             SampledPlane.from_arrays(positions, pixels),
             transform=self.mesh.normalize_points if spatial else None,
-            alpha_mode="blended",
-            depth_policy="overlay",
+            alpha_mode=alpha if physical else "blended",
+            depth_policy="physical" if physical else "overlay",
         )
         self._components.append(layer)
         return layer
@@ -211,29 +228,44 @@ class MediaRenderer:
             "mesh transparency",
         )
         self._check(dvz.dvz_visual_set_depth_test(self.brain, True), "mesh depth")
-        self._add(self.left, self.brain)
+        if not self.reverse_order:
+            self._add(self.left, self.brain)
         frame = self.controller.frame()
-        self.point_layer = PointCollectionVisual(
-            dvz,
-            self.scene,
-            self.left,
-            PointCollection.from_arrays(
-                self.controller.data.positions_um,
-                frame.channel_colors,
-                sizes_px=self.controller.state.point_size_px,
-            ),
-            transform=self.mesh.normalize_points,
-            alpha_mode="blended",
-            depth_test=True,
-        )
-        self._components.append(self.point_layer)
-        self.points = self.point_layer.visual
-        self.plane_layer = self._image(
-            self.left,
-            frame.plane_corners_um,
-            with_opacity(frame.slice_rgba, self.controller.state.plane_opacity),
-            spatial=True,
-        )
+
+        def make_points():
+            self.point_layer = PointCollectionVisual(
+                dvz,
+                self.scene,
+                self.left,
+                PointCollection.from_arrays(
+                    self.controller.data.positions_um,
+                    frame.channel_colors,
+                    sizes_px=self.controller.state.point_size_px,
+                ),
+                transform=self.mesh.normalize_points,
+                alpha_mode="blended"
+                if self.render_profile == "legacy-preview"
+                else "wboit",
+                depth_test=True,
+            )
+            self._components.append(self.point_layer)
+            self.points = self.point_layer.visual
+
+        def make_plane():
+            self.plane_layer = self._image(
+                self.left,
+                frame.plane_corners_um,
+                with_opacity(frame.slice_rgba, self.controller.state.plane_opacity),
+                spatial=True,
+            )
+
+        if self.reverse_order:
+            make_plane()
+            make_points()
+            self._add(self.left, self.brain)
+        else:
+            make_points()
+            make_plane()
         if sweep:
             positions = slice_quad(frame.plane_corners_um)
             self._fit_slice(positions)
@@ -241,10 +273,16 @@ class MediaRenderer:
                 self.right, positions, frame.slice_rgba, spatial=False
             )
         self._component_receipt = {
+            "profile": self.render_profile,
+            "reverse_order": self.reverse_order,
             "brain": {"alpha_mode": "wboit"},
-            "points": asdict(self.point_layer.capabilities) | {"alpha_mode": "blended"},
+            "points": asdict(self.point_layer.capabilities)
+            | {"alpha_mode": self.point_layer.alpha_mode},
             "plane": asdict(self.plane_layer.capabilities)
-            | {"depth_policy": "overlay"},
+            | {
+                "depth_policy": self.plane_layer.depth_policy,
+                "alpha_mode": self.plane_layer.alpha_mode,
+            },
         }
         self._make_scale(frame)
         self.update()

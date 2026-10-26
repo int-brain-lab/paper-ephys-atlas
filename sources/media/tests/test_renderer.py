@@ -188,3 +188,51 @@ def test_release_invalidates_style_caches_before_another_scene():
     assert renderer._last_point_size is None
     assert renderer._last_brain_opacity is None
     assert renderer._last_plane_opacity is None
+
+
+@pytest.mark.parametrize(
+    "profile,spatial,alpha,depth",
+    [
+        ("legacy-preview", True, "blended", "overlay"),
+        ("shared-wboit", True, "wboit", "physical"),
+        ("plane-depth-cutout", True, "mask", "physical"),
+        ("shared-wboit", False, "blended", "overlay"),
+    ],
+)
+def test_explicit_plane_profiles_do_not_fall_back(
+    monkeypatch, profile, spatial, alpha, depth
+):
+    options = []
+
+    def visual(*args, **kwargs):
+        options.append(kwargs)
+        return object()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "ibl_datoviz",
+        SimpleNamespace(
+            SampledPlane=SimpleNamespace(from_arrays=lambda *args: args),
+            SampledPlaneVisual=visual,
+        ),
+    )
+    renderer = MediaRenderer(None, render_profile=profile)
+    renderer.dvz = object()
+    renderer.mesh = SimpleNamespace(normalize_points=lambda a: a)
+    renderer._image("panel", np.zeros((4, 3)), np.zeros((2, 2, 4)), spatial=spatial)
+    assert options[0]["alpha_mode"] == alpha
+    assert options[0]["depth_policy"] == depth
+    assert len(renderer._components) == 1
+
+
+def test_upload_owns_immutable_storage_and_rejects_unknown_profile():
+    with pytest.raises(ValueError, match="profile"):
+        MediaRenderer(None, render_profile="auto-fallback")
+    renderer = MediaRenderer(None)
+    renderer.dvz = SimpleNamespace(dvz_visual_set_data=lambda *args: 0)
+    source = np.arange(12).reshape(4, 3)
+    renderer._data("visual", "position", source)
+    saved = renderer._arrays[(id("visual"), "position")]
+    source[:] = -1
+    assert saved.flags.owndata and not saved.flags.writeable
+    assert saved[0, 0] == 0
