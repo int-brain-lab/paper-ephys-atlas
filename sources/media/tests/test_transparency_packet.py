@@ -111,3 +111,12 @@ def test_compaction_shares_only_byte_identical_images(tmp_path):
     assert r["assets"]["A"] == r["assets"]["B"] == r["assets"]["locations"]
     assert not r["overlay_available"]
     assert np.array_equal(np.array(Image.open(tmp_path / r["assets"]["A"])), a)
+
+
+def test_duplicate_case_ids_are_not_silently_overwritten(tmp_path):
+    import pytest
+
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"context": {}, "records": [{"id": "same"}]}))
+    with pytest.raises(ValueError, match="duplicate case ID"):
+        build([report, report], tmp_path / "packet")

@@ -256,6 +256,8 @@ def build(reports, output, old=None):
         report = json.loads(path.read_text())
         receipts.append(report["context"])
         for record in report["records"]:
+            if record["id"] in roots:
+                raise ValueError("duplicate case ID across capture reports")
             records.append(record)
             roots[record["id"]] = path.parent
     if old:
