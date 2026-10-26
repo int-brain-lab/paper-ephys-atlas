@@ -14,6 +14,8 @@ import numpy as np
 
 
 FEATURES = ("rms_lf", "rms_ap", "spike_amplitude")
+TITLE_HEIGHT_720 = 96
+
 RENDER_PROFILES = ("legacy-preview", "shared-wboit", "plane-depth-cutout")
 
 UV = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
@@ -50,6 +52,40 @@ def scale_labels(frame):
     )
     labels = [f"{value * factor:.1f}" for value in values]
     return values, labels, f"{frame.label} ({unit})"
+
+
+def fixed_scale_layout(ranges):
+    """One label lane/reserve for every feature, including signed µV labels.
+
+    Native attached colorbars treat reserve_px as a minimum, not a fixed width.
+    Its conservative text estimator uses 0.6 * 12px * UTF-8 byte count. Padding
+    keeps the native title lane fixed too; no values or units are changed.
+    """
+    width = max(
+        len(f"{value * (1e6 if feature == 'spike_amplitude' else 1):.1f}")
+        for feature in FEATURES
+        for value in np.linspace(*ranges[feature], 5)
+    )
+    # Gap + ramp + tick + label gap + worst label + title gap/size + slack.
+    return width, max(160, math.ceil(12 + 20 + 6 + 6 + 7.2 * width + 8 + 16 + 16))
+
+
+def validate_layouts(layouts):
+    """Fail on actual plot/frustum movement, not merely label-width changes."""
+    first = layouts[0]
+    for layout in layouts:
+        for key in (
+            "plots",
+            "model_matrix",
+            "projection_matrix",
+            "colorbar_reserve_px",
+        ):
+            if layout[key] != first[key]:
+                raise ValueError(f"native presentation layout changed: {key}")
+        for rect in layout["plots"].values():
+            if min(rect["width"], rect["height"]) <= 0:
+                raise ValueError("empty native plot")
+    return first["plots"]
 
 
 class MediaRenderer:
@@ -122,7 +158,13 @@ class MediaRenderer:
     def _panel(self, figure, x, width):
         dvz = self.dvz
         desc = dvz.dvz_panel_desc()
-        desc.x, desc.y, desc.width, desc.height = x, 0, width, 1
+        header = round(self.height * TITLE_HEIGHT_720 / 720)
+        desc.x, desc.y, desc.width, desc.height = (
+            x,
+            header / self.height,
+            width,
+            (self.height - header) / self.height,
+        )
         panel = self._required(dvz.dvz_panel(figure, ctypes.byref(desc)), "panel")
         self._check(
             dvz.dvz_panel_set_background_color(panel, dvz.DvzColor(255, 255, 255, 255)),
@@ -309,7 +351,8 @@ class MediaRenderer:
         desc = dvz.dvz_colorbar_desc()
         desc.anchor = dvz.DVZ_SCENE_ANCHOR_PANEL_RIGHT
         desc.orientation = dvz.DVZ_COLORBAR_ORIENTATION_VERTICAL
-        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = 100, 20, 12
+        self._label_width, reserve = fixed_scale_layout(self.controller.data.ranges)
+        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = reserve, 20, 12
         self.colorbar = self._required(
             dvz.dvz_colorbar(self.right or self.left, self.scale, ctypes.byref(desc)),
             "colorbar",
@@ -361,7 +404,7 @@ class MediaRenderer:
             values, labels, title = scale_labels(frame)
             self._tick_values = (ctypes.c_double * len(values))(*values)
             self._tick_labels = (ctypes.c_char_p * len(labels))(
-                *(label.encode() for label in labels)
+                *(label.ljust(self._label_width).encode() for label in labels)
             )
             ticks = dvz.dvz_colorbar_ticks()
             ticks.count, ticks.values, ticks.labels = (
@@ -501,6 +544,31 @@ class MediaRenderer:
                 yield index, rgba
         finally:
             self._release_resources()
+
+    def layout_receipt(self):
+        """Read actual resolved native plot rectangles and 3-D framing after render."""
+        dvz = self.dvz
+        panels = {}
+        for name, panel in (("scene", self.left), ("prediction", self.right)):
+            if not panel:
+                continue
+            rect = dvz.DvzRect()
+            if not dvz.dvz_panel_plot_rect_px(panel, ctypes.byref(rect)):
+                raise RuntimeError("native plot rectangle unavailable")
+            panels[name] = {
+                key: float(getattr(rect, key)) for key in ("x", "y", "width", "height")
+            }
+        state = dvz.DvzPanelView3DState()
+        state.struct_size = ctypes.sizeof(state)
+        if not dvz.dvz_panel_view3d_state(self.left, ctypes.byref(state)):
+            raise RuntimeError("native camera state unavailable")
+        return {
+            "plots": panels,
+            "model_matrix": np.array(state.model_matrix).tolist(),
+            "view_matrix": np.array(state.view_matrix).tolist(),
+            "projection_matrix": np.array(state.projection_matrix).tolist(),
+            "colorbar_reserve_px": float(self.colorbar_desc.reserve_px),
+        }
 
     def component_capabilities(self):
         """Report current preview limits explicitly in recording receipts."""

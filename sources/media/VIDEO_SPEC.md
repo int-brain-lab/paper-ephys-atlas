@@ -141,3 +141,20 @@ sampled plane and deterministic capture. Independent 3D region highlights,
 hemisphere cutaways, insertion trajectories, direct item picking, volume
 rendering and notebook integration are optional additions. They are not
 prerequisites for either storyboard above.
+
+## Approved presentation follow-up — October 26 2026
+
+Keep a fixed 96 px header at 720p, with a fixed-position **30 px bold** feature
+name: LF RMS, AP RMS or Spike amplitude. Sweep uses LF RMS as the main title,
+Measured channels / Predicted LF RMS as panel labels, and a separate AP readout.
+Scientific notes are smaller. Titles change directly, without layout animation.
+The header is reserved in native panel geometry, not painted over anatomy.
+
+Size one native colorbar gutter for the worst tick labels/units across all three
+features (minimum 160 px). Native `reserve_px` is a lower bound: content-aware
+margins can exceed it. A shared padded tick-label lane also fixes the rotated
+colorbar title position. Keep the actual plot rectangle, projection/framing and
+colorbar ramp constant at feature changes; retain the intended orbit, sweep,
+scientific ranges, units, palette and rendering profile. No cropping/rescaling of
+native captures is used. This presentation approval does not waive the strict
+real-workload draw-order failure or final motion/scientific review.

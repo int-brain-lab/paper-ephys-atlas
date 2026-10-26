@@ -439,3 +439,33 @@ signoff or normal-speed motion acceptance. Review both encoded MP4s manually;
 confirm camera, framing, opacity, orbit/loop, snapped sweep, caption wording,
 amplitude units and the final immutable snapshot before publication. Outputs
 stay under ignored `build/`; no canonical asset or ibl-media publication occurs.
+
+### Fixed-layout presentation check
+
+The native panels now reserve a 96 px header at 720p, with 30 px bold titles in
+recorded frames. Pillow must be able to resolve `DejaVuSans.ttf` and
+`DejaVuSans-Bold.ttf` (install the DejaVu Sans system fonts if missing); no silent
+small/default-font substitution is made. Interactive panels reserve the same
+header and use the same fixed native gutter; the existing interactive GUI still
+shows the feature/AP. Native colorbar ticks, exact LUT, domains and unit titles
+remain native in both paths. The gutter is sized once from every feature's ticks,
+with a minimum 160 px reserve and fixed label lane, because native reserve is a
+content-aware minimum rather than an exact width.
+
+Before a full recording, run the bounded real-bundle presentation diagnostic at
+full 1280×720 resolution (using the same audited runtime and Vulkan environment):
+
+```sh
+xvfb-run -a python -m sources.media.launch presentation_check \
+  --config "$RUN/runtime-candidate.json" --output "$RUN/diagnostic"
+```
+
+This captures actual full-timeline boundaries, compares native resolved plot
+rectangles and projection matrices, verifies pixel-exact colorbar ramps and
+repeated captures, and checks fixed-camera envelope pixels across all three
+features with colored families hidden **only in labelled diagnostics**. Full
+recordings record native rectangles/matrices on every frame and reject layout
+changes. `review_packet` revalidates that evidence; older captures without layout
+receipts are explicitly labelled as such. Do not rerun the broad transparency or
+package suite solely for a presentation change; preserve its separate strict
+real-workload draw-order failure and outstanding scientific/manual gates.

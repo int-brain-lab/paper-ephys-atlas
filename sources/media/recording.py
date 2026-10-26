@@ -117,6 +117,7 @@ def capture_preview(renderer, timeline, plan, output):
     from PIL import Image
 
     from .captions import annotate_frame
+    from .renderer import validate_layouts
 
     directory = Path(output)
     frames_dir = directory / "frames"
@@ -151,6 +152,13 @@ def capture_preview(renderer, timeline, plan, output):
             actual = describe_frame(renderer.controller, timeline, index)
             if actual != plan["frames"][index]:
                 raise RuntimeError(f"scientific state changed at frame {index}")
+            layout = (
+                renderer.layout_receipt()
+                if hasattr(renderer, "layout_receipt")
+                else None
+            )
+            if layout is not None:
+                validate_layouts([records[0]["layout"] if records else layout, layout])
             path = frames_dir / f"{index:06d}.png"
             native_hash = array_hash(rgba)
             rgba = annotate_frame(
@@ -163,6 +171,7 @@ def capture_preview(renderer, timeline, plan, output):
                     "path": f"frames/{path.name}",
                     "sha256": sha256(path),
                     "native_rgba_sha256": native_hash,
+                    "layout": layout,
                 }
             )
     finally:

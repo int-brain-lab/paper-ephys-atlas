@@ -132,7 +132,9 @@ def test_panel_rectangles_use_normalized_figure_coordinates():
     )
     renderer._panel("figure", 0, 0.5)
     renderer._panel("figure", 0.5, 0.5)
-    assert rectangles == [(0, 0, 0.5, 1), (0.5, 0, 0.5, 1)]
+    np.testing.assert_allclose(
+        rectangles, [(0, 96 / 720, 0.5, 624 / 720), (0.5, 96 / 720, 0.5, 624 / 720)]
+    )
 
 
 def test_native_slice_fitting_preserves_aspect_after_plot_resize():
@@ -236,3 +238,19 @@ def test_upload_owns_immutable_storage_and_rejects_unknown_profile():
     source[:] = -1
     assert saved.flags.owndata and not saved.flags.writeable
     assert saved[0, 0] == 0
+
+
+def test_worst_feature_scale_lane_is_sized_once(data):
+    from sources.media.renderer import fixed_scale_layout
+    from sources.media.controller import DemoController, DemoState
+
+    width, reserve = fixed_scale_layout(data.ranges)
+    for feature in FEATURES_FOR_TEST:
+        frame = DemoController(data, DemoState(feature=feature)).frame()
+        _, labels, _ = scale_labels(frame)
+        assert all(len(label) <= width for label in labels)
+        assert 12 + 20 + 6 + 6 + 7.2 * width + 8 + 16 < reserve
+        assert len({len(label.ljust(width)) for label in labels}) == 1
+
+
+FEATURES_FOR_TEST = ("rms_lf", "rms_ap", "spike_amplitude")

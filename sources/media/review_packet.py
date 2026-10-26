@@ -13,6 +13,7 @@ from .controller import DemoController, DemoState
 from .data import load_bundle, sha256
 from .export import _capture, _probe
 from .recording import apply_frame
+from .renderer import validate_layouts
 from .timeline import VideoTimeline
 
 INDICES = {
@@ -89,6 +90,15 @@ def make_packet(bundle, features, sweep, output):
         manifest, capture_hash, paths = _capture(directory)
         plan = json.loads((directory / "plan.json").read_text())
         frames = validate_plan(plan, data, bundle, mode)
+        layouts = [f.get("layout") for f in manifest["frames"]]
+        if any(layout is not None for layout in layouts):
+            if any(layout is None for layout in layouts):
+                raise ValueError("incomplete native layout evidence")
+            validate_layouts(layouts)
+            if mode == "sweep" and any(
+                layout["view_matrix"] != layouts[0]["view_matrix"] for layout in layouts
+            ):
+                raise ValueError("sweep native camera moved")
         video = directory.with_suffix(".mp4")
         receipt_path = video.with_suffix(".mp4.json")
         receipt = json.loads(receipt_path.read_text())
@@ -139,6 +149,9 @@ def make_packet(bundle, features, sweep, output):
                 for feature in {f["feature"] for f in frames}
             },
             "still_indices": selections,
+            "native_layout": "all frames: identical plot rectangles, model/projection matrices and gutter"
+            if manifest["frames"][0].get("layout")
+            else "not recorded by historical capture",
         }
     result = {
         "status": "passed-technical-export-checks",
