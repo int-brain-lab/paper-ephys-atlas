@@ -18,6 +18,53 @@ acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
 gates. Video presentation and final scientific review remain deferred.
 
+## Fixed-layout presentation follow-up — October 26 2026
+
+The user-requested presentation fix is implemented and both complete videos were
+regenerated under ignored `build/media/presentation-20261026/`. The entire
+`autonomous-20261026/` original run was hash-verified unchanged for comparison.
+No package/native code, dependency pins, shared environment or main branch changed.
+
+- Native attached colorbar reserves are **minimums**, not fixed widths. The renderer
+  now sizes one worst-case gutter across all three features (160 px for W39),
+  with a shared padded tick-label lane that also fixes native colorbar title
+  positioning. Exact native LUT, values, signed µV labels, ticks and units remain.
+- Native panels reserve a fixed 96 px title area at 720p. Capture uses a fixed
+  30 px bold LF RMS / AP RMS / Spike amplitude title, smaller scientific notes
+  and separate AP readout. Sweep uses LF RMS with Measured channels and Predicted
+  LF RMS panel labels. Changes are direct cuts, without layout animation.
+- `presentation_check.py` captures full-resolution timeline boundaries, requires
+  settled repeats and pixel-exact colorbar ramps, and isolates fixed-camera
+  envelope pixels across all features. Native plot rectangles, model/projection
+  matrices and the gutter are checked on **every** full recording frame and
+  revalidated by `review_packet`; sweep native view matrices also stay constant.
+  The intended feature orbit is preserved, not frozen. No capture crop or scale
+  workaround is used; native interactive layout shares the fixed reservations.
+
+Evidence: `diagnostic-verified/results.json`, `full-layout-results.json`,
+`packet/results.json`, `STATUS.md` and `FINAL_REPORT.md` in that run directory.
+Both MP4s are `videos/{features,sweep}.mp4`; contact sheets and review checklist
+are `packet/{features,sweep}-contact-sheet.png` and `packet/MANUAL_REVIEW.md`.
+Both remain 1280×720, 30 fps, 540 frames / 18 seconds, H.264/YUV420P, BT.709 limited.
+All 1,080 scientific states/provenance match the originals exactly. All PNG and
+MP4 hashes, states, metadata and full decode checks pass. The native ramp is
+pixel-exact across all 1,080 frames. Visible content stays inside the plot borders
+throughout (closest feature margin 5 px); full-size stills/contact sheets were
+inspected for title hierarchy, framing and legibility, not accepted motion.
+
+Validation: **113 paper CPU tests passed, zero skips**, Ruff lint/format and
+whitespace passed; both paper apps pass three-frame native startup. The original
+audited prebuilt source/library/facade pairing is reused without modifications;
+new captures verify identical native-library and dependency Python bytes to the
+originals. The broad 72-case transparency/package suites were intentionally not
+rerun for this presentation-only change.
+
+**Not production accepted:** carry forward all 36 strict real-workload WBOIT
+order failures, max RGBA8 channel delta 6, from the unchanged original native
+report. No tolerance was relaxed. Normal-speed encoded motion, scientific
+captions/units, physical-plane appearance and final immutable snapshot still need
+user review. No canonical asset replacement or media publication was performed.
+
 ## Fresh autonomous review packet — October 26 2026
 
 Paper-only migration and review exports are complete on `feature/datoviz-media`.
