@@ -1,6 +1,5 @@
 from one.api import ONE
 from pathlib import Path
-import pickle
 from dataclasses import dataclass
 import torch
 import numpy as np
@@ -28,8 +27,11 @@ from ephysatlas.spatial_encoder.utils import (
 )
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from ephys_atlas.paths import RESULTS_DIR
+
 from _release import (
     CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
     VINTAGE,
     channel_release,
     check_features,
@@ -40,13 +42,16 @@ from _release import (
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
-# Held-out test insertion that passes the QC, with Cosmos accuracy and channel distance close to the
-# held-out medians (0.89 and 179 um vs 0.84 and 190 um, ibleatools runner), chosen among those for
-# clear RMS LF and AP profiles; it crosses the midbrain, thalamus, hippocampal formation and isocortex.
-TARGET_PID = "6bd246d2-b2c2-4a88-ac44-1a3e0facbaee"
-# Cache of the example alignment and the held-out metrics (re-plotting without re-aligning); delete
-# the file to recompute.
-CACHE_PATH = FIGURES_DIR / "figure5_auto_alignment_cache.pkl"
+# Figure 6 is drawn from the held-out alignments of the ibleatools runner
+# (scripts/run_alignment_heldout.py, method "histology"), the same results as Figures 7, S6 and S7,
+# so that every alignment number of the paper comes from one implementation and one metric.
+ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
+# Example of panels a-b: None picks it with choose_example (a held-out insertion that passes the QC,
+# with Cosmos accuracy and mean channel distance near the held-out medians, and among those the one
+# whose recorded RMS LF and AP correlate best with the predictions at the aligned positions).
+TARGET_PID = None
+EXAMPLE_COSMOS_TOL = 0.08  # |Cosmos accuracy - median| below this
+EXAMPLE_DISTANCE_TOL = 0.3  # |distance - median| / median below this
 # Panel c: probes whose mean channel error exceeds this are not drawn (the median includes them).
 PANEL_C_DISTANCE_MAX_UM = 1000.0
 
@@ -2205,7 +2210,7 @@ def resolve_alignment_release(
     Returns the release artifacts needed to reconstruct the exact preprocessing,
     data split, context PCA volumes, interpolation model, and confidence model.
     """
-    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=device)
+    release = channel_release(cfg.hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
     if release.conf_model is None:
         raise FileNotFoundError(f"{release.dir} publishes no confidence model")
@@ -2283,175 +2288,91 @@ def build_neighbor_handles(train_loader) -> dict:
         "nn_bank": collate.nn,
     }
 
+def debug_from_runner(pid: str, alignment_dir: Path, human_xyz: np.ndarray) -> dict:
+    """Panels a-b inputs from a saved ibleatools alignment (``AlignmentResult`` of the runner):
+    the trace, the features predicted along it (standardized), the recorded features and the
+    channels' P(well aligned) placed at their aligned trace samples, the cost matrix and path."""
+    r = np.load(Path(alignment_dir) / "results" / "histology" / f"{pid}.npz", allow_pickle=True)
+    trace = np.asarray(r["trace_xyz"], dtype=float)
+    j = np.asarray(r["diag_channel_to_trace"], dtype=int)
+    ok = np.asarray(r["valid"], dtype=bool) & (j >= 0) & (j < len(trace))
+    recorded = np.asarray(r["recorded"], dtype=float)
+    on_trace = np.full((len(trace), recorded.shape[1]), np.nan)
+    on_trace[j[ok]] = recorded[ok]
+    probs = np.full((len(trace), 2), np.nan)
+    probs[j[ok], 0] = np.asarray(r["p_good"], dtype=float)[ok]
+    probs[j[ok], 1] = 1.0 - probs[j[ok], 0]
+    out = dict(
+        xyz_samples_ext=trace,
+        recorded_on_trace_raw=on_trace,
+        mu_std_trace=np.asarray(r["diag_predicted_trace_std"], dtype=float),
+        cost_matrix=np.asarray(r["cost_matrix"], dtype=float),
+        path=np.asarray(r["path"], dtype=int),
+        cls_probs_trace=probs,
+        j_map_all_i=j,
+        est_xyz=np.asarray(r["channel_xyz"], dtype=float),
+    )
+    return dict(pid=str(pid), recorded_full=recorded, xyz_histology=np.asarray(human_xyz), alignment_out=out)
+
+
+def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) -> str:
+    """The held-out insertion of panels a-b (see TARGET_PID)."""
+    med_c, med_d = metrics["cosmos_acc"].median(), metrics["mean_distance_um"].median()
+    near = metrics[
+        ~metrics["pid"].astype(str).isin(excluded)
+        & (metrics["cosmos_acc"] - med_c).abs().lt(EXAMPLE_COSMOS_TOL)
+        & ((metrics["mean_distance_um"] - med_d).abs() / med_d).lt(EXAMPLE_DISTANCE_TOL)
+    ]
+    best, best_r = None, -np.inf
+    for pid in near["pid"].astype(str):
+        r = np.load(Path(alignment_dir) / "results" / "histology" / f"{pid}.npz", allow_pickle=True)
+        names = [str(f) for f in r["feature_names"]]
+        ok = np.asarray(r["valid"], dtype=bool)
+        rs = []
+        for f in ("rms_lf", "rms_ap"):
+            a, b = r["recorded_std"][ok, names.index(f)], r["predicted_std"][ok, names.index(f)]
+            g = np.isfinite(a) & np.isfinite(b)
+            rs.append(np.corrcoef(a[g], b[g])[0, 1])
+        if np.mean(rs) > best_r:
+            best, best_r = pid, float(np.mean(rs))
+    print(f"[Figure 6] example {best}: mean correlation of RMS LF and AP {best_r:.2f} "
+          f"({len(near)} candidates near the medians)")
+    return best
+
+
 def main():
-    cfg = RunConfig()
+    from types import SimpleNamespace
 
-    torch.manual_seed(cfg.seed)
-    np.random.seed(cfg.seed)
+    from ephysatlas.alignment.data import load_probe
+    from ephysatlas.alignment.models import ChannelModel
+    from ephysatlas.fixtures import pid_qc_filter
 
-    device = cfg.device
-    print(f"Using device: {device}")
-
-    # ==============================================================
-    # Resolve the exact released model from the Hugging Face Hub, tag
-    # revision=<vintage>. The release determines the data identifiers,
-    # PCA context, preprocessing statistics, split, and architecture.
-    # ==============================================================
-    release = resolve_alignment_release(
-        cfg=cfg,
-        device=device,
-    )
-
-    # Context PCA volumes are loaded from the release itself.
-    ctx_cfg = AtlasPCAConfig(
-        n_cell_pcs=cfg.n_cell_pcs,
-        n_gene_pcs=cfg.n_gene_pcs,
-    )
-    ctx_manager = ContextAtlasManager(
-        ctx_cfg,
-        regenerate_context=False,
-        output_dir=release["context_dir"],
-    )
-
-    # Use the data identifiers saved with the released model.
-    pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
-        project=cfg.project,
-        agg=cfg.agg,
-        VINTAGE=cfg.vintage,
-        path_data=cfg.data_dir,
-    )
-    pid_names = [str(x) for x in pid_names]
-
-    # Rebuild loaders using the frozen release split and preprocessing stats.
-    (
-        train_loader,
-        conf_train_loader,
-        val_loader,
-        test_loader,
-        e_mean,
-        e_std,
-        ctx_mean,
-        ctx_std,
-        split_info,
-        preprocessing_stats_out,
-    ) = build_channels_plus_emptyvoxels_with_neighbors(
-        ctx_manager,
-        ephys,
-        probe_positions,
-        RADIUS_UM=cfg.radius_um,
-        M_MAX=cfg.m_max,
-        pid_names=pid_names,
-        batch_size_train=cfg.batch_size_train,
-        batch_size_eval=cfg.batch_size_eval,
-        seed=cfg.seed,
-        split_manifest=release["split_manifest"],
-        preprocessing_stats=release["preprocessing_stats"],
-        return_preprocessing_stats=True,
-    )
-
-    # Build directly from architecture metadata stored in the released
-    # checkpoints; no hard-coded architecture assumptions are needed here.
-    base_model, conf_model = construct_released_models(
-        release=release,
-        device=device,
-    )
-
-    # Sanity checks against the reconstructed data pipeline.
-    if int(base_model.e_mean.numel()) != int(e_mean.numel()):
-        raise RuntimeError(
-            "Released model/data feature dimension mismatch: "
-            f"model={base_model.e_mean.numel()}, data={e_mean.numel()}."
-        )
-    if list(release["features"]) != list(FEATURE_LIST):
-        raise RuntimeError("Released feature order does not match FEATURE_LIST.")
-
-    handles = build_neighbor_handles(train_loader)
-    brain_atlas = AllenAtlas()
-
-    cached = None
-    if CACHE_PATH.exists():
-        with open(CACHE_PATH, "rb") as f:
-            cached = pickle.load(f)
-        if cached.get("pid") != TARGET_PID:
-            cached = None
-
-    if cached is not None:
-        print(f"[Figure 5] example alignment and held-out metrics from {CACHE_PATH}")
-        debug, metrics = cached["debug"], cached["metrics"]
-    else:
-        debug = prepare_auto_alignment_debug_for_pid(
-            pid=TARGET_PID,
-            pid_names=pid_names,
-            ephys=ephys,
-            probe_positions=probe_positions,
-            model=base_model,
-            ctx_manager=ctx_manager,
-            handles=handles,
-            optimization_features=np.arange(len(release["features"])),
-            radius_um=cfg.radius_um,
-            m_max=cfg.m_max,
-            device=device,
-            brain_atlas=brain_atlas,
-            conf_model=conf_model,
-        )
-
-        # --------------------------------------------------------------
-        # Panels a/b use TARGET_PID as the example alignment.
-        # Panel c is evaluated on EVERY held-out test PID stored in the
-        # versioned split manifest that came with the Hugging Face release.
-        # --------------------------------------------------------------
-        test_pids = _extract_test_pids_from_split_manifest(
-            release["split_manifest"],
-            all_pid_names=pid_names,
-        )
-        print(
-            f"[Figure 5] released held-out test set contains "
-            f"{len(test_pids)} PIDs."
-        )
-
-        metrics = evaluate_heldout_test_set_alignments(
-            test_pids=test_pids,
-            pid_names=pid_names,
-            ephys=ephys,
-            probe_positions=probe_positions,
-            model=base_model,
-            ctx_manager=ctx_manager,
-            handles=handles,
-            optimization_features=np.arange(len(release["features"])),
-            radius_um=cfg.radius_um,
-            m_max=cfg.m_max,
-            device=device,
-            brain_atlas=brain_atlas,
-            conf_model=conf_model,
-            confidence_threshold=cfg.confidence_threshold,
-            mapping="Cosmos",
-            fail_fast=cfg.fail_fast_test_alignment,
-        )
-        with open(CACHE_PATH, "wb") as f:
-            pickle.dump({"pid": TARGET_PID, "debug": debug, "metrics": metrics}, f)
-
-    example = compute_single_alignment_metrics(debug=debug, brain_atlas=brain_atlas, mapping="Cosmos")
+    metrics = pd.read_csv(ALIGNMENT_DIR / "alignment_metrics.csv")
+    metrics = metrics[metrics["method"].eq("histology") & metrics["error"].isna()].reset_index(drop=True)
+    pid = TARGET_PID or choose_example(metrics, ALIGNMENT_DIR, set(pid_qc_filter.excluded_pids()))
+    row = metrics[metrics["pid"].astype(str).eq(pid)].iloc[0]
     print(
-        f"[Figure 5] example {TARGET_PID}: Cosmos accuracy "
-        f"{float(example['region_acc_cosmos'][0]):.3f}, mean channel error "
-        f"{float(example['mean_abs_channel_error_um'][0]):.0f} um; held-out median Cosmos "
-        f"{np.nanmedian(metrics['region_acc_cosmos']):.3f}, median error "
-        f"{np.nanmedian(metrics['mean_abs_channel_error_um']):.0f} um"
+        f"[Figure 6] {len(metrics)} held-out insertions: median Cosmos {metrics.cosmos_acc.median():.3f}, "
+        f"median Beryl {metrics.beryl_acc.median():.3f}, median mean channel distance "
+        f"{metrics.mean_distance_um.median():.0f} um; example {pid}: Cosmos {row.cosmos_acc:.3f}, "
+        f"Beryl {row.beryl_acc:.3f}, {row.mean_distance_um:.0f} um"
     )
-
+    cm = ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG)
+    model = SimpleNamespace(e_mean=torch.as_tensor(cm.e_mean), e_std=torch.as_tensor(cm.e_std))
+    debug = debug_from_runner(pid, ALIGNMENT_DIR, load_probe(pid, VINTAGE)["human_xyz"])
     plot_auto_alignment_figure(
         debug=debug,
-        model=base_model,
-        feature_list=release["features"],
-        brain_atlas=brain_atlas,
+        model=model,
+        feature_list=[str(f) for f in FEATURE_LIST],
+        brain_atlas=AllenAtlas(),
         save_path=FIGURES_DIR / "figure5_auto_alignment.pdf",
-        cosmos_accuracy=metrics["region_acc_cosmos"],
-        alignment_distance_um=metrics["mean_abs_channel_error_um"],
-        acc_good=metrics["acc_good"],
-        acc_suspicious=metrics["acc_suspicious"],
+        cosmos_accuracy=metrics["cosmos_acc"].to_numpy(),
+        alignment_distance_um=metrics["mean_distance_um"].to_numpy(),
+        acc_good=metrics["cosmos_acc_high_conf"].dropna().to_numpy(),
+        acc_suspicious=metrics["cosmos_acc_low_conf"].dropna().to_numpy(),
     )
-
     print("all done")
+
 
 if __name__ == "__main__":
     main()

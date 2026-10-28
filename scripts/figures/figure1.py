@@ -20,6 +20,7 @@ import ephysatlas.data
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
     VINTAGE,
     channel_release,
     check_features,
@@ -56,7 +57,7 @@ def load_channel_interpolation_model_from_registry(
     release_features : list[str]
     release_config : dict
     """
-    release = channel_release(hf_repo_id, vintage, device=device)
+    release = channel_release(hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
     model = release.model
     release_dir = release.dir
@@ -115,7 +116,7 @@ def prepare_figure1_unit_metadata(
 
     Filtering matches the unit encoder preparation:
       1. keep clusters with bitwise_fail == 0
-      2. remove known misaligned probe insertions when available
+      2. remove the insertions the QC filter marks bad for their alignment, AP band or waveforms
       3. remap Allen region IDs to Cosmos region IDs
       4. retain valid, known Cosmos IDs
 
@@ -205,23 +206,15 @@ def prepare_figure1_unit_metadata(
         ["atlas_id", "atlas_id_final", "allen_id", "ccf_id"],
     )
 
-    # Match the unit-encoder filtering of known misaligned insertions.
-    try:
-        from ephysatlas.fixtures import misaligned_pids
+    # Match the unit-encoder filtering: the insertions the QC filter marks bad for their alignment,
+    # AP band or waveforms are left out (ephysatlas.fixtures.pid_qc_filter).
+    from ephysatlas.fixtures import pid_qc_filter
 
-        misaligned_set = set(map(str, misaligned_pids))
-        aligned_mask = ~df_good[pid_col].astype(str).isin(misaligned_set).to_numpy()
-        n_removed = int((~aligned_mask).sum())
-        df_good = df_good.iloc[np.flatnonzero(aligned_mask)].copy()
-        print(
-            f"[figure 1] removed {n_removed:,} good units from known "
-            "misaligned probe insertions"
-        )
-    except Exception as exc:
-        print(
-            "[figure 1] WARNING: could not apply misaligned_pids filter; "
-            f"continuing without it ({exc})"
-        )
+    excluded = set(pid_qc_filter.excluded_pids(("alignment", "ap", "waveform")))
+    keep = ~df_good[pid_col].astype(str).isin(excluded).to_numpy()
+    n_removed = int((~keep).sum())
+    df_good = df_good.iloc[np.flatnonzero(keep)].copy()
+    print(f"[figure 1] removed {n_removed:,} good units of insertions the QC filter marks bad")
 
     br = BrainRegions()
 
@@ -1750,7 +1743,8 @@ class RunConfig:
     # cache. Large waveform/ACG files are not needed for this figure.
     unit_data_root: Path = DATA_DIR
     unit_project: str = UNIT_PROJECT_DEFAULT
-    unit_cache_dir: Path = FIGURES_DIR / "figure1_unit_metadata"
+    # Per release: the cached unit arrays depend on which insertions the QC filter leaves out.
+    unit_cache_dir: Path = FIGURES_DIR / f"figure1_unit_metadata_{CHANNEL_MODEL_TAG}"
     download_unit_data: bool = True
     overwrite_unit_cache: bool = False
     one_base_url: str = "https://alyx.internationalbrainlab.org"

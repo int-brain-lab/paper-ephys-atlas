@@ -33,6 +33,7 @@ from ephysatlas.spatial_encoder.utils import (
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
     VINTAGE,
     channel_release,
     check_features,
@@ -2206,7 +2207,7 @@ def resolve_alignment_release(
     Returns the release artifacts needed to reconstruct the exact preprocessing,
     data split, context PCA volumes, interpolation model, and confidence model.
     """
-    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=device)
+    release = channel_release(cfg.hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
     if release.conf_model is None:
         raise FileNotFoundError(f"{release.dir} publishes no confidence model")
@@ -3137,23 +3138,18 @@ def main():
     # ------------------------------------------------------------------
     # 3. Load the channel-level Ephys Atlas data.
     # ------------------------------------------------------------------
-    # The example is misaligned by design, so it is in ephysatlas.fixtures.misaligned_pids, which
-    # LoadInsertionData drops. Load it anyway: the release's split manifest (step 4) lists only
-    # the model's insertions, so it stays out of the neighbour bank and never predicts itself.
-    import ephysatlas.fixtures
-    from unittest import mock
+    # The example is flagged by the QC filter (ephysatlas.fixtures.pid_qc_filter), which
+    # LoadInsertionData drops by default. Load it anyway: the release's split manifest (step 4) lists
+    # only the model's insertions, so it stays out of the neighbour bank and never predicts itself.
+    from ephysatlas.fixtures import pid_qc_filter
 
-    with mock.patch.object(
-        ephysatlas.fixtures,
-        "misaligned_pids",
-        [p for p in ephysatlas.fixtures.misaligned_pids if p != TARGET_PID],
-    ):
-        pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
-            project=cfg.project,
-            agg=cfg.agg,
-            VINTAGE=cfg.vintage,
-            path_data=cfg.data_dir,
-        )
+    pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
+        project=cfg.project,
+        agg=cfg.agg,
+        VINTAGE=cfg.vintage,
+        path_data=cfg.data_dir,
+        exclude_pids=[p for p in pid_qc_filter.excluded_pids() if p != TARGET_PID],
+    )
     pid_names = [str(x) for x in pid_names]
     if TARGET_PID in set(map(str, release["split_manifest"].get("train_pids", []))):
         raise RuntimeError(f"{TARGET_PID} is a training insertion of the release; pick another example.")

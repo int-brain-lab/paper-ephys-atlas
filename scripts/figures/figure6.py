@@ -35,15 +35,16 @@ from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
-from _release import CHANNEL_MODEL_REPO_ID, VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
-ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}"
-# The example passes through the isocortex, the hippocampal formation and the thalamus: of the 26
-# held-out insertions with at least 40 manually aligned channels in each of the three, it is the one
-# whose ephys-only Cosmos accuracy and distance are closest to the medians (see pick_example).
-# None: the held-out insertion closest to the medians, whatever its regions.
-EXAMPLE_PID = "220bca21-4cf8-43f1-a213-71645899c571"
+ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
+# The example passes through the isocortex, the hippocampal formation and the thalamus: of the
+# held-out insertions with at least EXAMPLE_MIN_CHANNELS manually aligned channels in each of
+# EXAMPLE_REGIONS, the one whose ephys-only Cosmos accuracy and distance are closest to the medians
+# (pick_example). None picks it; a pid fixes it.
+EXAMPLE_PID = None
+EXAMPLE_MIN_CHANNELS = 40
 EXAMPLE_REGIONS = ("Isocortex", "HPF", "TH")  # Cosmos regions of the three bins shown; None: top, middle, bottom
 RUN_MISSING = True  # localize / align held-out insertions missing from ALIGNMENT_DIR first
 METHODS = ("histology", "ephys_only")
@@ -62,10 +63,10 @@ SAVE_PATH = FIGURES_DIR / "figure6_ephys_only_localization.pdf"
 def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MISSING) -> pd.DataFrame:
     """Per-insertion scores of both methods, on the insertions both scored."""
     if run_missing:
-        pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, VINTAGE), "test")
+        pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG), "test")
         run_alignments(
             pids,
-            RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE,
+            RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE, channel_revision=CHANNEL_MODEL_TAG,
                         channel_repo_id=CHANNEL_MODEL_REPO_ID),
             split_of={p: "test" for p in pids},
         )
@@ -75,12 +76,26 @@ def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MI
     return df[df["pid"].isin(paired.index[paired])]
 
 
-def pick_example(df: pd.DataFrame) -> str:
-    """The insertion whose ephys-only Cosmos accuracy and mean channel distance are both closest
-    to their medians (sum of the distances of their percentile ranks to 0.5)."""
+def pick_example(df: pd.DataFrame, brain_atlas=None, regions=EXAMPLE_REGIONS) -> str:
+    """Of the insertions with at least EXAMPLE_MIN_CHANNELS manually aligned channels in each Cosmos
+    region of ``regions`` (all insertions when None), the one whose ephys-only Cosmos accuracy and
+    mean channel distance are both closest to their medians over all insertions (sum of the
+    distances of their percentile ranks to 0.5)."""
     e = df[df.method == "ephys_only"].set_index("pid")
-    gap = (e["cosmos_acc"].rank(pct=True) - 0.5).abs() + (e["mean_distance_um"].rank(pct=True) - 0.5).abs()
-    return str(gap.idxmin())
+    gap_all = (e["cosmos_acc"].rank(pct=True) - 0.5).abs() + (e["mean_distance_um"].rank(pct=True) - 0.5).abs()
+    if regions:
+        brain_atlas = brain_atlas or AllenAtlas()
+        keep = []
+        for pid in e.index:
+            xyz = load_probe(pid, VINTAGE)["human_xyz"]
+            xyz = xyz[valid_xyz_mask(xyz)]
+            acr = brain_atlas.regions.id2acronym(brain_atlas.get_labels(xyz, mapping="Cosmos"), mapping="Cosmos")
+            if all((acr == r).sum() >= EXAMPLE_MIN_CHANNELS for r in regions):
+                keep.append(pid)
+        print(f"[figure6] {len(keep)} held-out insertions through {regions}")
+        return str(gap_all[keep].idxmin())
+    return str(gap_all.idxmin())
+
 
 
 def wide_scores(df: pd.DataFrame, column: str) -> pd.DataFrame:
@@ -285,7 +300,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     df = load_metrics() if df is None else df
     stats = summary(df)
     print(stats.round(4).to_string())
-    pid = EXAMPLE_PID or pick_example(df)
+    pid = EXAMPLE_PID or pick_example(df, brain_atlas)
     scores = df[(df.method == "ephys_only") & (df.pid == pid)].iloc[0]
     print(f"[figure6] example insertion {pid}: Cosmos {scores['cosmos_acc']:.3f}, "
           f"{scores['mean_distance_um']:.0f} um")
@@ -293,7 +308,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     # The example's depth bins, as in its held-out localization.
     res = np.load(ALIGNMENT_DIR / "results" / "ephys_only" / f"{pid}.npz", allow_pickle=True)
     probe = load_probe(pid, VINTAGE)
-    localizer = EphysOnlyLocalizer(ChannelModel(CHANNEL_MODEL_REPO_ID, VINTAGE), brain_atlas)
+    localizer = EphysOnlyLocalizer(ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG), brain_atlas)
     grid_xyz, nll = localizer.bin_likelihood_maps(probe["features"], pid=pid)
     human_left = mirror_left(probe["human_xyz"])[valid_xyz_mask(probe["human_xyz"])]
     human_bins = bin_means(mirror_left(probe["human_xyz"]), np.asarray(res["diag_bin_channel_index"]),

@@ -28,6 +28,7 @@ from ephysatlas.spatial_encoder.utils import (
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
     VINTAGE,
     channel_release,
     check_features,
@@ -2136,7 +2137,7 @@ def main():
     # ------------------------- released models -------------------------
     # The release fixes the context volumes, the probe split, the preprocessing statistics and
     # both models (interpolation + probe confidence).
-    release = channel_release(cfg.hf_repo_id, cfg.vintage, device=device)
+    release = channel_release(cfg.hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
     context_cfg = release.config["context"]
     neighbors_cfg = release.config["channel_level"]["neighbors"]

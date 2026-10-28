@@ -50,6 +50,7 @@ from ephysatlas.spatial_encoder.model import (
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
     VINTAGE,
     channel_release,
     check_features,
@@ -101,7 +102,7 @@ def load_channel_release(
     Returns a dictionary containing the model plus the frozen release artifacts
     needed to rebuild the exact evaluation data.
     """
-    release = channel_release(hf_repo_id, vintage, device=device)
+    release = channel_release(hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
 
     print(f"[Figure 2] loaded release vintage={vintage}")
