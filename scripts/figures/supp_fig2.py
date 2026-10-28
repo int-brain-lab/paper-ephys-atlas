@@ -47,7 +47,8 @@ from unit_level_vis import (
 class FigureConfig:
     repo_id: str = UNIT_MODEL
     revision: str = UNIT_MODEL_REVISION
-    prepared_data_dir: Path = data_dir / "unit_level_model_data" / "prepared_data"
+    # One prepared-data directory per release, as in _release.unit_release.
+    prepared_data_dir: Path = data_dir / "unit_level_model_data" / f"prepared_data_{UNIT_MODEL_REVISION}"
     save_path: Path = figures_dir / "supp_figure2_unit_model_validation.pdf"
     dpi: int = 600
     seed: int = 0

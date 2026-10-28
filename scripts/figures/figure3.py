@@ -31,7 +31,8 @@ from iblatlas.regions import BrainRegions
 from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
 from unit_level_vis import get_model_space_waveform_features
 
-DEFAULT_PREPARED_DATA_DIR = data_dir / "unit_level_model_data" / "prepared_data"
+# One prepared-data directory per release, as in _release.unit_release.
+DEFAULT_PREPARED_DATA_DIR = data_dir / "unit_level_model_data" / f"prepared_data_{UNIT_MODEL_REVISION}"
 DEFAULT_CACHE_DIR = figures_dir / "figure_cache"
 
 

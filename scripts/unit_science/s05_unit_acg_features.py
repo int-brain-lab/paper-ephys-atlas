@@ -9,9 +9,10 @@
 import numpy as np
 from ephys_atlas.paths import DATA_DIR
 
-from _common import DATA
+from _common import DATA, UNIT_MODEL_REVISION
 
-P = DATA_DIR / "unit_level_model_data" / "prepared_data"
+# The prepared unit data of the release (one directory per release, as in _release.unit_release).
+P = DATA_DIR / "unit_level_model_data" / f"prepared_data_{UNIT_MODEL_REVISION}"
 acg = np.load(P / "acgs.npy", mmap_mode="r")
 st = np.load(P / "stpc.npy", mmap_mode="r")
 t = np.load(P / "acgs_3d_times.npy")
