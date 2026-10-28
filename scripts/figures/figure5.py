@@ -42,18 +42,22 @@ from _release import (
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
+from _panel_labels import panel_label, place_panel_labels
+
 # Figure 6 is drawn from the held-out alignments of the ibleatools runner
 # (scripts/run_alignment_heldout.py, method "histology"), the same results as Figures 7, S6 and S7,
 # so that every alignment number of the paper comes from one implementation and one metric.
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
 # Example of panels a-b: None picks it with choose_example (a held-out insertion that passes the QC,
-# with Cosmos accuracy and mean channel distance near the held-out medians, and among those the one
+# with Cosmos accuracy and channel distance near the held-out medians, and among those the one
 # whose recorded RMS LF and AP correlate best with the predictions at the aligned positions).
 TARGET_PID = None
 EXAMPLE_COSMOS_TOL = 0.08  # |Cosmos accuracy - median| below this
 EXAMPLE_DISTANCE_TOL = 0.3  # |distance - median| / median below this
-# Panel c: probes whose mean channel error exceeds this are not drawn (the median includes them).
+# Panel c: probes whose channel distance exceeds this are not drawn (the median includes them).
 PANEL_C_DISTANCE_MAX_UM = 1000.0
+# The channel distance of an insertion: the median distance of its channels (ephysatlas.alignment.metrics).
+DISTANCE = "median_distance_um"
 
 def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
     return np.concatenate([cell_pc, gene_pc], axis=1).astype(np.float32)
@@ -1302,6 +1306,7 @@ def plot_auto_alignment_figure(
     _panel_label(ax_c1, "c")
 
     fig.subplots_adjust(left=0.05, right=0.985, top=0.965, bottom=0.06)
+    place_panel_labels(fig)
 
     if save_path is not None:
         fig.savefig(save_path, dpi=dpi, bbox_inches="tight", pad_inches=0.02)
@@ -1666,18 +1671,22 @@ def _plot_panel_e_histograms(
 
         if acc_good.size:
             m_good = float(np.nanmedian(acc_good))
-            ax_acc.hist(acc_good, bins=bins, alpha=0.65, label=f"high confidence, median={m_good:.2f}")
-            ax_acc.axvline(m_good, color="black", lw=1.0, ls="-")
+            ax_acc.hist(acc_good, bins=bins, alpha=0.65, label="High-confidence channels")
+            ax_acc.axvline(m_good, color="black", lw=1.0, ls="-", label=f"Median, high confidence ({m_good:.2f})")
 
         if acc_suspicious.size:
             m_susp = float(np.nanmedian(acc_suspicious))
-            ax_acc.hist(acc_suspicious, bins=bins, alpha=0.65, label=f"low confidence, median={m_susp:.2f}")
-            ax_acc.axvline(m_susp, color="black", lw=1.0, ls="--")
+            ax_acc.hist(acc_suspicious, bins=bins, alpha=0.65, label="Low-confidence channels")
+            ax_acc.axvline(m_susp, color="black", lw=1.0, ls="--", label=f"Median, low confidence ({m_susp:.2f})")
 
         ax_acc.set_xlabel("Cosmos region classification accuracy")
         ax_acc.set_ylabel("Number of probes")
         ax_acc.set_xlim(0, 1)
-        ax_acc.legend(frameon=False, fontsize=5.5)
+        handles, labels = ax_acc.get_legend_handles_labels()
+        order = [labels.index(t) for t in labels if not t.startswith("Median")] + [
+            labels.index(t) for t in labels if t.startswith("Median")]
+        ax_acc.legend([handles[i] for i in order], [labels[i] for i in order], frameon=False, fontsize=5.5,
+                      loc="upper left", handlelength=1.8)
 
     elif cosmos_accuracy.size:
         m = float(np.nanmedian(cosmos_accuracy))
@@ -1698,17 +1707,10 @@ def _plot_panel_e_histograms(
         m_dist = float(np.nanmedian(alignment_distance_um))
         shown = alignment_distance_um[alignment_distance_um <= PANEL_C_DISTANCE_MAX_UM]
         ax_dist.hist(shown, bins=np.linspace(0, PANEL_C_DISTANCE_MAX_UM, 21))
-        ax_dist.axvline(m_dist, color="black", lw=1.0)
-        ax_dist.text(
-            0.96,
-            0.92,
-            f"median={m_dist:.0f} µm",
-            transform=ax_dist.transAxes,
-            ha="right",
-            va="top",
-        )
+        ax_dist.axvline(m_dist, color="black", lw=1.0, label=f"Median ({m_dist:.0f} µm)")
+        ax_dist.legend(frameon=False, fontsize=5.5, loc="upper right", handlelength=1.8)
         ax_dist.set_xlim(0, PANEL_C_DISTANCE_MAX_UM)
-        ax_dist.set_xlabel("Mean channel error (µm)")
+        ax_dist.set_xlabel("Channel distance (µm)")
         ax_dist.set_ylabel("Number of probes")
     else:
         ax_dist.text(0.5, 0.5, "Alignment distance\nnot provided", ha="center", va="center")
@@ -1721,15 +1723,7 @@ def _plot_panel_e_histograms(
 
 
 def _panel_label(ax, label):
-    ax.text(
-        -0.08,
-        1.04,
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
+    panel_label(ax, label)
 
 
 def compute_single_alignment_metrics(
@@ -2317,11 +2311,11 @@ def debug_from_runner(pid: str, alignment_dir: Path, human_xyz: np.ndarray) -> d
 
 def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) -> str:
     """The held-out insertion of panels a-b (see TARGET_PID)."""
-    med_c, med_d = metrics["cosmos_acc"].median(), metrics["mean_distance_um"].median()
+    med_c, med_d = metrics["cosmos_acc"].median(), metrics[DISTANCE].median()
     near = metrics[
         ~metrics["pid"].astype(str).isin(excluded)
         & (metrics["cosmos_acc"] - med_c).abs().lt(EXAMPLE_COSMOS_TOL)
-        & ((metrics["mean_distance_um"] - med_d).abs() / med_d).lt(EXAMPLE_DISTANCE_TOL)
+        & ((metrics[DISTANCE] - med_d).abs() / med_d).lt(EXAMPLE_DISTANCE_TOL)
     ]
     best, best_r = None, -np.inf
     for pid in near["pid"].astype(str):
@@ -2353,9 +2347,9 @@ def main():
     row = metrics[metrics["pid"].astype(str).eq(pid)].iloc[0]
     print(
         f"[Figure 6] {len(metrics)} held-out insertions: median Cosmos {metrics.cosmos_acc.median():.3f}, "
-        f"median Beryl {metrics.beryl_acc.median():.3f}, median mean channel distance "
-        f"{metrics.mean_distance_um.median():.0f} um; example {pid}: Cosmos {row.cosmos_acc:.3f}, "
-        f"Beryl {row.beryl_acc:.3f}, {row.mean_distance_um:.0f} um"
+        f"median Beryl {metrics.beryl_acc.median():.3f}, median channel distance "
+        f"{metrics[DISTANCE].median():.0f} um; example {pid}: Cosmos {row.cosmos_acc:.3f}, "
+        f"Beryl {row.beryl_acc:.3f}, {row[DISTANCE]:.0f} um"
     )
     cm = ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG)
     model = SimpleNamespace(e_mean=torch.as_tensor(cm.e_mean), e_std=torch.as_tensor(cm.e_std))
@@ -2367,7 +2361,7 @@ def main():
         brain_atlas=AllenAtlas(),
         save_path=FIGURES_DIR / "figure5_auto_alignment.pdf",
         cosmos_accuracy=metrics["cosmos_acc"].to_numpy(),
-        alignment_distance_um=metrics["mean_distance_um"].to_numpy(),
+        alignment_distance_um=metrics[DISTANCE].to_numpy(),
         acc_good=metrics["cosmos_acc_high_conf"].dropna().to_numpy(),
         acc_suspicious=metrics["cosmos_acc_low_conf"].dropna().to_numpy(),
     )

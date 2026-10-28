@@ -1,28 +1,32 @@
 """Every number the paper quotes, computed from the outputs of the release, with one definition each.
 
 Definitions (the same everywhere in the paper):
-- channel distance of an insertion: the mean Euclidean distance between the estimated and the
-  recorded (manually aligned) positions of its channels with a signal; reported as the median over
-  insertions (``mean_distance_um`` of ``ephysatlas.alignment.metrics``);
+- channel distance of an insertion: the median Euclidean distance between the estimated and the
+  recorded (manually aligned) positions of its channels with a signal (``median_distance_um`` of
+  ``ephysatlas.alignment.metrics``);
 - Cosmos / Beryl accuracy of an insertion: the fraction of its channels whose estimated position
-  lies in the region of its recorded position; reported as the median over insertions;
-- high-confidence / suspicious channels: alignment-confidence probability of being well aligned at
-  least / below 0.5; the accuracies over those channels, median over insertions;
+  lies in the region of its recorded position;
+- every alignment and localization score is reported as the median over insertions;
+- high-confidence / low-confidence channels: alignment-confidence probability of being well aligned
+  at least / below 0.5; the same scores over those channels;
 - held-out R2: per feature over all test channels, in feature units, test values clipped to the
   training percentiles; averaged over the features of a group without weighting.
-Every alignment number comes from the ibleatools runner (scripts/run_alignment_heldout.py,
-run_alignment_dataset.py). Paired comparisons: two-sided Wilcoxon signed-rank tests; pass/fail
-comparisons: two-sided Mann-Whitney U tests.
+Each method is scored on every test insertion it can align: the histology-based alignment on all
+180, the ephys-only localization and the planned trajectory on the 179 with a usable plan. Every
+alignment number comes from the ibleatools runner (scripts/run_alignment_heldout.py,
+run_alignment_dataset.py). Comparisons are differences of medians with 95% bootstrap confidence
+intervals (insertions resampled, jointly for the two methods of a paired comparison); no test
+statistic or p-value is reported.
 
 Prints a table and writes RESULTS_DIR/paper_numbers/paper_numbers_<tag>.json.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import mannwhitneyu, wilcoxon
 
 from ephys_atlas.paths import RESULTS_DIR
 
@@ -30,19 +34,23 @@ from ephys_atlas.paths import RESULTS_DIR
 TAG = "2026_W44"  # channel- and unit-level releases
 VINTAGE = "2026_W42"  # feature release
 QC_LEVEL = "L3"
+DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
+N_BOOT = 10_000  # bootstrap resamples of the confidence intervals
+SEED = 0
 ALIGN = RESULTS_DIR / "alignment"
 HELDOUT = ALIGN / f"heldout_{TAG}" / "alignment_metrics.csv"
 HELDOUT_UNIT = ALIGN / f"heldout_{TAG}_unit_{TAG}" / "alignment_metrics.csv"
 DATASET = ALIGN / f"dataset_{TAG}" / "alignment_metrics.csv"
-REALIGN = ALIGN / f"realign_training_{TAG}"
 SINGLE_MODEL = ALIGN / f"single_model_{TAG}"
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
+RETRAIN = QC_DIR / "v5" / "retrain"
 FIGURES = RESULTS_DIR / "figures"
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
 DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{TAG}.json"
 OUT = RESULTS_DIR / "paper_numbers" / f"paper_numbers_{TAG}.json"
 # Outputs older than the channel-level release were made with an earlier release: never read.
 RELEASE_TIME = (RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{TAG}_encoder" / "checksums.json").stat().st_mtime
+SCORES = ("cosmos_acc", "beryl_acc", DISTANCE)
 
 rows = []
 
@@ -66,11 +74,40 @@ def med(s):
     return float(np.nanmedian(s))
 
 
-def runner_metrics(path, methods):
+def fmt_of(column):
+    return "{:.0f}" if "distance" in column else "{:.3f}"
+
+
+def median_difference(a: pd.Series, b: pd.Series, paired: bool):
+    """``median(a) - median(b)``, each over every insertion it has (the medians the paper reports),
+    and its 95% bootstrap interval. Paired (two methods on the same test insertions): the union of
+    their insertions is resampled once for both; otherwise each group is resampled on its own."""
+    a, b = a.dropna(), b.dropna()
+    rng = np.random.default_rng(SEED)
+    if paired:
+        union = a.index.union(b.index)
+        av, bv = a.reindex(union).to_numpy(float), b.reindex(union).to_numpy(float)
+        idx = rng.integers(0, len(union), (N_BOOT, len(union)))
+        boot = np.nanmedian(av[idx], axis=1) - np.nanmedian(bv[idx], axis=1)
+    else:
+        av, bv = a.to_numpy(float), b.to_numpy(float)
+        boot = (np.median(av[rng.integers(0, len(av), (N_BOOT, len(av)))], axis=1)
+                - np.median(bv[rng.integers(0, len(bv), (N_BOOT, len(bv)))], axis=1))
+    lo, hi = np.percentile(boot, [2.5, 97.5])
+    return float(a.median() - b.median()), float(lo), float(hi)
+
+
+def put_difference(section, name, a, b, source, column, paired=True):
+    d, lo, hi = median_difference(a, b, paired)
+    f = "{:+.0f}" if "distance" in column else "{:+.3f}"
+    put(section, f"{name}: difference of medians [95% CI] (n = {a.notna().sum()} / {b.notna().sum()})",
+        f"{f.format(d)} [{f.format(lo)}, {f.format(hi)}]", source, "{}")
+
+
+def scored(path, method):
+    """Per insertion (index), the runner's metrics of ``method`` on every insertion it scored."""
     m = pd.read_csv(path)
-    m = m[m["method"].isin(methods) & m["error"].isna()]
-    paired = m.groupby("pid")["method"].nunique() == len(methods)
-    return m[m["pid"].isin(paired.index[paired])]
+    return m[m["method"].eq(method) & m["error"].isna()].set_index("pid")
 
 
 def main():
@@ -85,12 +122,42 @@ def main():
             if k in d:
                 put("dataset", k, d[k], DATASET_NUMBERS, "{}")
 
-    # ----- QC -----
+    # ----- QC (Figure S1) -----
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "figures"))
+    from supp_fig_qc import failed_groups
+
     q = pd.read_parquet(QC_DIR / "qc_levels.pqt")
     for L in ("L1", "L2", "L3", "L4", "L5"):
         put("qc", f"{L} bad", int(q[f"{L}_bad"].sum()), QC_DIR / "qc_levels.pqt", "{:,}")
-    put("qc", f"{QC_LEVEL} bad types", q.loc[q[f"{QC_LEVEL}_bad"], f"{QC_LEVEL}_bad_type"].value_counts().to_dict(),
+        put("qc", f"{L} review", int(q[f"{L}_review"].sum()), QC_DIR / "qc_levels.pqt", "{:,}")
+    groups = failed_groups(q, QC_LEVEL)
+    put("qc", f"{QC_LEVEL} bad failing a test of each group (band / signal / position)", groups.sum().to_dict(),
         QC_DIR / "qc_levels.pqt", "{}")
+    put("qc", f"{QC_LEVEL} bad failing tests of one group only", groups[groups.sum(axis=1).eq(1)].sum().to_dict(),
+        QC_DIR / "qc_levels.pqt", "{}")
+    unit_excluded = q[f"{QC_LEVEL}_bad"] & (q[f"{QC_LEVEL}_alignment"] | q[f"{QC_LEVEL}_ap"] | q[f"{QC_LEVEL}_waveform"])
+    put("qc", f"{QC_LEVEL} bad for positions, AP or waveforms (unit-model exclusion)", int(unit_excluded.sum()),
+        QC_DIR / "qc_levels.pqt", "{:,}")
+    put("qc", f"{QC_LEVEL} bad for the LF band only", int((q[f"{QC_LEVEL}_bad"] & ~unit_excluded).sum()),
+        QC_DIR / "qc_levels.pqt", "{:,}")
+
+    # ----- choice of the level (per-level retraining; Methods) -----
+    if (RETRAIN / "r2_levels.csv").exists():
+        r = pd.read_csv(RETRAIN / "r2_levels.csv").set_index("model")
+        for L in ("L1", "L2", "L3", "L4", "L5"):
+            put("level choice", f"{L}: R2 change vs no QC [95% CI] (146 common test insertions)",
+                f"{r.loc[L, 'delta_common']:+.3f} [{r.loc[L, 'lo_common']:+.3f}, {r.loc[L, 'hi_common']:+.3f}]",
+                RETRAIN / "r2_levels.csv", "{}")
+        post = pd.read_csv(RETRAIN / "r2_posthoc.csv").set_index("level")
+        put("level choice", f"no-QC model, R2 of test insertions pass / bad at {QC_LEVEL}",
+            f"{post.loc[QC_LEVEL, 'r2_pass']:.3f} ({post.loc[QC_LEVEL, 'n_pass']}) / "
+            f"{post.loc[QC_LEVEL, 'r2_fail']:.3f} ({post.loc[QC_LEVEL, 'n_fail']})", RETRAIN / "r2_posthoc.csv", "{}")
+        al = pd.read_csv(RETRAIN / "alignment_metrics_v5.csv")
+        al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")
+        bad = q[f"{QC_LEVEL}_bad"].reindex(al.index).fillna(False).astype(bool)
+        put("level choice", f"no-QC model, alignment distance of test insertions pass / bad at {QC_LEVEL}",
+            f"{med(al.loc[~bad, DISTANCE]):.0f} ({int((~bad).sum())}) / {med(al.loc[bad, DISTANCE]):.0f} ({int(bad.sum())})",
+            RETRAIN / "alignment_metrics_v5.csv", "{}")
 
     # ----- channel-level model (Figure 2d, Table S2: supp_fig1.py) -----
     scores = FIGURES / "interpolation_model_ablation_scores.csv"
@@ -113,68 +180,78 @@ def main():
 
     # ----- histology-based alignment and ephys-only localization (Figures 6, 7) -----
     if current(HELDOUT):
-        # Each method on every insertion it scored; the comparisons on the insertions both scored.
-        allm = pd.read_csv(HELDOUT)
-        allm = allm[allm["error"].isna()]
-        m = runner_metrics(HELDOUT, ("histology", "ephys_only"))
-        for method in ("histology", "ephys_only"):
-            g = allm[allm["method"].eq(method)]
+        h, e = scored(HELDOUT, "histology"), scored(HELDOUT, "ephys_only")
+        for method, g in (("histology", h), ("ephys_only", e)):
             put("alignment", f"{method}: n insertions", len(g), HELDOUT, "{}")
-            for c in ("cosmos_acc", "beryl_acc", "mean_distance_um", "cosmos_acc_high_conf", "beryl_acc_high_conf",
-                      "cosmos_acc_low_conf", "beryl_acc_low_conf"):
-                put("alignment", f"{method}: median {c}", med(g[c]), HELDOUT, "{:.0f}" if "distance" in c else "{:.3f}")
-        h = m[m["method"].eq("histology")]
-        put("alignment", "paired with ephys-only: n insertions", len(h), HELDOUT, "{}")
-        for c in ("cosmos_acc", "beryl_acc", "mean_distance_um"):
-            put("alignment", f"planned (paired): median {c}", med(h[f"planned_{c}"]), HELDOUT, "{:.0f}" if "distance" in c else "{:.3f}")
-            put("alignment", f"histology (paired): median {c}", med(h[c]), HELDOUT, "{:.0f}" if "distance" in c else "{:.3f}")
-        w = {c: m.pivot(index="pid", columns="method", values=c) for c in ("cosmos_acc", "beryl_acc", "mean_distance_um")}
-        plan = h.set_index("pid")
-        for c, wide in w.items():
-            put("alignment", f"ephys_only vs histology: Wilcoxon p ({c})", wilcoxon(wide["ephys_only"], wide["histology"]).pvalue, HELDOUT, "{:.1e}")
-            put("alignment", f"ephys_only vs planned: Wilcoxon p ({c})",
-                wilcoxon(wide["ephys_only"], plan.loc[wide.index, f"planned_{c}"]).pvalue, HELDOUT, "{:.1e}")
+            for c in SCORES + ("cosmos_acc_high_conf", "beryl_acc_high_conf", "cosmos_acc_low_conf", "beryl_acc_low_conf",
+                               f"{DISTANCE}_high_conf"):
+                put("alignment", f"{method}: median {c}", med(g[c]), HELDOUT, fmt_of(c))
+        plan = h.loc[e.index]  # the planned trajectory, on the insertions with a usable plan
+        for c in SCORES:
+            put("alignment", f"planned ({len(plan)}): median {c}", med(plan[f"planned_{c}"]), HELDOUT, fmt_of(c))
+            put_difference("alignment", f"ephys_only - planned, {c}", e[c], plan.loc[e.index, f"planned_{c}"], HELDOUT, c)
+            put_difference("alignment", f"ephys_only - histology, {c}", e[c], h[c], HELDOUT, c)
+        win = (e[DISTANCE] < plan.loc[e.index, f"planned_{DISTANCE}"]).mean()
+        put("alignment", "ephys_only closer than the plan: fraction of insertions", float(win), HELDOUT, "{:.2f}")
 
     # ----- unit-level evidence (Figure S6) -----
     if current(HELDOUT_UNIT):
-        m = runner_metrics(HELDOUT_UNIT, ("histology", "histology_unit"))
-        for c in ("mean_distance_um", "cosmos_acc", "beryl_acc", "mean_distance_um_high_conf", "cosmos_acc_high_conf",
-                  "beryl_acc_high_conf"):
-            wide = m.pivot(index="pid", columns="method", values=c).dropna()
-            put("unit evidence", f"{c}: n", len(wide), HELDOUT_UNIT, "{}")
-            for method in ("histology", "histology_unit"):
-                put("unit evidence", f"{c}: median {method}", med(wide[method]), HELDOUT_UNIT, "{:.0f}" if "distance" in c else "{:.3f}")
-            put("unit evidence", f"{c}: Wilcoxon p", wilcoxon(wide["histology"], wide["histology_unit"]).pvalue, HELDOUT_UNIT, "{:.2f}")
+        m = pd.read_csv(HELDOUT_UNIT)
+        # An insertion without units keeps its channel-only alignment (as in supp_fig6.py).
+        no_units = m.loc[m["method"].eq("histology_unit") & m["error"].fillna("").str.contains("no unit evidence"), "pid"]
+        put("unit evidence", "insertions without units (channel-only alignment kept)", len(no_units), HELDOUT_UNIT, "{}")
+        h = m[m["method"].eq("histology") & m["error"].isna()].set_index("pid")
+        u = m[m["method"].eq("histology_unit") & m["error"].isna()].set_index("pid")
+        u = pd.concat([u, h.loc[h.index.intersection(no_units)]])
+        both = h.index.intersection(u.index)
+        for c in SCORES + ("cosmos_acc_high_conf", "beryl_acc_high_conf", f"{DISTANCE}_high_conf"):
+            a, b = u.loc[both, c], h.loc[both, c]
+            ok = a.notna() & b.notna()
+            put("unit evidence", f"{c}: median channel only / channel + unit (n = {int(ok.sum())})",
+                f"{fmt_of(c).format(med(b[ok]))} / {fmt_of(c).format(med(a[ok]))}", HELDOUT_UNIT, "{}")
+            put_difference("unit evidence", f"channel + unit - channel only, {c}", a[ok], b[ok], HELDOUT_UNIT, c)
 
     # ----- every insertion by QC status (Figure S7) -----
     if current(DATASET):
-        m = runner_metrics(DATASET, ("histology",)).set_index("pid")
+        m = scored(DATASET, "histology")
         bad = q[f"{QC_LEVEL}_bad"].reindex(m.index).fillna(False).astype(bool)
-        for c in ("cosmos_acc", "beryl_acc", "mean_distance_um"):
-            put("dataset-wide", f"{c}: median QC pass / bad", f"{med(m.loc[~bad, c]):.3f} / {med(m.loc[bad, c]):.3f}", DATASET, "{}")
-            put("dataset-wide", f"{c}: Mann-Whitney p", mannwhitneyu(m.loc[~bad, c], m.loc[bad, c]).pvalue, DATASET, "{:.1e}")
+        split = json.loads((QC_DIR / "v5" / "split_v5.json").read_text())
+        test = m.index.isin(split["test_pids"])
         put("dataset-wide", "n pass / bad", f"{int((~bad).sum())} / {int(bad.sum())}", DATASET, "{}")
+        for c in SCORES:
+            put("dataset-wide", f"{c}: median all / QC pass / bad",
+                f"{fmt_of(c).format(med(m[c]))} / {fmt_of(c).format(med(m.loc[~bad, c]))} / {fmt_of(c).format(med(m.loc[bad, c]))}",
+                DATASET, "{}")
+            put_difference("dataset-wide", f"QC bad - QC pass, {c}", m.loc[bad, c], m.loc[~bad, c], DATASET, c, paired=False)
+            put("dataset-wide", f"test insertions, {c}: median QC pass / bad",
+                f"{fmt_of(c).format(med(m.loc[test & ~bad, c]))} / {fmt_of(c).format(med(m.loc[test & bad, c]))}",
+                DATASET, "{}")
+            put_difference("dataset-wide", f"test insertions, QC bad - QC pass, {c}", m.loc[test & bad, c],
+                           m.loc[test & ~bad, c], DATASET, c, paired=False)
+        from supp_fig_alignment_qc import load_table, relocation_groups
 
-    # ----- re-alignment experiment (Figure S7g-h) -----
-    for name in ("r2_realign.csv", "alignment_realign_summary.csv"):
-        path = REALIGN / name
-        if current(path):
-            t = pd.read_csv(path)
-            for _, r in t.iterrows():
-                for c in t.columns:
-                    if c != "model":
-                        put("realign", f"{r['model']}: {c}", r[c], path, "{:.4f}" if isinstance(r[c], float) else "{}")
-    if current(REALIGN / "realignment_moves.json"):
-        put("realign", "moves", json.loads((REALIGN / "realignment_moves.json").read_text()), REALIGN, "{}")
+        dtab = load_table()
+        _, masks = relocation_groups(dtab)
+        put("dataset-wide", "QC pass moved > 200 um (with a typicality score)", int(masks["moved_pass"].sum()), DATASET, "{}")
+        put("dataset-wide", "relocation check: flagged / of which QC bad",
+            f"{int(masks['relocation'].sum())} / {int((masks['relocation'] & dtab['bad']).sum())}", DATASET, "{}")
 
     # ----- one model for both settings -----
-    if current(SINGLE_MODEL / "table_main.csv"):
-        t = pd.read_csv(SINGLE_MODEL / "table_main.csv")
-        for _, r in t.iterrows():
-            put("single model", r["method"], f"{r['Cosmos acc.']}; {r['Beryl acc.']}; {r['Mean dist. (um)']}", SINGLE_MODEL, "{}")
-        tests = pd.read_csv(SINGLE_MODEL / "tests.csv")
-        for _, r in tests[tests["reference"].eq("histology")].iterrows():
-            put("single model", f"{r['variant']} vs histology, {r['metric']}: p", r["p_value"], SINGLE_MODEL, "{:.2g}")
+    tuned = SINGLE_MODEL / "single_model_tuned_metrics.csv"
+    if current(SINGLE_MODEL / "single_model_metrics.csv") and current(HELDOUT):
+        sm = pd.concat([pd.read_csv(SINGLE_MODEL / "single_model_metrics.csv")]
+                       + ([pd.read_csv(tuned)] if tuned.exists() else []), ignore_index=True)
+        sm = sm[sm["error"].fillna("").eq("")]
+        h = scored(HELDOUT, "histology")
+        for method, g in sm.groupby("method"):
+            g = g.set_index("pid")
+            put("single model", f"{method}: n; median Cosmos; Beryl; distance",
+                f"{len(g)}; {med(g['cosmos_acc']):.3f}; {med(g['beryl_acc']):.3f}; {med(g[DISTANCE]):.0f}", SINGLE_MODEL, "{}")
+            for c in SCORES:
+                put_difference("single model", f"{method} - histology, {c}", g[c], h[c], SINGLE_MODEL, c)
+        if (SINGLE_MODEL / "prior_weight_chosen.json").exists():
+            put("single model", "validation-chosen T", json.loads((SINGLE_MODEL / "prior_weight_chosen.json").read_text())["T"],
+                SINGLE_MODEL, "{}")
 
     # ----- unit-level model -----
     if current(UNIT_SUMMARY):
@@ -186,7 +263,7 @@ def main():
         put("unit", "split counts", u["split_counts"], UNIT_SUMMARY, "{}")
 
     table = pd.DataFrame(rows)
-    pd.set_option("display.width", 250, "display.max_colwidth", 90, "display.max_rows", 500)
+    pd.set_option("display.width", 250, "display.max_colwidth", 110, "display.max_rows", 500)
     print(table[["section", "quantity", "text"]].to_string(index=False))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(rows, indent=1, default=str))

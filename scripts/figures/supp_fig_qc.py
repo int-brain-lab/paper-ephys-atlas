@@ -1,44 +1,42 @@
 """Supplementary Figure 1: the automatic quality control (QC) of the insertions.
 
-a. The logic of the QC: eight failure cases that compare an insertion's recording with other
-   insertions' recordings, robust z-scores, the level rule, and the per-component labels. No model,
-   auto-alignment or manual label enters it.
-b. Insertions failing each failure case beyond 2.5 and 1.5 robust SD.
-c. Insertions marked bad at each of the five nested levels, by what is bad, and, for the released
-   level, by set of the automatic split.
+a. Schematic of the QC. Eight tests in three groups compare each insertion's recording with other
+   insertions' recordings: its bands with those recorded nearby, its signal with every insertion's,
+   and its recording at its recorded positions with the same recording placed elsewhere. Each test
+   gives a robust z-score, and a level rule marks the insertion bad. No model and no label enters it.
+b. Insertions failing each test beyond 2.5 and 1.5 robust SD.
+c. Insertions marked bad at each of the five nested levels, and the groups of the tests that marked
+   them (an insertion can fail tests of several groups); for the released level, by set of the
+   automatic split.
 d. Problems planted in a random sample of insertions: the share each level marks bad, and the share
    of the same insertions, unmodified, that it marks bad.
-e-f. Post hoc, on the held-out test insertions of the automatic split, with the channel-level model
-   trained without any QC: held-out R2 (e) and histology auto-alignment error (f) of the test
-   insertions that pass and that fail each level.
-g. The channel-level model retrained without the insertions bad at each level: held-out R2 on the
-   test insertions that pass every level, against the model trained without any QC.
 
 Inputs (outside the repository): the QC table and the planted problems of the ``levels`` stage of
-ibleatools ``scripts/build_pid_qc_filter.py`` (``RESULTS_DIR/qc/<vintage>``), and the per-level
-retraining (``scripts/qc_retraining/``; ``RESULTS_DIR/qc/<vintage>/v5/retrain``).
+ibleatools ``scripts/build_pid_qc_filter.py`` (``RESULTS_DIR/qc/<vintage>``) and the automatic split
+(``RESULTS_DIR/qc/<vintage>/v5/split_v5.json``).
 """
 
+import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
 from ephys_atlas.paths import RESULTS_DIR
 
+from _panel_labels import panel_label, place_panel_labels
 from _release import VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
 QC_TABLE = QC_DIR / "qc_levels.pqt"  # one row per insertion: z-scores and labels at every level
 FAKES_TABLE = QC_DIR / "fakes_levels.pqt"  # the planted problems, scored like real insertions
-RETRAIN_DIR = QC_DIR / "v5" / "retrain"  # scripts/qc_retraining outputs
 SPLIT_ALL = QC_DIR / "v5" / "split_v5.json"  # the automatic split of every insertion (= make_release_split.py before the QC)
 LEVEL = "L3"  # the level of the released filter
 LEVELS = ("L1", "L2", "L3", "L4", "L5")
@@ -53,113 +51,165 @@ SAVE_PATH = FIGURES_DIR / "supp_fig_qc_filter.pdf"
 
 # Categorical colors (fixed order; validated adjacent-pair palette).
 BLUE, ORANGE, AQUA, YELLOW = "#2a78d6", "#eb6834", "#1baf7a", "#eda100"
-GREY, INK, MUTED = "#8a8985", "#0b0b0b", "#52514e"
+GREY, INK, MUTED, PAPER = "#8a8985", "#0b0b0b", "#52514e", "#f3f2ee"
+REGION_COLORS = ("#ece6da", "#f4e0dd", "#e2e5f1", "#dfece3")  # backdrop of the schematic: four brain regions
 
-TESTS = {  # name: (label, family)
-    "lf_outlier": ("LF unlike nearby probes", "band"),
-    "ap_outlier": ("AP unlike nearby probes", "band"),
-    "wf_outlier": ("Waveforms unlike nearby probes", "band"),
-    "lf_signal": ("LF signal unusual", "signal"),
-    "ap_signal": ("AP signal unusual / dead channels", "signal"),
-    "wf_signal": ("Waveform signal unusual", "signal"),
-    "depth": ("More typical at another depth", "position"),
-    "swap": ("More typical on the other probe's track", "position"),
+GROUPS = {  # group of tests: (name, color)
+    "band": ("Unlike nearby insertions", BLUE),
+    "signal": ("Unusual signal", ORANGE),
+    "position": ("More typical elsewhere", AQUA),
 }
-FAMILY_COLOR = {"band": BLUE, "signal": ORANGE, "position": AQUA}
-FAMILY_LABEL = {"band": "Band vs local reference", "signal": "Signal anywhere", "position": "Position"}
-BAD_TYPES = {  # bad type of the QC table -> (label, color)
-    "alignment": ("Alignment", BLUE),
-    "lf": ("LF only", ORANGE),
-    "ap/waveform": ("AP / waveform only", AQUA),
-    "several": ("LF and AP / waveform", YELLOW),
+TESTS = {  # name: (label, group)
+    "lf_outlier": ("LF band", "band"),
+    "ap_outlier": ("AP band", "band"),
+    "wf_outlier": ("Waveforms", "band"),
+    "lf_signal": ("LF signal", "signal"),
+    "ap_signal": ("AP signal, dead channels", "signal"),
+    "wf_signal": ("Waveform signal", "signal"),
+    "depth": ("At another depth", "position"),
+    "swap": ("On the other probe's track", "position"),
 }
 PLANTED = {  # family -> (label, color, planted problems)
-    "position": ("Position errors", AQUA, ("shift_deeper_500", "shift_shallower_500", "lateral_1mm")),
+    "position": ("Moved probe", AQUA, ("shift_deeper_500", "shift_shallower_500", "lateral_1mm")),
     "lf": ("Foreign or noisy LF band", ORANGE, ("lf_swap_full", "lf_swap_half", "lf_noise")),
     "ap": ("Foreign or noisy AP band", BLUE, ("ap_swap_full", "ap_swap_half", "ap_noise")),
 }
 SPLIT_LABEL = {"train": "Training", "validation": "Validation", "test": "Test"}
 
 
-def bad_type(t: str) -> str:
-    if t == "alignment":
-        return "alignment"
-    if t == "lf":
-        return "lf"
-    if t in ("ap+waveform", "waveform", "ap"):
-        return "ap/waveform"
-    return "several"
-
-
 def style_axes(ax):
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def panel_label(fig, ax, label, dx=-0.05, dy=0.012):
-    box = ax.get_position()
-    fig.text(box.x0 + dx, box.y1 + dy, label, fontweight="bold", fontsize=9, ha="left", va="bottom")
+def failed_groups(q: pd.DataFrame, level: str) -> pd.DataFrame:
+    """Per insertion bad at ``level``: whether it failed a test of each group (the tests of the rule
+    that marked it, ``<level>_failed``)."""
+    bad = q[q[f"{level}_bad"]]
+    failed = bad[f"{level}_failed"].fillna("").str.split(";")
+    return pd.DataFrame({g: failed.map(lambda ts, g=g: any(TESTS.get(t, ("", ""))[1] == g for t in ts))
+                         for g in GROUPS}, index=bad.index)
 
 
-# %% Panel a: the logic ---------------------------------------------------------------------------
-def _box(ax, x, y, w, h, text, *, fc="white", ec=INK, fs=5.5, weight="normal"):
-    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.004,rounding_size=0.012",
-                                fc=fc, ec=ec, lw=0.6, transform=ax.transAxes, clip_on=False))
-    ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, fontweight=weight,
-            transform=ax.transAxes, linespacing=1.25)
+# %% Panel a: schematic ---------------------------------------------------------------------------
+def _brain(ax, x0, y0, w, h):
+    """A piece of brain: four regions stacked in depth, inside a rounded outline."""
+    outline = FancyBboxPatch((x0, y0), w, h, boxstyle="round,pad=0,rounding_size=1.0", fc="none", ec=GREY, lw=0.5,
+                             zorder=2)
+    ax.add_patch(outline)
+    edges = y0 + h * np.array([0.0, 0.3, 0.52, 0.76, 1.0])
+    for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        band = Rectangle((x0, a), w, b - a, fc=REGION_COLORS[k], ec="none", zorder=1)
+        ax.add_patch(band)
+        band.set_clip_path(outline)
 
 
-def _arrow(ax, x0, y0, x1, y1):
-    ax.add_patch(FancyArrowPatch((x0, y0), (x1, y1), arrowstyle="-|>", mutation_scale=7, lw=0.7,
-                                 color=INK, transform=ax.transAxes, clip_on=False))
+def _probe(ax, x, y_tip, y_top, color, *, lw=0.6, ls="-", fill=None, channels=True, z=4):
+    """A probe shank from its tip to the top; channels as dots."""
+    w = 0.75
+    shape = Polygon([(x - w / 2, y_top), (x + w / 2, y_top), (x + w / 2, y_tip + 0.9), (x, y_tip),
+                     (x - w / 2, y_tip + 0.9)], closed=True, fc=fill or "white", ec=color, lw=lw, ls=ls, zorder=z)
+    ax.add_patch(shape)
+    if channels:
+        ys = np.arange(y_tip + 1.3, y_top - 0.3, 1.0)
+        ax.scatter(np.full(len(ys), x), ys, s=1.2, color=color, lw=0, zorder=z + 1)
 
 
-def plot_logic(ax):
+def _arrow(ax, p0, p1, *, color=INK, style="-|>", lw=0.6, rad=0.0, ms=6):
+    ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle=style, mutation_scale=ms, lw=lw, color=color,
+                                 connectionstyle=f"arc3,rad={rad}", shrinkA=0, shrinkB=0, zorder=6))
+
+
+def _heading(ax, x, name, color, sub):
+    ax.text(x, 26.0, name, ha="left", va="top", fontsize=6.5, fontweight="bold", color=color)
+    ax.text(x, 24.2, sub, ha="left", va="top", fontsize=5.2, color=MUTED, linespacing=1.15)
+
+
+def plot_schematic(ax):
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 26)
+    ax.set_aspect("equal")
+    ax.set_anchor("W")
     ax.set_axis_off()
-    inputs = [
-        "Recorded features\n(LF, AP, waveforms; per channel)",
-        "Recorded channel\npositions",
-        "Other insertions' recordings\nwithin 300 µm (local reference)",
-        "Signals of all insertions\n(robust fingerprints)",
-    ]
-    ys = [0.76, 0.52, 0.28, 0.04]
-    for y, t in zip(ys, inputs):
-        _box(ax, 0.0, y, 0.17, 0.19, t, fc="#f3f2ee")
-    ax.text(0.085, 1.0, "Inputs (data only)", ha="center", va="bottom", fontsize=6, fontweight="bold",
-            transform=ax.transAxes)
-    fams = [
-        ("band", "Band unlike what nearby insertions record\n(at the recorded positions; median over features and channels)",
-         "LF  ·  AP  ·  waveforms"),
-        ("signal", "Signal unusual wherever the probe is",
-         "LF fingerprint, 1/f fit  ·  AP fingerprint, ≥20% dead or noisy channels  ·  waveforms"),
-        ("position", "Recording more typical elsewhere",
-         "at another depth along the probe (±1 mm)  ·  on the other probe's track (same session)"),
-    ]
-    x0, w = 0.215, 0.45
-    for (fam, head, body), y in zip(fams, (0.68, 0.36, 0.04)):
-        ax.add_patch(FancyBboxPatch((x0, y), w, 0.27, boxstyle="round,pad=0.004,rounding_size=0.012",
-                                    fc="white", ec=FAMILY_COLOR[fam], lw=1.0, transform=ax.transAxes,
-                                    clip_on=False))
-        ax.text(x0 + 0.01, y + 0.185, head, ha="left", va="center", fontsize=5.5, fontweight="bold",
-                color=INK, transform=ax.transAxes, linespacing=1.2)
-        ax.text(x0 + 0.01, y + 0.06, body, ha="left", va="center", fontsize=5.1, color=MUTED,
-                transform=ax.transAxes)
-    ax.text(x0 + w / 2, 1.0, "Eight failure cases (no model, no auto-alignment, no label)", ha="center",
-            va="bottom", fontsize=6, fontweight="bold", transform=ax.transAxes)
-    for y in ys:
-        _arrow(ax, 0.172, y + 0.095, 0.21, np.clip(y + 0.095, 0.17, 0.82))
-    _box(ax, 0.70, 0.36, 0.13, 0.42,
-         "Robust z per case\n\nYeo–Johnson transform,\nmedian and MAD\nover all insertions,\ntwo passes", fc="#f3f2ee")
-    _box(ax, 0.87, 0.52, 0.13, 0.40,
-         f"Level {LEVEL}\n\nbad when one case\nexceeds 2.5 SD,\nor two exceed 1.5 SD", fc="white", weight="bold")
-    _box(ax, 0.87, 0.06, 0.13, 0.36,
-         "Labels per component\nalignment · LF ·\nAP · waveform\n(good / review / bad)", fc="white")
-    for y in (0.815, 0.495, 0.175):
-        _arrow(ax, 0.668, y, 0.697, 0.57)
-    _arrow(ax, 0.832, 0.62, 0.865, 0.70)
-    _arrow(ax, 0.935, 0.515, 0.935, 0.425)
+
+    # 1. Unlike nearby insertions: each band against the recordings within 300 um.
+    name, color = GROUPS["band"]
+    _heading(ax, 0.3, name, color, "each band against the recordings\nof other insertions within 300 µm")
+    _brain(ax, 0.5, 1.5, 12.5, 18.0)
+    for x, tip in ((3.0, 6.5), (4.9, 9.5), (9.6, 5.0), (11.3, 8.5)):
+        _probe(ax, x, tip, 19.5, GREY, channels=False)
+    ax.add_patch(Circle((7.25, 11.5), 4.8, fc="none", ec=color, lw=0.6, ls=(0, (2, 1.5)), zorder=3))
+    _probe(ax, 7.25, 3.5, 19.5, color, lw=0.8)
+    _arrow(ax, (7.25, 11.5), (7.25 + 4.8 * np.cos(-0.6), 11.5 + 4.8 * np.sin(-0.6)), color=color, style="-", lw=0.5)
+    ax.text(11.6, 7.4, "300 µm", fontsize=4.6, color=color, ha="center", va="top", zorder=7)
+    # Depth profiles of one feature: the nearby insertions (grey) and this insertion (blue).
+    y = np.linspace(3.0, 19.5, 80)
+    for k, phase in enumerate((0.0, 0.6, 1.1)):
+        ax.plot(18.0 + 1.2 * np.sin(y / 2.6 + phase) + 0.3 * k, y, color=GREY, lw=0.6)
+    bump = 3.6 * np.exp(-((y - 11.5) / 3.2) ** 2)
+    ax.plot(18.3 + 1.2 * np.sin(y / 2.6 + 0.4) + bump, y, color=color, lw=0.9)
+    _arrow(ax, (14.6, 19.5), (14.6, 3.0), color=MUTED, lw=0.5, ms=4)
+    ax.text(14.1, 11.2, "depth", rotation=90, fontsize=4.6, color=MUTED, ha="right", va="center")
+    ax.text(18.8, 1.4, "LF · AP · waveforms", fontsize=4.6, color=MUTED, ha="center", va="center")
+
+    # 2. Unusual signal: the insertion's fingerprint against every insertion's.
+    name, color = GROUPS["signal"]
+    _heading(ax, 27.0, name, color, "fingerprint of each band against\nall insertions, wherever they are")
+    xs = np.linspace(27.5, 47.0, 200)
+    dens = 12.5 * np.exp(-((xs - 34.0) / 3.4) ** 2) + 2.2 * np.exp(-((xs - 39.5) / 4.0) ** 2)
+    ax.fill_between(xs, 4.0, 4.0 + dens, color=GREY, alpha=0.35, lw=0)
+    ax.plot(xs, 4.0 + dens, color=GREY, lw=0.6)
+    ax.plot([27.5, 47.0], [4.0, 4.0], color=MUTED, lw=0.5)
+    ax.text(33.6, 9.0, "all\ninsertions", fontsize=4.8, color=MUTED, ha="center", va="center", linespacing=1.1)
+    ax.plot([44.6, 44.6], [4.0, 9.5], color=color, lw=1.1)
+    ax.scatter([44.6], [9.5], s=7, color=color, lw=0, zorder=5)
+    ax.text(44.6, 10.6, "this\ninsertion", fontsize=4.8, color=color, ha="center", va="bottom", linespacing=1.1)
+    ax.text(37.2, 2.4, "fingerprint (percentiles of each feature)", fontsize=4.6, color=MUTED, ha="center", va="center")
+    _probe(ax, 50.8, 3.5, 19.5, color, lw=0.8)
+    for yy in (6.3, 7.3, 12.3, 15.3, 16.3):
+        ax.plot(50.8, yy, marker="x", ms=2.6, mew=0.6, color=INK, zorder=7)
+    ax.text(49.6, 0.9, "≥ 20% dead\nor noisy channels", fontsize=4.6, color=MUTED, ha="center", va="center",
+            linespacing=1.1)
+
+    # 3. More typical elsewhere: the recording placed at another depth, or on the other probe's track.
+    name, color = GROUPS["position"]
+    _heading(ax, 55.0, name, color, "the same recording at another depth,\nor on the session's other probe track")
+    _brain(ax, 55.2, 1.5, 15.0, 18.0)
+    _probe(ax, 66.8, 6.0, 19.5, GREY, channels=False)
+    ax.text(66.8, 4.6, "other probe,\nsame session", fontsize=4.4, color=MUTED, ha="center", va="top", linespacing=1.1)
+    _probe(ax, 61.6, 6.6, 18.0, color, lw=0.5, ls=(0, (1.5, 1.2)), channels=False, z=3)
+    _probe(ax, 60.0, 4.0, 19.5, color, lw=0.8)
+    _arrow(ax, (58.2, 10.5), (58.2, 16.5), color=color, style="<|-|>", lw=0.5, ms=4)
+    ax.text(57.8, 13.5, "±1 mm", rotation=90, fontsize=4.6, color=color, ha="right", va="center")
+    _arrow(ax, (61.0, 15.8), (65.9, 15.8), color=color, style="<|-|>", lw=0.5, rad=-0.35, ms=4)
+    ax.text(63.5, 17.6, "swap", fontsize=4.6, color=color, ha="center", va="bottom")
+
+    # 4. Robust z-scores and the level rule.
+    _heading(ax, 77.0, "8 tests → robust z-scores", INK, "Yeo–Johnson transform, median and MAD\nover all insertions, two passes")
+    x0, x1, zmax = 78.0, 99.0, 4.0
+    to_x = lambda z: x0 + (x1 - x0) * z / zmax  # noqa: E731
+    yl = 15.0
+    ax.plot([x0, x1], [yl, yl], color=MUTED, lw=0.5)
+    for zt, lab in ((0, "0"), (1.5, "1.5"), (2.5, "2.5 SD")):
+        ax.plot([to_x(zt)] * 2, [yl - 0.5, yl + 0.5], color=MUTED, lw=0.5)
+        ax.text(to_x(zt), yl - 1.0, lab, fontsize=4.6, color=MUTED, ha="center", va="top")
+    for zt in (1.5, 2.5):
+        ax.plot([to_x(zt)] * 2, [yl + 0.5, yl + 2.6], color=MUTED, lw=0.4, ls=(0, (1.5, 1.2)))
+    example = {"band": (0.3, 1.9, 0.8), "signal": (0.5, 1.7, 0.2), "position": (0.9, 0.4)}  # an insertion bad at L3
+    for g, zs in example.items():
+        ax.scatter([to_x(zv) for zv in zs], [yl + 1.5] * len(zs), s=9, color=GROUPS[g][1], lw=0, zorder=5)
+    ax.text(x0, yl + 3.0, "the 8 tests of one insertion:\ntwo beyond 1.5 SD", fontsize=4.6, color=MUTED, ha="left",
+            va="bottom", linespacing=1.1)
+    ax.add_patch(FancyBboxPatch((78.0, 1.5), 21.0, 8.0, boxstyle="round,pad=0,rounding_size=0.8", fc=PAPER, ec=INK,
+                                lw=0.6))
+    ax.text(88.5, 7.6, f"Level {LEVEL}: bad when", fontsize=5.6, fontweight="bold", ha="center", va="center")
+    ax.text(88.5, 4.4, "one test exceeds 2.5 SD,\nor two exceed 1.5 SD", fontsize=5.4, ha="center", va="center",
+            linespacing=1.2)
+    _arrow(ax, (88.5, 12.2), (88.5, 9.8))
+    for xa, ya in ((24.6, 11.0), (53.0, 11.0), (71.0, 11.0)):
+        _arrow(ax, (xa, ya), (xa + 1.6, ya), color=MUTED, lw=0.5, ms=4)
 
 
-# %% Panels b-g ------------------------------------------------------------------------------------
+# %% Panels b-d ----------------------------------------------------------------------------------
 def plot_failures(ax, q: pd.DataFrame):
     names = list(TESTS)[::-1]
     y = np.arange(len(names))
@@ -170,37 +220,42 @@ def plot_failures(ax, q: pd.DataFrame):
         dead = q["sig_bad_channel_frac"] > 0.2
         strong[k] = int(((q["z_ap_signal"] > 2.5) | dead).sum())
         moderate[k] = int(((q["z_ap_signal"] > 1.5) | dead).sum())
-    colors = [FAMILY_COLOR[TESTS[n][1]] for n in names]
-    ax.barh(y, moderate, color=colors, alpha=0.35, height=0.72, label="> 1.5 SD")
-    ax.barh(y, strong, color=colors, height=0.72, label="> 2.5 SD")
+    colors = [GROUPS[TESTS[n][1]][1] for n in names]
+    ax.barh(y, moderate, color=colors, alpha=0.35, height=0.72)
+    ax.barh(y, strong, color=colors, height=0.72)
     for yi, a, b in zip(y, strong, moderate):
         ax.text(b + 1.5, yi, f"{a} / {b}", va="center", fontsize=5.2, color=INK)
     ax.set_yticks(y, [TESTS[n][0] for n in names], fontsize=5.5)
-    ax.set_xlabel("Insertions failing (> 2.5 SD / > 1.5 SD)")
+    for tick, n in zip(ax.get_yticklabels(), names):
+        tick.set_color(GROUPS[TESTS[n][1]][1])
+    ax.set_xlabel("Insertions failing the test")
     ax.set_xlim(0, moderate.max() * 1.3)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in FAMILY_COLOR.values()]
-    ax.legend(handles, FAMILY_LABEL.values(), frameon=False, fontsize=5, loc="lower right")
+    # The colors are the groups of tests of panel a (and the tick labels); the shades, the two limits.
+    handles = [plt.Rectangle((0, 0), 1, 1, color=GREY), plt.Rectangle((0, 0), 1, 1, color=GREY, alpha=0.35)]
+    ax.legend(handles, ["beyond 2.5 SD", "beyond 1.5 SD"], frameon=False, fontsize=5, loc="lower right",
+              handlelength=1.2)
     style_axes(ax)
 
 
 def plot_levels(ax, q: pd.DataFrame):
     x = np.arange(len(LEVELS))
-    bottom = np.zeros(len(LEVELS))
-    for key, (label, color) in BAD_TYPES.items():
-        v = np.array([(q[f"{L}_bad"] & q[f"{L}_bad_type"].map(bad_type).eq(key)).sum() for L in LEVELS])
-        ax.bar(x, v, bottom=bottom, color=color, width=0.65, label=label, edgecolor="white", lw=0.5)
-        bottom += v
-    for xi, L, tot in zip(x, LEVELS, bottom):
-        ax.text(xi, tot + 6, f"{tot:.0f}\n({100 * tot / len(q):.0f}%)", ha="center", va="bottom", fontsize=5,
+    total = np.array([int(q[f"{L}_bad"].sum()) for L in LEVELS])
+    ax.bar(x, total, width=0.8, color=PAPER, edgecolor=GREY, lw=0.5, label="Marked bad")
+    width = 0.2
+    for k, (g, (name, color)) in enumerate(GROUPS.items()):
+        v = np.array([int(failed_groups(q, L)[g].sum()) for L in LEVELS])
+        ax.bar(x + (k - 1) * width, v, width=width * 0.92, color=color, label=f"failing: {name.lower()}")
+    for xi, L, tot in zip(x, LEVELS, total):
+        ax.text(xi, tot + 6, f"{tot}\n({100 * tot / len(q):.0f}%)", ha="center", va="bottom", fontsize=5,
                 fontweight="bold" if L == LEVEL else "normal")
     ax.set_xticks(x, [f"{L}\n{LEVEL_RULES[L]}" for L in LEVELS], fontsize=5)
     for lab in ax.get_xticklabels():
         if lab.get_text().startswith(LEVEL):
             lab.set_fontweight("bold")
     ax.text(-0.02, -0.075, "tests > SD", transform=ax.transAxes, ha="right", va="top", fontsize=5, color=MUTED)
-    ax.set_ylabel(f"Insertions marked bad (of {len(q):,})")
-    ax.set_ylim(0, bottom.max() * 1.3)
-    ax.legend(frameon=False, fontsize=5, loc="upper left")
+    ax.set_ylabel(f"Insertions (of {len(q):,})")
+    ax.set_ylim(0, total.max() * 1.32)
+    ax.legend(frameon=False, fontsize=4.8, loc="upper left", handlelength=1.2)
     style_axes(ax)
 
 
@@ -220,9 +275,9 @@ def plot_removed(ax, q: pd.DataFrame, split: dict):
     ax.set_ylim(-0.5, 0.5)
     ax.set_xticks([])
     ax.set_yticks([])
-    ax.set_title(f"The {len(bad)} insertions bad at {LEVEL}, by set of the automatic split", fontsize=6, pad=2)
-    ax.legend(frameon=False, fontsize=4.8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.05),
-              handlelength=1.0, columnspacing=1.2)
+    ax.set_title(f"The {len(bad)} insertions bad at {LEVEL}, by set of the split", fontsize=5.5, pad=2)
+    ax.legend(frameon=False, fontsize=4.6, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.05),
+              handlelength=0.9, columnspacing=0.9, handletextpad=0.4)
     ax.spines[["top", "right", "left", "bottom"]].set_visible(False)
 
 
@@ -245,106 +300,42 @@ def plot_calibration(ax, q, fakes):
     ax.set_xticks(x, LEVELS)
     ax.set_ylabel("Marked bad (%)")
     ax.set_ylim(0, 60)
-    ax.legend(frameon=False, fontsize=4.8, loc="upper left")
-    ax.set_title(f"Planted problems ({len(sources)} random insertions)", fontsize=6, pad=7)
-    style_axes(ax)
-
-
-def plot_posthoc_r2(ax, post: pd.DataFrame):
-    x = np.arange(len(LEVELS))
-    post = post.set_index("level").reindex(LEVELS)
-    ax.plot(x, post["r2_pass"], color=BLUE, lw=1.4, marker="o", ms=3, label="Test insertions that pass")
-    ax.plot(x, post["r2_fail"], color=ORANGE, lw=1.4, marker="o", ms=3, label="Test insertions that fail")
-    for xi, n in zip(x, post["n_fail"]):
-        ax.text(xi, 1.0, f"{n}", transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=5, color=MUTED)
-    ax.axvline(LEVELS.index(LEVEL), color=GREY, lw=0.6, zorder=0)
-    ax.axhline(0, color=GREY, lw=0.5)
-    ax.set_xticks(x, LEVELS)
-    ax.set_ylabel("Held-out R² (model trained without QC)")
-    ax.legend(frameon=False, fontsize=4.8, loc="center right")
-    ax.set_title("Post hoc: atlas fit (n failing above)", fontsize=6, pad=10)
-    style_axes(ax)
-
-
-def plot_posthoc_alignment(ax, al: pd.DataFrame, q: pd.DataFrame):
-    x = np.arange(len(LEVELS))
-    d = al.set_index("pid")["mean_distance_um"]
-    for k, (bad, color, label) in enumerate(((False, BLUE, "pass"), (True, ORANGE, "fail"))):
-        med, lo, hi = [], [], []
-        for L in LEVELS:
-            v = d[q.loc[d.index, f"{L}_bad"].to_numpy() == bad]
-            med.append(v.median())
-            lo.append(v.quantile(0.25))
-            hi.append(v.quantile(0.75))
-        med, lo, hi = map(np.array, (med, lo, hi))
-        dx = (k - 0.5) * 0.18
-        ax.errorbar(x + dx, med, yerr=[med - lo, hi - med], fmt="o", ms=3, color=color, lw=0.9, capsize=1.5,
-                    label=f"Test insertions that {label}")
-    ax.axvline(LEVELS.index(LEVEL), color=GREY, lw=0.6, zorder=0)
-    ax.set_xticks(x, LEVELS)
-    ax.set_ylabel("Auto-alignment error (µm; median, IQR)")
-    ax.set_ylim(0, 1150)
-    ax.legend(frameon=False, fontsize=4.8, loc="upper center")
-    ax.set_title("Post hoc: auto-alignment error", fontsize=6, pad=10)
-    style_axes(ax)
-
-
-def plot_retrain(ax, r2: pd.DataFrame):
-    r2 = r2.set_index("model")
-    x = np.arange(len(LEVELS))
-    y = 100 * r2.loc[list(LEVELS), "delta_common"]
-    lo = 100 * r2.loc[list(LEVELS), "lo_common"]
-    hi = 100 * r2.loc[list(LEVELS), "hi_common"]
-    ax.errorbar(x, y, yerr=[y - lo, hi - y], fmt="o", ms=3, color=INK, lw=0.9, capsize=1.5)
-    ax.axhline(0, color=GREY, lw=0.6)
-    ax.axvline(LEVELS.index(LEVEL), color=GREY, lw=0.6, zorder=0)
-    ax.set_xticks(x, [f"{L}\n{int(r2.loc[L, 'n_train'])}" for L in LEVELS])
-    ax.text(-0.02, -0.11, "training\ninsertions", transform=ax.transAxes, ha="right", va="top", fontsize=4.8,
-            color=MUTED)
-    ax.set_ylabel("Held-out R² change vs no QC (×100)")
-    ax.set_title("Retrained without the bad insertions\n(test insertions that pass every level)",
-                 fontsize=6, pad=2)
+    ax.legend(frameon=False, fontsize=4.8, loc="upper left", handlelength=1.6)
+    ax.set_title(f"Problems planted in {len(sources)} random insertions", fontsize=6, pad=3)
     style_axes(ax)
 
 
 def make_figure(save_path: Path = SAVE_PATH):
-    import json
-
     figure_style()
     q = pd.read_parquet(QC_TABLE)
     fakes = pd.read_parquet(FAKES_TABLE)
-    r2 = pd.read_csv(RETRAIN_DIR / "r2_levels.csv")
-    post = pd.read_csv(RETRAIN_DIR / "r2_posthoc.csv")
-    al = pd.read_csv(RETRAIN_DIR / "alignment_metrics_v5.csv")
-    al = al[al["model"].eq("none") & al["error"].isna()]
     split = json.loads(SPLIT_ALL.read_text())  # the automatic split, before the QC exclusion
-    print(f"[supp_fig_qc] {len(q)} insertions; {LEVEL}: {int(q[f'{LEVEL}_bad'].sum())} bad")
+    groups = failed_groups(q, LEVEL)
+    print(f"[supp_fig_qc] {len(q)} insertions; {LEVEL}: {len(groups)} bad; failing a test of each group:",
+          groups.sum().to_dict(), "; of one group only:", groups[groups.sum(axis=1).eq(1)].sum().to_dict())
 
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 9.0)
-    outer = fig.add_gridspec(3, 1, height_ratios=[0.8, 1.2, 1.15], hspace=0.3,
-                             left=0.07, right=0.98, top=0.96, bottom=0.07)
-    ax_a = fig.add_subplot(outer[0])
-    plot_logic(ax_a)
-    gs_b = GridSpecFromSubplotSpec(2, 2, subplot_spec=outer[1], width_ratios=[1.0, 1.15],
-                                   height_ratios=[1.0, 0.16], wspace=0.55, hspace=0.75)
-    ax_b = fig.add_subplot(gs_b[:, 0])
+    fig.set_size_inches(fig.get_size_inches()[0], 4.9)
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.15], hspace=0.3, left=0.07, right=0.985, top=0.95,
+                             bottom=0.1)
+    row = outer[0].get_position(fig)
+    ax_a = fig.add_axes([0.005, row.y0, row.x1 - 0.005, row.height])  # the schematic spans the full width
+    plot_schematic(ax_a)
+    gs = GridSpecFromSubplotSpec(2, 3, subplot_spec=outer[1], width_ratios=[1.0, 1.0, 0.85],
+                                 height_ratios=[1.0, 0.13], wspace=0.5, hspace=0.95)
+    ax_b = fig.add_subplot(gs[:, 0])
     plot_failures(ax_b, q)
-    ax_c = fig.add_subplot(gs_b[0, 1])
+    ax_c = fig.add_subplot(gs[0, 1])
     plot_levels(ax_c, q)
-    ax_c2 = fig.add_subplot(gs_b[1, 1])
+    ax_c2 = fig.add_subplot(gs[1, 1])
     plot_removed(ax_c2, q, split)
-    gs_d = GridSpecFromSubplotSpec(1, 4, subplot_spec=outer[2], wspace=0.55)
-    ax_d, ax_e, ax_f, ax_g = (fig.add_subplot(gs_d[i]) for i in range(4))
+    ax_d = fig.add_subplot(gs[:, 2])
     plot_calibration(ax_d, q, fakes)
-    plot_posthoc_r2(ax_e, post)
-    plot_posthoc_alignment(ax_f, al, q)
-    plot_retrain(ax_g, r2)
-    panel_label(fig, ax_a, "a", dx=-0.06, dy=0.0)
-    panel_label(fig, ax_b, "b", dx=-0.17)
-    panel_label(fig, ax_c, "c", dx=-0.075)
-    for ax, lab in zip((ax_d, ax_e, ax_f, ax_g), "defg"):
-        panel_label(fig, ax, lab, dx=-0.055)
+    panel_label(ax_a, "a")
+    panel_label(ax_b, "b")
+    panel_label([ax_c, ax_c2], "c")
+    panel_label(ax_d, "d")
+    place_panel_labels(fig, columns=["ab"])
     save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)

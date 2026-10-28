@@ -1,12 +1,13 @@
-"""Figure 6: electrophysiology-only probe localization.
+"""Figure 7 of the paper (historical script name figure6.py): electrophysiology-only probe localization.
 
 a. An example held-out insertion through the isocortex, the hippocampal formation and the thalamus:
    its recording on the manual alignment, averaged in 100 µm depth bins, and the likelihood of one
    bin in each of the three regions over the brain under the channel-level model. A single bin matches several regions; the sequence of bins along the probe,
    with the planned trajectory as a prior, does not.
-b. Held-out insertions: Cosmos accuracy, Beryl accuracy and mean channel distance of the planned
+b. Held-out insertions: Cosmos accuracy, Beryl accuracy and channel distance of the planned
    trajectory, the ephys-only localization and the histology-based alignment (channel-level cost
-   along the reconstructed histological track). Boxes: median and quartiles.
+   along the reconstructed histological track). Boxes: median and quartiles. The channel distance of
+   an insertion is the median distance of its channels.
 
 The trajectory parameterisation, the score and the simulated annealing are described in the
 methods. The per-insertion scores and results come from
@@ -21,7 +22,6 @@ import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
-from scipy.stats import wilcoxon
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
@@ -35,6 +35,7 @@ from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
+from _panel_labels import panel_label, place_panel_labels
 from _release import CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
@@ -55,13 +56,15 @@ BIN_COLORS = ("tab:blue", "tab:orange", "tab:purple")
 HUMAN_COLOR = "tab:red"
 BOUNDARY_ALPHA = 0.45  # region boundaries drawn over the likelihood maps
 MAP_SMOOTH_UM = 75.0  # Gaussian sigma of the display smoothing of the likelihood maps
+DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 DISTANCE_MAX_UM = 2000.0  # larger distances are drawn at this value
 SAVE_PATH = FIGURES_DIR / "figure6_ephys_only_localization.pdf"
 
 
 # %% Data ----------------------------------------------------------------------------------------
 def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MISSING) -> pd.DataFrame:
-    """Per-insertion scores of both methods, on the insertions both scored."""
+    """Per-insertion scores of both methods, each on every insertion it scored (the ephys-only
+    localization needs a usable planned trajectory, which one test insertion lacks)."""
     if run_missing:
         pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG), "test")
         run_alignments(
@@ -71,18 +74,16 @@ def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MI
             split_of={p: "test" for p in pids},
         )
     df = pd.read_csv(alignment_dir / "alignment_metrics.csv")
-    df = df[df["method"].isin(METHODS) & df["error"].isna()]
-    paired = df.groupby("pid")["method"].nunique() == len(METHODS)
-    return df[df["pid"].isin(paired.index[paired])]
+    return df[df["method"].isin(METHODS) & df["error"].isna()]
 
 
 def pick_example(df: pd.DataFrame, brain_atlas=None, regions=EXAMPLE_REGIONS) -> str:
     """Of the insertions with at least EXAMPLE_MIN_CHANNELS manually aligned channels in each Cosmos
     region of ``regions`` (all insertions when None), the one whose ephys-only Cosmos accuracy and
-    mean channel distance are both closest to their medians over all insertions (sum of the
+    channel distance are both closest to their medians over all insertions (sum of the
     distances of their percentile ranks to 0.5)."""
     e = df[df.method == "ephys_only"].set_index("pid")
-    gap_all = (e["cosmos_acc"].rank(pct=True) - 0.5).abs() + (e["mean_distance_um"].rank(pct=True) - 0.5).abs()
+    gap_all = (e["cosmos_acc"].rank(pct=True) - 0.5).abs() + (e[DISTANCE].rank(pct=True) - 0.5).abs()
     if regions:
         brain_atlas = brain_atlas or AllenAtlas()
         keep = []
@@ -98,24 +99,22 @@ def pick_example(df: pd.DataFrame, brain_atlas=None, regions=EXAMPLE_REGIONS) ->
 
 
 
-def wide_scores(df: pd.DataFrame, column: str) -> pd.DataFrame:
-    """One row per insertion, one column per method of ORDER (the planned trajectory included)."""
-    wide = df.pivot(index="pid", columns="method", values=column).dropna()
-    plan = df[df.method == METHODS[0]].set_index("pid").loc[wide.index, f"planned_{column}"]
-    return wide.assign(planned=plan.to_numpy(dtype=float))[list(ORDER)]
+def wide_scores(df: pd.DataFrame, column: str) -> dict:
+    """Per method of ORDER, the scores of every insertion it scored; the planned trajectory on the
+    insertions with a usable plan (those the ephys-only localization scored)."""
+    by = {m: df[df.method == m].set_index("pid")[column].dropna() for m in METHODS}
+    plan = df[df.method == "histology"].set_index("pid")[f"planned_{column}"]
+    by["planned"] = plan.reindex(by["ephys_only"].index).dropna()
+    return {m: by[m] for m in ORDER}
 
 
 def summary(df: pd.DataFrame) -> pd.DataFrame:
-    """Median and mean of each score and method, with the paired Wilcoxon p of ephys-only vs the
-    other two (printed for the text and the caption)."""
+    """Median of each score and method over the insertions (printed for the text and the caption)."""
     rows = []
-    for column in ("cosmos_acc", "beryl_acc", "mean_distance_um"):
+    for column in ("cosmos_acc", "beryl_acc", DISTANCE):
         w = wide_scores(df, column)
         for m in ORDER:
-            row = dict(score=column, method=m, n=len(w), median=w[m].median(), mean=w[m].mean())
-            if m != "ephys_only":
-                row["p_vs_ephys_only"] = wilcoxon(w[m], w["ephys_only"]).pvalue
-            rows.append(row)
+            rows.append(dict(score=column, method=m, n=len(w[m]), median=w[m].median()))
     return pd.DataFrame(rows)
 
 
@@ -281,16 +280,11 @@ def panel_b(ax, df, column, ylabel, *, fmt, clip=None):
                boxprops=dict(facecolor="none", edgecolor="0.15", lw=0.8),
                medianprops=dict(color="k", lw=1.4), whiskerprops=dict(color="0.15", lw=0.8),
                capprops=dict(color="0.15", lw=0.8))
-    ax.set_xticks(range(len(ORDER)), [LABELS[m] for m in ORDER], fontsize=5.5)
+    ax.set_xticks(range(len(ORDER)), [f"{LABELS[m]}\nn = {len(w[m])}" for m in ORDER], fontsize=5.5)
     ax.set_xlim(-0.6, len(ORDER) - 0.4)
     ax.set_ylabel(ylabel)
     ax.tick_params(axis="y", labelsize=5)
     ax.spines[["top", "right"]].set_visible(False)
-
-
-def panel_label(fig, ax, label, dx=-0.05):
-    box = ax.get_position()
-    fig.text(box.x0 + dx, box.y1 + 0.02, label, fontweight="bold", fontsize=9, ha="left", va="bottom")
 
 
 # %% Figure --------------------------------------------------------------------------------------
@@ -303,7 +297,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     pid = EXAMPLE_PID or pick_example(df, brain_atlas)
     scores = df[(df.method == "ephys_only") & (df.pid == pid)].iloc[0]
     print(f"[figure6] example insertion {pid}: Cosmos {scores['cosmos_acc']:.3f}, "
-          f"{scores['mean_distance_um']:.0f} um")
+          f"{scores[DISTANCE]:.0f} um")
 
     # The example's depth bins, as in its held-out localization.
     res = np.load(ALIGNMENT_DIR / "results" / "ephys_only" / f"{pid}.npz", allow_pickle=True)
@@ -325,15 +319,16 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     axes_b = [fig.add_subplot(gs_b[i]) for i in range(3)]
     panel_b(axes_b[0], df, "cosmos_acc", "Cosmos accuracy", fmt="{:.2f}")
     panel_b(axes_b[1], df, "beryl_acc", "Beryl accuracy", fmt="{:.2f}")
-    panel_b(axes_b[2], df, "mean_distance_um", "Mean channel distance (µm)", fmt="{:.0f} µm",
+    panel_b(axes_b[2], df, DISTANCE, "Channel distance (µm)", fmt="{:.0f} µm",
             clip=DISTANCE_MAX_UM)
     for ax in axes_b[:2]:
         ax.set_ylim(0, 1.0)
     axes_b[2].set_ylim(0, DISTANCE_MAX_UM)
     axes_b[2].set_yticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", f"≥{DISTANCE_MAX_UM:.0f}"])
 
-    for ax, letter in zip((ax_a, axes_b[0]), "ab"):
-        panel_label(fig, ax, letter)
+    panel_label(ax_a, "a")
+    panel_label(axes_b[0], "b")
+    place_panel_labels(fig)
     save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)

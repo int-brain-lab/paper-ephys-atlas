@@ -3,8 +3,9 @@ histology-based auto-alignment.
 
 a. One held-out insertion: the channel-level cost matrix and the fused channel + unit cost matrix,
    each with its dynamic-time-warping path and the human alignment for reference.
-b. Per held-out insertion, the high-confidence Cosmos accuracy, Beryl accuracy and mean channel
-   distance of the channel-only and the channel + unit alignments (paired insertions only).
+b. Per held-out insertion, the high-confidence Cosmos accuracy, Beryl accuracy and channel
+   distance (median over the channels of the insertion) of the channel-only and the channel + unit
+   alignments (paired insertions only).
 
 The alignments come from ``ibleatools/scripts/run_alignment_heldout.py`` (the reconstructed
 histology track, ``--trace picks``); insertions missing from its output are aligned here first.
@@ -18,7 +19,6 @@ import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.ticker import MaxNLocator
-from scipy.stats import wilcoxon
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
@@ -31,6 +31,7 @@ from ephysatlas.alignment.result import AlignmentResult
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
+from _panel_labels import panel_label, place_panel_labels
 from _release import (
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
@@ -43,19 +44,21 @@ from _release import (
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}_unit_{UNIT_MODEL_REVISION}"
-# Example of panel a: None picks the held-out insertion whose mean channel distance decreases most
+# Example of panel a: None picks the held-out insertion whose channel distance decreases most
 # with the unit evidence (an insertion whose channel-level cost is ambiguous along the trace).
 EXAMPLE_PID = None
 RUN_MISSING = True  # align held-out insertions missing from ALIGNMENT_DIR before plotting
 METHODS = ("histology", "histology_unit")
 LABELS = {"histology": "Channel only", "histology_unit": "Channel + unit"}
 COLORS = {"histology": "tab:blue", "histology_unit": "tab:orange"}
+DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 DISTANCE_MAX_UM = 1500.0  # larger distances are counted in the last bin
 SAVE_PATH = FIGURES_DIR / "supp_fig6_unit_alignment.pdf"
 
 
 def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MISSING) -> pd.DataFrame:
-    """Per-insertion metrics of both methods, on the insertions both aligned."""
+    """Per-insertion metrics of both methods, on the insertions both aligned; an insertion without
+    units keeps its channel-only alignment (the unit evidence adds nothing)."""
     if run_missing:
         pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG), "test")
         run_alignments(
@@ -66,15 +69,18 @@ def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MI
             split_of={p: "test" for p in pids},
         )
     df = pd.read_csv(alignment_dir / "alignment_metrics.csv")
+    no_units = df.loc[df["method"].eq(METHODS[1]) & df["error"].fillna("").str.contains("no unit evidence"), "pid"]
+    fallback = df[df["method"].eq(METHODS[0]) & df["pid"].isin(no_units)].assign(method=METHODS[1])
+    df = pd.concat([df[~(df["method"].eq(METHODS[1]) & df["pid"].isin(no_units))], fallback], ignore_index=True)
     df = df[df["method"].isin(METHODS) & df["error"].isna()]
     paired = df.groupby("pid")["method"].nunique() == len(METHODS)
     return df[df["pid"].isin(paired.index[paired])]
 
 
 def pick_example(df: pd.DataFrame) -> str:
-    """The insertion whose mean channel distance decreases most from the channel-only to the
+    """The insertion whose channel distance decreases most from the channel-only to the
     channel + unit alignment (both methods scored)."""
-    wide = df.pivot(index="pid", columns="method", values="mean_distance_um").dropna()
+    wide = df.pivot(index="pid", columns="method", values=DISTANCE).dropna()
     return str((wide[METHODS[0]] - wide[METHODS[1]]).idxmax())
 
 
@@ -108,24 +114,18 @@ def paired_histogram(ax, df: pd.DataFrame, column: str, xlabel: str, *, bins, fm
         if clip is not None:
             v = np.minimum(v, clip)
         m = float(np.median(wide[method]))
-        print(f"[supp_fig6] {column} {method}: median {m:.4f}, mean {np.mean(wide[method]):.4f}, n {len(wide)}")
+        print(f"[supp_fig6] {column} {method}: median {m:.4f}, n {len(wide)}")
         ax.hist(v, bins=bins, color=COLORS[method], alpha=0.55,
                 label=f"{LABELS[method]}, median {fmt.format(m)}")
         ax.axvline(m, color=COLORS[method], lw=1.2)
-    p = wilcoxon(wide[METHODS[0]], wide[METHODS[1]]).pvalue
-    ax.text(0.5, 1.0, f"n = {len(wide)}, paired Wilcoxon p = {p:.1g}", transform=ax.transAxes,
-            ha="center", va="bottom", fontsize=5.5)
+    ax.text(0.5, 1.0, f"n = {len(wide)} insertions", transform=ax.transAxes, ha="center", va="bottom",
+            fontsize=5.5)
     ax.set_xlabel(xlabel)
     ax.set_ylabel("Number of insertions")
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
     # Accuracies pile up near 1 and distances near 0: keep the legend on the emptier side.
     ax.legend(frameon=False, fontsize=5, loc="upper right" if "distance" in column else "upper left")
     ax.spines[["top", "right"]].set_visible(False)
-
-
-def panel_label(fig, ax, label, dx=-0.055):
-    box = ax.get_position()
-    fig.text(box.x0 + dx, box.y1 + 0.012, label, fontweight="bold", fontsize=9, ha="left", va="bottom")
 
 
 def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None):
@@ -149,7 +149,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None):
         result = AlignmentResult.load(ALIGNMENT_DIR / "results" / method / f"{pid}.npz")
         row = df[(df.pid == pid) & (df.method == method)].iloc[0]
         title = (f"{LABELS[method]}\nCosmos {row.cosmos_acc:.0%}, Beryl {row.beryl_acc:.0%}, "
-                 f"distance {row.mean_distance_um:.0f} µm")
+                 f"distance {row[DISTANCE]:.0f} µm")
         ax = fig.add_subplot(gs_a[3 * k])
         im = plot_cost(ax, result, human_trace_index(result, probe["human_xyz"]), title)
         cbar = fig.colorbar(im, cax=fig.add_subplot(gs_a[3 * k + 1]))
@@ -166,16 +166,17 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None):
                      bins=unit_bins, fmt="{:.2f}")
     paired_histogram(axes_b[1], df, "beryl_acc_high_conf", "Beryl accuracy (high confidence)",
                      bins=unit_bins, fmt="{:.2f}")
-    paired_histogram(axes_b[2], df, "mean_distance_um_high_conf",
-                     "Mean distance, high confidence (µm)",
+    paired_histogram(axes_b[2], df, f"{DISTANCE}_high_conf",
+                     "Channel distance (high confidence, µm)",
                      bins=np.linspace(0, DISTANCE_MAX_UM, 26), fmt="{:.0f} µm",
                      clip=DISTANCE_MAX_UM - 1e-6)
     axes_b[2].set_xticks([0, 500, 1000, 1500], ["0", "500", "1000", f"≥{DISTANCE_MAX_UM:.0f}"])
     for ax in axes_b[:2]:
         ax.set_xlim(0, 1)
 
-    panel_label(fig, axes_a[0], "a")
-    panel_label(fig, axes_b[0], "b")
+    panel_label(axes_a[0], "a")
+    panel_label(axes_b[0], "b")
+    place_panel_labels(fig)
     save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
