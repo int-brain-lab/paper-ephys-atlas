@@ -32,6 +32,7 @@ from ephysatlas.unit_level_encoder.baselines import RegionalGaussianBaseline, Sp
 
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
+from _panel_labels import panel_label, place_panel_labels
 from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
 from unit_level_vis import (
     probe_clustered_mean_se,
@@ -67,10 +68,11 @@ class FigureConfig:
     nll_samples_per_test_unit: int = 16
     nll_seeds: int = 5
     # Panel-b colour scale: per row, these quantiles of the observed TEST voxel means, centred on
-    # their median -- the spatial signal, not the unit-to-unit spread. The observed column shows the
+    # their median -- the spatial signal, not the unit-to-unit spread; the voxels beyond them
+    # saturate, so that the differences across the brain stay visible. The observed column shows the
     # voxels on the slice as dots of panel_b_dot_diameter_pt (larger than a voxel at print size, so
     # their colour stays visible).
-    panel_b_color_quantiles: tuple[float, float] = (0.02, 0.98)
+    panel_b_color_quantiles: tuple[float, float] = (0.10, 0.90)
     panel_b_cmap: str = "berlin"
     panel_b_dot_diameter_pt: float = 3.0
     # Panel a: per modality, candidates are drawn from this many random TEST units and kept when
@@ -147,34 +149,9 @@ def _centred_norm(values, quantiles) -> TwoSlopeNorm:
     return TwoSlopeNorm(vcenter=center, vmin=min(lo, center - eps), vmax=max(hi, center + eps))
 
 
-def _panel_label(ax, label):
-    ax.text(-0.08, 1.04, label, transform=ax.transAxes, fontweight="bold", ha="right", va="bottom")
-
-
-def _panel_label_right(fig, y, label, *, x=0.012):
-    """Place a panel label at the left side of the figure."""
-    fig.text(
-        float(x),
-        float(y),
-        label,
-        fontweight="bold",
-        ha="left",
-        va="bottom",
-    )
-
-
-def _panel_label_figure(fig, ax, label, *, x=None, dy=0.006):
-    """Anchor a panel label above its row so layout adjustments preserve it."""
-    ax.text(
-        -0.075 if x is None else float(x),
-        1.015 + float(dy),
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="left",
-        va="bottom",
-        clip_on=False,
-    )
+def _panel_label_figure(fig, ax, label, **_ignored):
+    """Register the label of the panel whose top-left axes is ``ax`` (placed by place_panel_labels)."""
+    panel_label(ax, label)
 
 
 # Panel a: (key in reconstruction_examples_all_modalities, column title).
@@ -671,6 +648,7 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
 
     fig.subplots_adjust(left=0.07, right=0.99, top=0.98, bottom=0.09)
     _size_voxel_markers(markers)
+    place_panel_labels(fig)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(fig_cfg.save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)

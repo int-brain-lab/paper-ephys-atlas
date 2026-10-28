@@ -39,6 +39,8 @@ from _release import (
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
+from _panel_labels import panel_label, place_panel_labels
+
 TARGET_PID = "2c7b7191-cb21-4f4e-ac8f-3345803337f7"
 
 def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
@@ -1599,15 +1601,7 @@ def _plot_panel_e_histograms(
 
 
 def _panel_label(ax, label):
-    ax.text(
-        -0.08,
-        1.04,
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
+    panel_label(ax, label)
 
 
 def load_alignment_summary_metrics(summary_csv):
@@ -2081,6 +2075,7 @@ def plot_auto_alignment_supplementary_figure(
     cbar.ax.tick_params(length=2, pad=1)
 
     fig.subplots_adjust(left=0.04, right=0.975, top=0.975, bottom=0.06)
+    place_panel_labels(fig, columns=["bd"])
 
     if save_path is not None:
         fig.savefig(

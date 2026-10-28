@@ -44,6 +44,8 @@ from _release import (
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
+from _panel_labels import panel_label, place_panel_labels
+
 TARGET_PID = "5a4740a3-8e93-495d-b6cf-83dccba01d7a"
 
 def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
@@ -1719,15 +1721,7 @@ def _plot_panel_e_histograms(
 
 
 def _panel_label(ax, label):
-    ax.text(
-        -0.08,
-        1.04,
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
+    panel_label(ax, label)
 
 
 def compute_single_alignment_metrics(
@@ -3043,6 +3037,7 @@ def plot_supp_figure_5(
     )
 
     first_e_ax = None
+    col_axes = []
     for col, feat in enumerate(selected):
         idx = feature_to_idx[feat]
 
@@ -3059,6 +3054,7 @@ def plot_supp_figure_5(
             predicted_on_trace=pred,
             title=SUPP5_DISPLAY_NAMES.get(feat, feat),
         )
+        col_axes.append(ax_rec)
         if first_e_ax is None:
             first_e_ax = ax_rec
 
@@ -3072,7 +3068,9 @@ def plot_supp_figure_5(
         # the corresponding GridSpec slot by using slot bounding boxes.
         bb_first = gs_e[0, first_col].get_position(fig)
         bb_last = gs_e[0, last_col].get_position(fig)
-        fig.text(
+        # Drawn by the group's first axes (in figure coordinates), so that the label of panel e
+        # goes above it.
+        col_axes[first_col].text(
             (bb_first.x0 + bb_last.x1) / 2,
             bb_first.y1 + 0.055,
             group_name,
@@ -3080,10 +3078,12 @@ def plot_supp_figure_5(
             va="bottom",
             fontsize=6.5,
             fontweight="bold",
+            transform=fig.transFigure,
         )
 
     if first_e_ax is not None:
         _panel_label(first_e_ax, "e")
+    place_panel_labels(fig)
 
     if save_path is not None:
         save_path = Path(save_path)

@@ -28,6 +28,7 @@ from iblatlas.regions import BrainRegions
 
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
+from _panel_labels import panel_label, place_panel_labels
 from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
 from unit_level_vis import get_model_space_waveform_features
 
@@ -84,81 +85,6 @@ def region_color(ba, acronym):
     if np.nanmax(rgb) > 1.0:
         rgb = rgb / 255.0
     return tuple(rgb[:3])
-
-def _panel_label(ax, label):
-    """Legacy axes-relative panel label helper."""
-    kwargs = dict(
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
-
-    if hasattr(ax, "text2D"):
-        ax.text2D(-0.08, 1.04, label, **kwargs)
-    else:
-        ax.text(-0.08, 1.04, label, **kwargs)
-
-
-def _panel_label_left(fig, y, label, *, x=None):
-    """Place a panel label at the left-most figure coordinate.
-
-    The coordinates are clipped to remain inside the saved figure boundary, so
-    the label stays visible even when using bbox_inches="tight".
-    """
-    if x is None:
-        x = float(fig.subplotpars.left) + 0.002
-    y = min(float(y), 0.985)
-    x = max(0.008, float(x))
-    fig.text(
-        x,
-        y,
-        label,
-        fontweight="bold",
-        ha="left",
-        va="bottom",
-        zorder=1000,
-    )
-
-
-def _align_panel_labels_left(fig, labels=("a", "c", "d")):
-    """Move the panel letters ``labels`` to the left edge of the leftmost plot element.
-
-    Run after the final layout: the edge is the leftmost extent of any axes including its tick
-    and axis labels, so no subplot starts left of a letter. The letters stay inside the figure.
-    """
-    fig.canvas.draw()
-    renderer = fig.canvas.get_renderer()
-    edges = []
-    for ax in fig.axes:
-        if not ax.get_visible():
-            continue
-        bbox = ax.get_tightbbox(renderer)
-        if bbox is not None and np.isfinite(bbox.x0):
-            edges.append(bbox.x0)
-    x = fig.transFigure.inverted().transform((min(edges), 0.0))[0]
-    x = max(0.0, float(x))
-    for text in fig.texts:
-        if text.get_text() in labels and text.get_fontweight() == "bold":
-            text.set_x(x)
-    return x
-
-
-def _panel_label_figure(fig, ax, label, *, x=None, dy=0.004):
-    """Place a panel label slightly above a plot at the left edge of the figure."""
-    bbox = ax.get_position()
-    return _panel_label_left(
-        fig,
-        float(bbox.y1) + float(dy),
-        label,
-        x=x,
-    )
-
-
-def _panel_label_right(fig, y, label, *, x=None):
-    """Compatibility alias: panel labels are now placed on the left."""
-    return _panel_label_left(fig, y, label, x=x)
-
 
 def _clean_3d(ax):
 
@@ -491,7 +417,6 @@ def draw_panel_a(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
             pad=1,
         )
 
-    _panel_label_left(fig, panel_bbox.y1 + 0.004, "a")
 
 def _panel_b_raw_data(
     data,
@@ -631,7 +556,6 @@ def draw_panel_b(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
         )
 
     ax.spines[["top", "right"]].set_visible(False)
-    _panel_label_left(fig, panel_bbox.y1 + 0.004, "b", x=max(0.008, panel_bbox.x0 - 0.014))
 
 
 def _box(ax, xy, width, height, text, *, facecolor="white", edgecolor="black", textcolor="black", fontsize=7):
@@ -819,7 +743,6 @@ def draw_panel_c(fig, ax, mixture, seed=0):
 
     _arrow(ax, (gmm_x + gmm_w + 0.014, 0.52), (0.795, 0.52), lw=0.72)
     _hierarchy_cartoon(ax.inset_axes([0.795, 0.10, 0.20, 0.62]), rng)
-    _panel_label_left(fig, ax.get_position().y1 + 0.040, "c")
 
 
 # Types of the panel-c cartoon: (centre, width, height, angle), colour, and their sub-types' offsets.
@@ -1279,17 +1202,16 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
 
     handles, labels = first_drawable.get_legend_handles_labels()
     if handles:
-        fig.legend(
+        # Centred above panel d, held by one of its axes so that the panel letter goes above it.
+        first_drawable.legend(
             handles,
             labels,
             loc="lower center",
             ncol=2,
             frameon=False,
             bbox_to_anchor=(0.5, float(panel_bbox.y1) + 0.022),
+            bbox_transform=fig.transFigure,
         )
-
-    # Keep the panel letter clearly above panel d (and slightly above its legend).
-    _panel_label_left(fig, min(0.985, panel_bbox.y1 + 0.052), "d")
 
 
 
@@ -1310,16 +1232,25 @@ def make_figure3(fig_cfg=FigureConfig()):
     outer = fig.add_gridspec(3, 1, height_ratios=[2.20, 2.15, 3.75], hspace=0.16)
 
     first = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[1.38, 0.62], wspace=0.07)
-    draw_panel_a(fig, first[0], data, cfg, fig_cfg, ba, negative_mask)
-    draw_panel_b(fig, first[1], data, cfg, fig_cfg, ba, negative_mask)
+    panels = {}
+
+    def drawn(label, draw, *args, **kwargs):  # the axes a panel's function adds
+        n = len(fig.axes)
+        draw(*args, **kwargs)
+        panels[label] = fig.axes[n:]
+
+    drawn("a", draw_panel_a, fig, first[0], data, cfg, fig_cfg, ba, negative_mask)
+    drawn("b", draw_panel_b, fig, first[1], data, cfg, fig_cfg, ba, negative_mask)
 
     ax_c = fig.add_subplot(outer[1])
-    draw_panel_c(fig, ax_c, bundle.mixture, seed=fig_cfg.seed)
-    draw_panel_d(fig, outer[2], bundle, fig_cfg)
+    drawn("c", draw_panel_c, fig, ax_c, bundle.mixture, seed=fig_cfg.seed)
+    panels["c"] = [ax_c] + panels["c"]
+    drawn("d", draw_panel_d, fig, outer[2], bundle, fig_cfg)
 
     fig.subplots_adjust(left=0.062, right=0.988, top=0.989, bottom=0.055)
-    # Letters a, c and d at least as far left as the leftmost plot (panel d's y labels).
-    _align_panel_labels_left(fig)
+    for label, axes in panels.items():
+        panel_label(axes, label)
+    place_panel_labels(fig)
     fig_cfg.save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(fig_cfg.save_path, dpi=fig_cfg.dpi, bbox_inches="tight", pad_inches=0.004)
     fig.savefig(fig_cfg.save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.004)

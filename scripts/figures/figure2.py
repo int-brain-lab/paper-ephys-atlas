@@ -47,6 +47,8 @@ from ephysatlas.spatial_encoder.model import (
     evaluate_r2_per_feature,
 )
 
+from _panel_labels import panel_label, place_panel_labels
+
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
@@ -957,6 +959,7 @@ def plot_ephys_atlas_interpolation_summary(
         top=0.985,
         bottom=0.055,
     )
+    place_panel_labels(fig)
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1407,15 +1410,7 @@ def _clean_slice_axis(ax):
 
 
 def _panel_label(ax, label):
-    ax.text(
-        -0.06,
-        1.04,
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
+    panel_label(ax, label)
 
 
 def _beryl_ids(brain_atlas, xyz_um):

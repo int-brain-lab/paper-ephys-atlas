@@ -5,6 +5,7 @@ Needs scripts/unit_science/c4: c4_01 (extract), c4_02 (ACG, spikeinterface env),
 analyse, wave+acg), c4_04 (UMAP, umap-learn env).
 """
 import json
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -12,6 +13,9 @@ import numpy as np
 
 import _merfish_matrix as mm
 from _common import OUTF, type_label
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures"))
+from _panel_labels import panel_label, place_panel_labels  # noqa: E402  (the paper's one label rule)
 
 C4 = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
 CLASSES = ["PkC_ss", "PkC_cs", "MLI", "MFB", "GoC"]
@@ -52,8 +56,9 @@ for c in CLASSES:
     for k in v[n >= 0.25 * n.sum()]:
         major.setdefault(int(k), COLORS[c])
 ax = fig.add_subplot(outer[0])
+n_axes = len(fig.axes)
 order = mm.draw(ax, fig, highlight=major)
-ax.text(-0.2, 1.01, "a", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label([ax] + fig.axes[n_axes:], "a")
 
 SHORTN = {"PkC_ss": "PC ss", "PkC_cs": "PC cs", "MLI": "MLI", "MFB": "MF", "GoC": "GoC"}
 row1 = outer[1].subgridspec(1, 2, wspace=0.3, width_ratios=[1, 1.5])
@@ -70,7 +75,7 @@ ax.scatter([], [], marker="o", color="0.5", s=9, label="Hull lab"); ax.scatter([
 ax.set_xticks([]); ax.set_yticks([]); ax.set_xlabel("UMAP 1"); ax.set_ylabel("UMAP 2")
 ax.set_title(f"{len(y)} ground-truth units in the unit-model latent space", fontsize=6.5)
 ax.legend(frameon=False, fontsize=4.8, loc="best", handletextpad=0.1, labelspacing=0.3)
-ax.text(-0.1, 1.05, "b", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label(ax, "b")
 
 # (c) ground-truth class -> brain-wide putative type (types defined without labels)
 ax = fig.add_subplot(row1[1])
@@ -91,7 +96,7 @@ for t, k in zip(ax.get_xticklabels(), cols):
         t.set_color(major[k]); t.set_fontweight("bold")
 ax.set_xlabel("brain-wide putative type of the unit model (no labels used)")
 ax.set_title("ground-truth class vs putative type (units)", fontsize=6.5)
-ax.text(-0.1, 1.05, "c", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label(ax, "c")
 
 
 def conf(ax, Rpct, title, n):
@@ -113,12 +118,12 @@ ax = fig.add_subplot(row2[0])
 conf(ax, 100 * C / C.sum(1, keepdims=True), f"unit model + layer\nmacro F1 = {s_layer['macro_F1']:.2f}",
      {c: int((y == c).sum()) for c in CLASSES})
 ax.set_ylabel("ground truth")
-ax.text(-0.55, 1.08, "d", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label(ax, "d")
 
 # (e) C4, as published
 ax = fig.add_subplot(row2[1])
 conf(ax, [C4_CONF[c] for c in CLASSES], f"C4 + layer (published)\nmacro F1 = {C4_OVERALL['macro_F1']:.2f}", C4_N)
-ax.text(-0.55, 1.08, "e", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label(ax, "e")
 
 # (f) per-class recall and overall scores
 ax = fig.add_subplot(row2[2])
@@ -135,7 +140,8 @@ ax.axvline(4.5, color="0.7", lw=0.5)
 ax.set_xticks(range(len(groups))); ax.set_xticklabels(groups, fontsize=5.5); ax.set_ylim(0.3, 1.02); ax.set_ylabel("recall / score")
 ax.legend(frameon=False, fontsize=4.8, loc="upper left", bbox_to_anchor=(0, -0.18), ncol=2)
 ax.set_title("leave-one-unit-out, as in C4", fontsize=6.5)
-ax.text(-0.15, 1.08, "f", transform=ax.transAxes, fontweight="bold", fontsize=9)
+panel_label(ax, "f")
+place_panel_labels(fig)
 fig.savefig(OUTF / "putative_merfish_c4.png", dpi=250, bbox_inches="tight")
 fig.savefig(OUTF / "putative_merfish_c4.pdf", bbox_inches="tight")
 print("saved", {k: round(v, 3) for k, v in s_layer.items() if isinstance(v, float)})

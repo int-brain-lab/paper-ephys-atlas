@@ -17,6 +17,8 @@ from iblatlas.regions import BrainRegions
 
 import ephysatlas.data
 
+from _panel_labels import panel_label, place_panel_labels
+
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     CHANNEL_MODEL_REPO_ID,
@@ -1517,15 +1519,7 @@ def _plot_feature_computation_cartoon(
 
 
 def _add_panel_label(ax, label: str, y: float = 1.04):
-    ax.text(
-        -0.08,
-        y,
-        label,
-        transform=ax.transAxes,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
+    panel_label(ax, label)
 
 
 # -----------------------------------------------------------------------------
@@ -1710,6 +1704,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     _add_panel_label(panel_d_axes[0], "d")
 
     fig.align_ylabels([ax_ch, ax_unit])
+    place_panel_labels(fig)
 
     if save_path is not None:
         save_path = Path(save_path)

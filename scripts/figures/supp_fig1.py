@@ -50,6 +50,7 @@ from _release import (
     figures_dir as FIGURES_DIR,
 )
 from figure2 import _safe_percentile_limits, _to_um, _panel_label
+from _panel_labels import place_panel_labels
 
 METHODS = [
     "Region mean baseline",
@@ -1060,6 +1061,7 @@ def plot_supplementary_view(
         y=0.995,
     )
     fig.subplots_adjust(left=0.035, right=0.985, top=0.94, bottom=0.025)
+    place_panel_labels(fig)
     fig.savefig(save_path, dpi=600, bbox_inches="tight", pad_inches=0.02)
     plt.close(fig)
 
