@@ -20,20 +20,23 @@ logger = logging.getLogger(__name__)
 # The published interpolation models, and the vintage the figures are made from.
 CHANNEL_MODEL_HUB_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W42"
-# The channel-level release of VINTAGE. Its local release directory, written by
+VINTAGE = "2026_W42"  # the feature release
+# The channel-level release (Hub tag), trained on VINTAGE's insertions that pass the QC filter
+# (scripts/make_release_split.py). Its local release directory, written by
 # ``scripts/run_channel_model.py --mode train --no-upload``, is used when present, so the figures
 # can be made before the release is published on the Hub.
-CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{VINTAGE}_encoder")
+CHANNEL_MODEL_TAG = "2026_W44"
+CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{CHANNEL_MODEL_TAG}_encoder")
 CHANNEL_MODEL_REPO_ID = (
     str(CHANNEL_MODEL_LOCAL_RELEASE) if CHANNEL_MODEL_LOCAL_RELEASE.is_dir() else CHANNEL_MODEL_HUB_REPO_ID
 )
-# The unit-level release, trained on the units, probe split and context volumes of
-# UNIT_DATA_VINTAGE (the channel release of VINTAGE reuses that split and those volumes). Its local
-# release directory, written by ``scripts/run_unit_model.py --mode train --no-upload``, is used
-# when present, as for the channel model.
+# The unit-level release, trained on the units of UNIT_DATA_VINTAGE (the cells aggregates; their
+# positions are those of VINTAGE) that pass the QC filter, with the channel release's context
+# volumes and split. Its local release directory, written by
+# ``scripts/run_unit_model.py --mode train --no-upload``, is used when present, as for the
+# channel model.
 UNIT_DATA_VINTAGE = "2026_W41"
-UNIT_MODEL_REVISION = "2026_W42"
+UNIT_MODEL_REVISION = "2026_W44"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
 UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
 
@@ -156,7 +159,7 @@ def legacy_channel_config(wrapper) -> dict:
     }
 
 
-def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=VINTAGE, *, device="cpu"):
+def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=CHANNEL_MODEL_TAG, *, device="cpu"):
     """Everything the channel-level figures read off a released model.
 
     Args:
@@ -218,8 +221,11 @@ def unit_release(repo_id=UNIT_MODEL, revision=UNIT_MODEL_REVISION, *, prepared_d
     cfg = Config(
         vintage=UNIT_DATA_VINTAGE,
         data_dir=Path(data_dir),
+        # One prepared-data directory per release (as scripts/run_unit_model.py): the cached arrays
+        # do not record which insertions were left out.
         prepared_data_dir=Path(
-            prepared_data_dir or Path(data_dir).joinpath("unit_level_model_data", "prepared_data")
+            prepared_data_dir
+            or Path(data_dir).joinpath("unit_level_model_data", f"prepared_data_{revision}")
         ).expanduser(),
         output_dir=Path(figures_dir).joinpath("unit_level_model_results"),
     )

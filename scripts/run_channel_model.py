@@ -35,6 +35,7 @@ public in the Hub web UI once reviewed.
 
 # %%
 import argparse
+import json
 import logging
 import time
 from dataclasses import asdict, dataclass
@@ -51,8 +52,12 @@ _logger = logging.getLogger("run_channel_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
-VINTAGE = "2026_W42"  # feature release to train on, and the Hub tag the model is published under
-UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged VINTAGE (--no-upload: local only)
+VINTAGE = "2026_W42"  # feature release to train on
+RELEASE_TAG = "2026_W44"  # Hub tag and release name of the model (None: VINTAGE)
+# The split to train on (train_pids, validation_pids, test_pids; insertions the QC marks bad are
+# left out by the data loader); None: a random split, or the --frozen-release's split.
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_2026_W44.json"
+UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 
 # Everything downloaded goes under DATA_DIR, everything produced under RESULTS_DIR. Both default to
@@ -122,7 +127,14 @@ def _frozen_split(frozen_release: str, revision: str):
 
 
 def train(
-    vintage: str, device, cfg: TrainConfig, *, frozen_release: str = None, frozen_revision: str = None
+    vintage: str,
+    device,
+    cfg: TrainConfig,
+    *,
+    frozen_release: str = None,
+    frozen_revision: str = None,
+    release_tag: str = None,
+    split_manifest_path: Path = None,
 ) -> Path:
     """Train the channel-level model from scratch and write its publish-ready release directory.
 
@@ -134,6 +146,11 @@ def train(
             whose probe split and context PCA volumes are reused instead of being regenerated --
             retraining then stays compatible with the unit-level model built on it.
         frozen_revision (str, optional): Hub tag of ``frozen_release``; defaults to ``vintage``.
+        release_tag (str, optional): Hub tag and release directory name of the new model;
+            defaults to ``vintage`` (a model retrained on the same features gets a new tag).
+        split_manifest_path (Path, optional): JSON with ``train_pids``, ``validation_pids`` and
+            ``test_pids`` (and optional provenance: ``source``, ``seed``), used instead of a
+            random split or the frozen release's split (whose context volumes are still reused).
 
     Returns:
         Path: The release directory.
@@ -143,7 +160,7 @@ def train(
     import torch
     from ephys_atlas.release import write_spatial_release
     from ephysatlas import model_registry
-    from ephysatlas.fixtures import misaligned_pids
+    from ephysatlas.fixtures import pid_qc_filter
     from ephysatlas.spatial_encoder.model import (
         NeighborInpaintingModel,
         ProbeConfidenceTrainConfig,
@@ -167,12 +184,13 @@ def train(
     start = time.time()
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
-    path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{vintage}_encoder")
+    release_tag = release_tag or vintage
+    path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{release_tag}_encoder")
     if path_model.exists():
         shutil.rmtree(path_model)
     path_model.mkdir(parents=True)
     # Early-stopping checkpoints carry optimizer state: training scratch, kept out of the release.
-    run_dir = results_dir.joinpath("training_runs", "channel_model", vintage)
+    run_dir = results_dir.joinpath("training_runs", "channel_model", release_tag)
     run_dir.mkdir(parents=True, exist_ok=True)
     _logger.info(f"training {vintage} on {device}; release -> {path_model}")
 
@@ -183,6 +201,8 @@ def train(
         split_manifest, context_dir = _frozen_split(frozen_release, frozen_revision or vintage)
         for name in model_registry.ENCODER_CONTEXT_FILES:
             shutil.copy2(Path(context_dir).joinpath(name), path_model.joinpath(name))
+    if split_manifest_path is not None:
+        split_manifest = json.loads(Path(split_manifest_path).read_text())
     ctx_manager = ContextAtlasManager(
         ctx_cfg, regenerate_context=not frozen_release, output_dir=path_model
     )
@@ -341,9 +361,7 @@ def train(
         CONTEXT_SOURCES=dict(
             merfish=dict(
                 level=ctx_cfg.merfish_level,
-                volume="iblatlas.genomics.merfish.denoise_volume" if ctx_cfg.merfish_denoise else "raw",
-                n_drop_non_neuronal=ctx_cfg.merfish_n_drop_non_neuronal,
-                sigma_voxels=ctx_cfg.merfish_sigma,
+                volume='iblatlas.genomics.merfish.load_volume(label="processed", include_non_neuronal=True)',
             ),
             agea=dict(volume='iblatlas.genomics.agea.load(label="processed")'),
         ),
@@ -370,7 +388,8 @@ def train(
     split_info = {
         **split_info,
         "seed": cfg.seed,
-        "excluded_pids": sorted(str(p) for p in misaligned_pids),
+        "excluded_pids": sorted(pid_qc_filter.excluded_pids()),
+        "source": (split_manifest or {}).get("source", split_info.get("source")),
     }
     manifest = write_spatial_release(
         path_model,
@@ -395,14 +414,16 @@ def train(
     return path_model
 
 
-def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None:
-    """Card, golden example + selftest, checksums; then optionally upload to the Hub."""
+def package_and_publish(path_model: Path, vintage: str, *, upload: bool, release_tag: str = None) -> None:
+    """Card, golden example + selftest, checksums; then optionally upload to the Hub, tagged
+    ``release_tag`` (default: ``vintage``)."""
     from ephys_atlas.publishing import package_model, publish_model
 
     features_dir = data_dir.joinpath("ea_active", vintage, "agg_full")
-    package_model(path_model, repo_id=REPO_ID, revision=vintage, features=features_dir)
+    tag = release_tag or vintage
+    package_model(path_model, repo_id=REPO_ID, revision=tag, features=features_dir)
     if upload:
-        publish_model(path_model, repo_id=REPO_ID, revision=vintage)
+        publish_model(path_model, repo_id=REPO_ID, revision=tag)
     else:
         _logger.info(f"not uploaded (--no-upload). Publish later with --mode publish --model-dir {path_model}")
 
@@ -482,6 +503,10 @@ def main(argv=None):
         help="inference: a Hub repo id or local release directory instead of REPO_ID",
     )
     parser.add_argument("--model-dir", type=Path, default=None, help="publish: a packaged release directory")
+    parser.add_argument("--release-tag", default=RELEASE_TAG,
+                        help="train/publish: Hub tag and release name (default: --vintage)")
+    parser.add_argument("--split-manifest", type=Path, default=SPLIT_MANIFEST,
+                        help="train: JSON split (train_pids, validation_pids, test_pids) to use")
     args = parser.parse_args(argv)
     data_dir, results_dir = Path(args.data_dir), Path(args.results_dir)
 
@@ -501,14 +526,16 @@ def main(argv=None):
             cfg,
             frozen_release=args.frozen_release,
             frozen_revision=args.frozen_revision,
+            release_tag=args.release_tag,
+            split_manifest_path=args.split_manifest,
         )
-        package_and_publish(path_model, args.vintage, upload=args.upload)
+        package_and_publish(path_model, args.vintage, upload=args.upload, release_tag=args.release_tag)
     else:
         from ephys_atlas.publishing import publish_model
 
         if args.model_dir is None:
             parser.error("--mode publish needs --model-dir")
-        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.vintage)
+        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.release_tag or args.vintage)
     return 0
 
 

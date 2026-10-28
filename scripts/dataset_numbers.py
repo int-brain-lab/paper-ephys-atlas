@@ -2,7 +2,9 @@
 
 Prints the values of the LaTeX macros of the main text (insertions, sessions, laboratories, regions,
 channels, units) and the split sizes, for the insertions the models use: the insertions of the
-release minus ``ephysatlas.fixtures.misaligned_pids``. Sessions and laboratories are read from Alyx
+release minus those the automatic QC marks bad (``ephysatlas.fixtures.pid_qc_filter``: on any
+component for the channel counts; the units come from the unit-level release's prepared data, which
+leave out the insertions bad for their alignment, AP band or waveforms). Sessions and laboratories are read from Alyx
 (REST, one query per insertion, cached under DATA_DIR/alignment/). The unit counts need the prepared
 unit data of the release (``scripts/run_unit_model.py`` prepares it).
 
@@ -19,8 +21,10 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 VINTAGE = "2026_W42"
 UNIT_DATA_VINTAGE = "2026_W41"  # units the unit-level release was trained on (same insertions and positions)
 PROJECT = "ea_active"
-CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"  # for split.json
-UNIT_PREPARED = None  # prepared unit data directory; None: the unit model's default for UNIT_DATA_VINTAGE
+RELEASE_TAG = "2026_W44"  # the channel- and unit-level releases the counts describe
+CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_TAG}_encoder"  # for split.json
+UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"  # the unit-level split
+UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # prepared unit data
 REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
 MIN_CHANNELS_PER_REGION = 100  # a region counts as covered with at least this many channels
 ALYX = "https://alyx.internationalbrainlab.org"
@@ -66,12 +70,12 @@ def sampled_voxels(xyz_m: np.ndarray) -> dict:
 
 
 def main():
-    import ephysatlas.fixtures
+    from ephysatlas.fixtures import pid_qc_filter
     from iblatlas.regions import BrainRegions
 
     channels = pd.read_parquet(DATA_DIR / PROJECT / VINTAGE / "agg_full" / "channels.pqt")
     all_pids = channels.index.get_level_values("pid").unique()
-    excluded = set(ephysatlas.fixtures.misaligned_pids)
+    excluded = set(pid_qc_filter.excluded_pids())
     pids = sorted(set(all_pids) - excluded)
     channels = channels[channels.index.get_level_values("pid").isin(pids)]
 
@@ -82,8 +86,10 @@ def main():
 
     out = {
         "release": VINTAGE,
+        "models": RELEASE_TAG,
         "insertions_in_release": int(len(all_pids)),
-        "excluded_misaligned": int(len(excluded & set(all_pids))),
+        "excluded_qc": int(len(excluded & set(all_pids))),
+        "qc_level": pid_qc_filter.LEVEL,
         "NInsertionCount": len(pids),
         "NSessionCount": int(ses["eid"].nunique()),
         "NLabCount": int(ses["lab"].nunique()),
@@ -106,21 +112,21 @@ def main():
             sum(ses.loc[p, "eid"] in train_eids for p in test if p in ses.index)
         )
 
-    prepared = Path(UNIT_PREPARED) if UNIT_PREPARED else None
-    if prepared is None:
-        from ephysatlas.unit_level_encoder import Config
-
-        prepared = Path(Config(vintage=UNIT_DATA_VINTAGE).prepared_data_dir)
+    prepared = Path(UNIT_PREPARED)
     if (prepared / "pids.npy").exists():
         unit_pids = np.load(prepared / "pids.npy", allow_pickle=True).astype(str)
         out["NUnitCount"] = int(len(unit_pids))
         out["unit_insertions"] = int(len(np.unique(unit_pids)))
-        if split_file.exists():
-            for name, key in (("train", "train_pids"), ("validation", "validation_pids"), ("test", "test_pids")):
-                sel = np.isin(unit_pids, split[key])
+        if UNIT_SPLIT.exists():
+            usplit = json.loads(UNIT_SPLIT.read_text())
+            for name, key in (("validation", "validation_pids"), ("test", "test_pids")):
+                sel = np.isin(unit_pids, usplit[key])
                 out[f"units_{name}"] = [int(sel.sum()), int(len(np.unique(unit_pids[sel])))]
+            # Unit-only insertions absent from the split go to training (unit_level_encoder.data.build_split).
+            sel = ~np.isin(unit_pids, usplit["validation_pids"] + usplit["test_pids"])
+            out["units_train"] = [int(sel.sum()), int(len(np.unique(unit_pids[sel])))]
     print(json.dumps(out, indent=1))
-    path = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{VINTAGE}.json"
+    path = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{RELEASE_TAG}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=1))
     print(f"-> {path}")

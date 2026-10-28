@@ -65,11 +65,14 @@ _logger = logging.getLogger("run_unit_model")
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W41"  # data release: units, probe split and context volumes (channel model tag)
-RELEASE_TAG = "2026_W42"  # Hub tag of the unit-level release
+RELEASE_TAG = "2026_W44"  # Hub tag of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
 # Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
 # directory, and its tag), trained on the same data; None trains a new autoencoder.
-AUTOENCODER_FROM = ("int-brain-lab/ea-encoder-unit", "2026_W41")
+AUTOENCODER_FROM = None
+# The probe split to train on (make_release_split.py: insertions the QC marks bad for their
+# alignment, AP band or waveforms left out); None: the channel-level release's split.
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"
 # Unit tables under DATA_DIR: the cells aggregates whose unit positions follow the alignments of
 # VINTAGE (scripts/refresh_alignments.py derives them from the previous release's aggregates).
 UNIT_PROJECT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"
@@ -91,7 +94,9 @@ def make_config(vintage: str, channel_model: str, release_tag: str, device=None)
         channel_model=str(channel_model),
         project=UNIT_PROJECT,
         data_dir=data_dir,
-        prepared_data_dir=data_dir.joinpath("unit_level_model_data", "prepared_data"),
+        # One prepared-data directory per release: the cached arrays do not record which
+        # insertions were left out.
+        prepared_data_dir=data_dir.joinpath("unit_level_model_data", f"prepared_data_{release_tag}"),
         model_dir=results_dir.joinpath("training_runs", "unit_model", release_tag),
         output_dir=results_dir.joinpath("unit_level_model_results", release_tag),
     )
@@ -154,7 +159,14 @@ def summary(bundle, test_metrics: dict, release_tag: str) -> dict:
     }
 
 
-def train(cfg, release_tag: str, *, reuse_checkpoints: bool = False, autoencoder_from=AUTOENCODER_FROM) -> Path:
+def train(
+    cfg,
+    release_tag: str,
+    *,
+    reuse_checkpoints: bool = False,
+    autoencoder_from=AUTOENCODER_FROM,
+    split_manifest_path=SPLIT_MANIFEST,
+) -> Path:
     """Prepare the data, train (or reload) the model and write its publish-ready release.
 
     Args:
@@ -165,6 +177,9 @@ def train(cfg, release_tag: str, *, reuse_checkpoints: bool = False, autoencoder
         autoencoder_from (tuple, optional): ``(repo id or directory, tag)`` of an earlier unit
             release whose autoencoder and probe split are reused; None trains a new autoencoder on
             the channel model's split.
+        split_manifest_path (Path, optional): JSON probe split (``train_pids``,
+            ``validation_pids``, ``test_pids``) used when no autoencoder is reused; None: the
+            channel-level release's split.
 
     Returns:
         Path: The release directory.
@@ -185,6 +200,9 @@ def train(cfg, release_tag: str, *, reuse_checkpoints: bool = False, autoencoder
         autoencoder = source_dir.joinpath(model_registry.UNIT_AE_FILE)
         split = UnitEncoder(source_dir).split()
         _logger.info(f"reusing the autoencoder and split of {source}@{tag}")
+    elif split_manifest_path is not None:
+        split = json.loads(Path(split_manifest_path).read_text())
+        _logger.info(f"split from {split_manifest_path}")
     data = prepare_unit_data(cfg, split_manifest=split)
     if reuse_checkpoints:
         bundle = load_unit_model(cfg, source="local", data=data)
@@ -297,6 +315,8 @@ def main(argv=None):
     parser.add_argument("--device", default=DEVICE, help="torch device; default: cuda if available")
     parser.add_argument("--model", default=None, help="inference: a Hub repo id or local release directory")
     parser.add_argument("--model-dir", type=Path, default=None, help="publish: a packaged release directory")
+    parser.add_argument("--split-manifest", type=Path, default=SPLIT_MANIFEST,
+                        help="train: JSON probe split (default: SPLIT_MANIFEST)")
     args = parser.parse_args(argv)
     data_dir, results_dir = Path(args.data_dir), Path(args.results_dir)
 
@@ -304,7 +324,8 @@ def main(argv=None):
         inference(args.release_tag, args.device, model_id=args.model)
     elif args.mode == "train":
         cfg = make_config(args.vintage, args.channel_model, args.release_tag, device=args.device)
-        path_model = train(cfg, args.release_tag, reuse_checkpoints=args.reuse_checkpoints)
+        path_model = train(cfg, args.release_tag, reuse_checkpoints=args.reuse_checkpoints,
+                           split_manifest_path=args.split_manifest)
         package_and_publish(path_model, args.release_tag, upload=args.upload)
     else:
         from ephys_atlas.publishing import publish_model
