@@ -1,69 +1,71 @@
-"""Supplementary Figure 7: histology-based auto-alignment on all insertions, by quality control
-(QC), and what re-aligning insertions by the auto-alignment changes.
+"""Supplementary Figure 7: histology-based auto-alignment of every insertion by quality control (QC),
+and what re-aligning the training insertions with it changes.
 
-a-c. Agreement between the auto-alignment along the reconstructed histology track and the manual
-     alignment, for all insertions of the release, those that pass the QC and those it marks bad:
-     Cosmos accuracy, Beryl accuracy and mean channel distance (cumulative distributions).
-d-e. The same by set of the released split: the channel-level model was trained on the training
-     insertions, so their auto-alignments are in-sample; the held-out test and validation
-     insertions and the insertions excluded by the manual review were never trained on.
-f.   The auto-alignment's shift along the probe against the model-free depth scan of the QC (the
-     shift, within +-1 mm, at which the recording is most typical of what other probes record):
-     two independent estimates of where the probe sits on its track.
-g.   How much more typical of other probes' recordings each insertion's recording is at its
-     auto-aligned positions than at its manual ones, for the insertions the auto-alignment moves
-     by more than 200 um: QC pass, and QC alignment failures with and without the relocation test
-     (which uses this quantity, so its failures are positive by construction).
-h.   The channel-level model retrained at each QC level with the insertions whose auto-alignment
-     clearly improves the model-free fit metrics taken at their auto-aligned positions: held-out
-     R2 change against the same level without them.
+a-c. Agreement between the auto-alignment along the reconstructed histology track and the recorded
+     (manually aligned) channel positions, for every insertion of the release, those that pass the
+     QC and those it marks bad: Cosmos accuracy, Beryl accuracy and mean channel distance.
+d-e. The same by set of the automatic split. The channel-level model was trained on the training
+     insertions that pass the QC, so their auto-alignments are in-sample; the validation and test
+     insertions, and every insertion the QC marks bad, were never trained on.
+f.   How much more typical of other insertions' recordings each recording is at its auto-aligned
+     positions than at its recorded ones, for the insertions the auto-alignment moves by more than
+     200 um: those that pass the QC, and those a relocation check flags (post hoc, not part of the
+     QC: the auto-alignment lands far, and the recording is much more typical there).
+g-h. Re-aligning every training and validation insertion with the auto-alignment (cross-fitted: each
+     insertion aligned by a model trained without it; or in-sample, with the released model) and
+     retraining the channel-level model at these positions: held-out R2 (g) and auto-alignment of the
+     test insertions (h), against the released model and against its retraining at the recorded
+     positions.
 
 Inputs (outside the repository): the dataset-wide auto-alignment of ibleatools
-``scripts/run_alignment_dataset.py`` (``RESULTS_DIR/alignment/dataset_all_<vintage>``), the QC table
-(``RESULTS_DIR/qc/<vintage>``, ibleatools ``scripts/build_pid_qc_filter.py``) and the re-alignment
-retraining scores of the QC report (``v4/report/v4_realign_r2.csv``).
+``scripts/run_alignment_dataset.py`` (``RESULTS_DIR/alignment/dataset_<tag>``), the QC table
+(``RESULTS_DIR/qc/<vintage>``), the release split (``scripts/make_release_split.py``) and the
+re-alignment experiment (``scripts/qc_retraining/realign_experiment.py``).
 """
 
+import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from scipy.stats import mannwhitneyu, spearmanr
+from scipy.stats import mannwhitneyu
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
 from ephys_atlas.paths import RESULTS_DIR
 
-from _release import VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
-ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"dataset_all_{VINTAGE}"
-QC_DIR = RESULTS_DIR / "qc" / VINTAGE
-QC_TABLE = QC_DIR / "qc_levels.pqt"  # the levels stage of ibleatools scripts/build_pid_qc_filter.py
-REALIGN_R2 = QC_DIR / "v4" / "report" / "v4_realign_r2.csv"
-REALIGN_ADDED = {"L1": 6, "L2": 10, "L3": 20, "L4": 22, "L5": 24}  # re-aligned insertions the level marks bad
-LEVEL = "L2"
-LEVELS = ("L1", "L2", "L3", "L4", "L5")
-MOVED_UM = 200.0  # panel g: insertions the auto-alignment moves by more than this
+ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
+QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
+SPLIT_ALL = RESULTS_DIR / "qc" / VINTAGE / "v5" / "split_v5.json"  # the automatic split, before the QC
+REALIGN_DIR = RESULTS_DIR / "alignment" / f"realign_training_{CHANNEL_MODEL_TAG}"
+LEVEL = "L3"
+MOVED_UM = 200.0  # panel f: insertions the auto-alignment moves by more than this
+RELOCATION_DISTANCE_Z = 1.0  # relocation check: the auto-alignment lands farther than this (robust z)
+RELOCATION_GAIN_Z = 2.5  # ... and the recording is more typical there by more than this (robust z)
 DISTANCE_MAX_UM = 2000.0
-SHIFTS_CACHE = FIGURES_DIR / "supp_fig_alignment_qc_shifts.csv"  # per insertion, auto-alignment shift along the probe
+TYPICALITY_CACHE = FIGURES_DIR / f"supp_fig_alignment_qc_typicality_{CHANNEL_MODEL_TAG}.csv"
 SAVE_PATH = FIGURES_DIR / "supp_fig_alignment_qc.pdf"
 
 BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
 GREY, INK, MUTED = "#8a8985", "#0b0b0b", "#52514e"
-GROUPS = {  # name -> (label, color, line style)
-    "all": ("All insertions", GREY, (0, (3, 1.5))),
-    "pass": ("QC pass", BLUE, "-"),
-    "fail": ("QC bad", ORANGE, "-"),
+GROUPS = {"all": ("All insertions", GREY, (0, (3, 1.5))), "pass": ("QC pass", BLUE, "-"), "fail": ("QC bad", ORANGE, "-")}
+SETS = {"test": "Test", "validation": "Validation", "train": "Training"}
+REALIGN_MODELS = {
+    "recorded": "Retrained, recorded positions",
+    "realigned_crossfit": "Re-aligned, cross-fitted",
+    "realigned_insample": "Re-aligned, in-sample",
 }
-SETS = {
-    "test": "Held-out\ntest",
-    "validation": "Validation",
-    "train": "Training",
-    "excluded": "Excluded by\nmanual review",
+REALIGN_TICKS = {
+    "release": "Release",
+    "recorded": "Retrained,\nrecorded\npositions",
+    "realigned_crossfit": "Re-aligned,\ncross-fitted",
+    "realigned_insample": "Re-aligned,\nin-sample",
 }
 
 
@@ -76,86 +78,82 @@ def panel_label(fig, ax, label, dx=-0.05, dy=0.012):
     fig.text(box.x0 + dx, box.y1 + dy, label, fontweight="bold", fontsize=9, ha="left", va="bottom")
 
 
-def probe_axis(xyz: np.ndarray) -> np.ndarray:
-    """Unit vector along the probe, from its first to its last channel row (towards the tip)."""
-    p = xyz[np.isfinite(xyz).all(axis=1)]
-    axis = np.linalg.svd(p - p.mean(axis=0), full_matrices=False)[2][0]
-    return -axis if np.dot(axis, p[-1] - p[0]) < 0 else axis
+def robust_z(x: pd.Series, ref: pd.Series) -> pd.Series:
+    med = ref.median()
+    mad = 1.4826 * (ref - med).abs().median()
+    return (x - med) / (mad if mad > 0 else ref.std())
 
 
-def auto_shifts(pids) -> pd.Series:
-    """Median shift (µm, positive deeper) of the auto-aligned channels along the probe, relative to
-    the manually aligned ones (cached in SHIFTS_CACHE)."""
-    if SHIFTS_CACHE.exists():
-        return pd.read_csv(SHIFTS_CACHE, index_col="pid")["auto_shift_um"]
-    from ephysatlas.alignment.data import ChannelDataset
+def typicality(d: pd.DataFrame) -> pd.Series:
+    """Mean local band score at the recorded minus at the auto-aligned positions (positive: more
+    typical of the nearby insertions' recordings at the auto-aligned positions); cached."""
+    if TYPICALITY_CACHE.exists():
+        return pd.read_csv(TYPICALITY_CACHE, index_col="pid")["gain"]
+    from ephysatlas.alignment.result import AlignmentResult
+    from ephysatlas.qc.data import QCDataset
+    from ephysatlas.qc.pipeline import QCSettings, local_reference
 
-    ds = ChannelDataset.load(VINTAGE, exclude_pids=[])
+    s = QCSettings(vintage=VINTAGE)
+    ds = QCDataset.load(VINTAGE)
+    local = local_reference(ds, s)
     out = {}
-    for i, pid in enumerate(ds.pids):
+    for pid in d.index:
         path = ALIGNMENT_DIR / "results" / "histology" / f"{pid}.npz"
-        if str(pid) not in set(pids) or not path.exists():
+        if not path.exists():
             continue
-        res = np.load(path, allow_pickle=True)
-        human, auto = ds.human_xyz[i], res["channel_xyz"]
-        ok = np.isfinite(human).all(axis=1) & np.isfinite(auto).all(axis=1) & res["valid"]
-        if ok.sum() >= 10:
-            out[str(pid)] = float(np.median((auto[ok] - human[ok]) @ probe_axis(human)) * 1e6)
-    s = pd.Series(out, name="auto_shift_um").rename_axis("pid")
-    s.to_csv(SHIFTS_CACHE)
-    return s
+        i = ds.index(pid)
+        auto = AlignmentResult.load(path).channel_xyz
+        h = local.band_scores(ds.features[i], ds.human_xyz[i], ds.channel_labels[i], [i])
+        a = local.band_scores(ds.features[i], auto, ds.channel_labels[i], [i])
+        out[pid] = np.nanmean([h[b] for b in ("lf", "ap", "waveform")]) - np.nanmean([a[b] for b in ("lf", "ap", "waveform")])
+    g = pd.Series(out, name="gain").rename_axis("pid")
+    g.to_csv(TYPICALITY_CACHE)
+    return g
 
 
 def load_table() -> pd.DataFrame:
     m = pd.read_csv(ALIGNMENT_DIR / "alignment_metrics.csv")
     m = m[m["method"].eq("histology") & m["error"].isna()].set_index("pid")
     q = pd.read_parquet(QC_TABLE)
-    cols = ["L2_bad", "L2_alignment", "L2_fail_relocation", "reloc_gain", "auto_dist_um", "depth_best",
-            "z_depth"]
-    d = m.join(q[[c.replace("L2", LEVEL) for c in cols]].set_axis(cols, axis=1), how="inner")
-    d["auto_shift_um"] = auto_shifts(d.index.astype(str)).reindex(d.index)
+    d = m[["mean_distance_um", "cosmos_acc", "beryl_acc"]].join(q[[f"{LEVEL}_bad"]].rename(columns={f"{LEVEL}_bad": "bad"}), how="inner")
+    split = json.loads(SPLIT_ALL.read_text())
+    which = {p: s for s in SETS for p in split[f"{s}_pids"]}
+    d["set"] = [which.get(p, "") for p in d.index]
     return d
 
 
-def group_masks(d: pd.DataFrame) -> dict:
-    return {"all": np.ones(len(d), bool), "pass": ~d["L2_bad"].to_numpy(), "fail": d["L2_bad"].to_numpy()}
-
-
-def plot_ecdf(ax, d: pd.DataFrame, column: str, xlabel: str, fmt: str, clip=None):
-    for g, mask in group_masks(d).items():
+def plot_ecdf(ax, d, column, xlabel, fmt, clip=None):
+    for g, mask in {"all": np.ones(len(d), bool), "pass": ~d["bad"].to_numpy(), "fail": d["bad"].to_numpy()}.items():
         label, color, ls = GROUPS[g]
         v = np.sort(d.loc[mask, column].dropna().to_numpy(float))
         if clip is not None:
             v = np.minimum(v, clip)
-        y = np.arange(1, len(v) + 1) / len(v)
-        med = float(np.median(d.loc[mask, column].dropna()))
-        ax.step(v, y, where="post", color=color, ls=ls, lw=1.2,
-                label=f"{label} ({mask.sum():,}), median {fmt.format(med)}")
-    p = mannwhitneyu(d.loc[~d["L2_bad"], column].dropna(), d.loc[d["L2_bad"], column].dropna()).pvalue
-    ax.text(0.98 if "distance" in column else 0.03, 0.30 if "distance" in column else 0.76,
-            f"pass vs bad: p = {p:.1g}", transform=ax.transAxes, fontsize=5,
-            ha="right" if "distance" in column else "left", va="top", color=MUTED)
+        ax.step(v, np.arange(1, len(v) + 1) / len(v), where="post", color=color, ls=ls, lw=1.2,
+                label=f"{label} ({mask.sum():,}), median {fmt.format(float(np.median(d.loc[mask, column])))}")
+    p = mannwhitneyu(d.loc[~d["bad"], column], d.loc[d["bad"], column]).pvalue
+    dist = "distance" in column
+    ax.text(0.98 if dist else 0.03, 0.30 if dist else 0.76, f"pass vs bad: p = {p:.1g}", transform=ax.transAxes,
+            fontsize=5, ha="right" if dist else "left", va="top", color=MUTED)
     ax.set_xlabel(xlabel)
     ax.set_ylabel("Fraction of insertions")
     ax.set_ylim(0, 1.0)
-    ax.legend(frameon=False, fontsize=4.8, loc="lower right" if "distance" in column else "upper left",
-              handlelength=1.6)
+    ax.legend(frameon=False, fontsize=4.8, loc="lower right" if dist else "upper left", handlelength=1.6)
     style_axes(ax)
 
 
-def plot_by_set(ax, d: pd.DataFrame, column: str, ylabel: str, clip=None, legend=True):
+def plot_by_set(ax, d, column, ylabel, clip=None, legend=True):
     pos, data, colors = [], [], []
     for k, s in enumerate(SETS):
         for j, (bad, color) in enumerate(((False, BLUE), (True, ORANGE))):
-            v = d.loc[d["split"].eq(s) & d["L2_bad"].eq(bad), column].dropna().to_numpy(float)
+            v = d.loc[d["set"].eq(s) & d["bad"].eq(bad), column].dropna().to_numpy(float)
             if clip is not None:
                 v = np.minimum(v, clip)
             pos.append(k + (j - 0.5) * 0.36)
             data.append(v)
             colors.append(color)
         pv = mannwhitneyu(data[-2], data[-1]).pvalue if len(data[-1]) >= 3 else np.nan
-        ax.text(k, 1.02, f"n = {len(data[-2])} / {len(data[-1])}\np = {pv:.1g}", ha="center", va="bottom",
-                fontsize=4.6, color=MUTED, transform=ax.get_xaxis_transform())
+        ax.text(k, 1.02, f"n = {len(data[-2])} / {len(data[-1])}\np = {pv:.1g}", ha="center", va="bottom", fontsize=4.6,
+                color=MUTED, transform=ax.get_xaxis_transform())
     bp = ax.boxplot(data, positions=pos, widths=0.3, patch_artist=True, showfliers=False,
                     medianprops=dict(color=INK, lw=0.9), whiskerprops=dict(lw=0.6), capprops=dict(lw=0.6))
     for patch, c in zip(bp["boxes"], colors):
@@ -167,92 +165,91 @@ def plot_by_set(ax, d: pd.DataFrame, column: str, ylabel: str, clip=None, legend
     ax.set_ylabel(ylabel)
     if legend:
         handles = [plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.75) for c in (BLUE, ORANGE)]
-        ax.legend(handles, ["QC pass", "QC bad"], frameon=False, fontsize=5, loc="upper left",
-                  bbox_to_anchor=(0.0, 0.88))
+        ax.legend(handles, ["QC pass", "QC bad"], frameon=False, fontsize=5, loc="upper left", bbox_to_anchor=(0.0, 0.88))
     style_axes(ax)
 
 
-def plot_shift_agreement(ax, d: pd.DataFrame):
-    g = d.dropna(subset=["auto_shift_um", "depth_best"])
-    xs = np.sort(g["depth_best"].unique())
-    data = [g.loc[g["depth_best"].eq(x), "auto_shift_um"].to_numpy() for x in xs]
-    bp = ax.boxplot(data, positions=xs, widths=110, patch_artist=True, showfliers=False, manage_ticks=False,
-                    medianprops=dict(color=INK, lw=0.9), whiskerprops=dict(lw=0.6), capprops=dict(lw=0.6))
-    for patch in bp["boxes"]:
-        patch.set(facecolor=GREY, alpha=0.35, edgecolor=GREY, lw=0.6)
-    bad = g[g["L2_alignment"]]
-    ax.scatter(bad["depth_best"] + np.random.default_rng(1).uniform(-40, 40, len(bad)), bad["auto_shift_um"],
-               s=5, color=ORANGE, lw=0, zorder=3, label=f"QC alignment bad ({len(bad)})")
-    lim = 1100
-    ax.plot([-lim, lim], [-lim, lim], color=MUTED, lw=0.6, ls=(0, (3, 2)), zorder=0)
-    r = spearmanr(g["depth_best"], g["auto_shift_um"])
-    same = (np.sign(g["depth_best"]) == np.sign(g["auto_shift_um"]))[g["depth_best"].ne(0)].mean()
-    ax.text(0.02, 0.98, f"{len(g):,} insertions\nSpearman ρ = {r.statistic:.2f}\nsame direction {same:.0%}",
-            transform=ax.transAxes, ha="left", va="top", fontsize=5)
-    ax.set_xlim(-lim, lim)
-    ax.set_ylim(-1500, 1500)
-    ax.set_xticks([-1000, -500, 0, 500, 1000])
-    ax.set_xlabel("Model-free best depth shift (µm, deeper +)")
-    ax.set_ylabel("Auto-alignment shift along the probe (µm)")
-    ax.legend(frameon=False, fontsize=5, loc="upper left", bbox_to_anchor=(0.0, 0.8))
-    style_axes(ax)
-
-
-def plot_typicality_gain(ax, d: pd.DataFrame):
-    moved = d["auto_dist_um"] > MOVED_UM
+def plot_typicality(ax, d):
+    gain = typicality(d).reindex(d.index)
+    dist = d["mean_distance_um"]
+    # Relocation check (post hoc): distance z on the held-out insertions (training insertions on
+    # their own, in-sample, reference); gain z on the insertions whose auto-alignment lands far.
+    trained = d["set"].eq("train") & ~d["bad"]
+    dz = robust_z(dist, dist[d["set"].eq("test")]).where(~trained, robust_z(dist, dist[trained]))
+    far = dz > RELOCATION_DISTANCE_Z
+    gz = robust_z(gain, gain[far])
+    moved = dist > MOVED_UM
     groups = [
-        ("QC pass", moved & ~d["L2_bad"], BLUE),
-        ("Alignment bad,\nother tests", moved & d["L2_alignment"] & ~d["L2_fail_relocation"], ORANGE),
-        ("Alignment bad,\nrelocation test", moved & d["L2_alignment"] & d["L2_fail_relocation"], AQUA),
+        (f"QC pass,\nerror > {MOVED_UM:.0f} µm", moved & ~d["bad"], BLUE),
+        ("Relocation check\n(post hoc)", far & (gz > RELOCATION_GAIN_Z), AQUA),
     ]
-    data = [d.loc[m, "reloc_gain"].dropna().to_numpy() for _, m, _ in groups]
+    data = [gain[m].dropna().to_numpy() for _, m, _ in groups]
     bp = ax.boxplot(data, positions=range(len(groups)), widths=0.5, patch_artist=True, showfliers=False,
                     medianprops=dict(color=INK, lw=0.9), whiskerprops=dict(lw=0.6), capprops=dict(lw=0.6))
     rng = np.random.default_rng(2)
-    for k, ((label, _, c), v, patch) in enumerate(zip(groups, data, bp["boxes"])):
+    for k, ((label, mask, c), v, patch) in enumerate(zip(groups, data, bp["boxes"])):
         patch.set(facecolor=c, alpha=0.35, edgecolor=c, lw=0.6)
         ax.scatter(k + rng.uniform(-0.15, 0.15, len(v)), v, s=2, color=c, lw=0, alpha=0.7, zorder=3)
-        ax.text(k, 1.0, f"n = {len(v)}\n{(v > 0).mean():.0%} > 0", transform=ax.get_xaxis_transform(),
-                ha="center", va="bottom", fontsize=4.8, color=MUTED)
-    p = mannwhitneyu(data[0], data[1]).pvalue
-    ax.text(0.5, 0.06, f"p = {p:.1g}", transform=ax.get_xaxis_transform(), ha="center", fontsize=4.8,
-            color=MUTED)
+        extra = f"\n{int((mask & d['bad']).sum())} QC bad" if k == 1 else ""
+        ax.text(k, 1.0, f"n = {len(v)}{extra}", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+                fontsize=4.8, color=MUTED)
     ax.axhline(0, color=GREY, lw=0.6)
     ax.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=5)
-    ax.set_ylabel("More typical at the auto-alignment\n(local band score, manual − auto)")
-    ax.set_ylim(-1.5, 2.5)
+    ax.set_ylabel("More typical at the auto-alignment\n(local band score, recorded − auto)")
+    style_axes(ax)
+    return groups
+
+
+def plot_realign_r2(ax, r2):
+    r = r2.set_index("model")
+    names = list(REALIGN_MODELS)
+    x = np.arange(len(names))
+    y, lo, hi = (100 * r.loc[names, c] for c in ("delta", "lo", "hi"))
+    ax.errorbar(x, y, yerr=[y - lo, hi - y], fmt="o", ms=3, color=INK, lw=0.9, capsize=1.5)
+    ax.axhline(0, color=GREY, lw=0.6)
+    ax.set_xticks(x, [REALIGN_TICKS[n] for n in names], fontsize=5)
+    ax.set_ylabel("Held-out R² change vs release (×100)")
+    ax.set_title("Atlas, held-out test insertions", fontsize=6, pad=2)
     style_axes(ax)
 
 
-def plot_realign_retrain(ax, r2: pd.DataFrame):
-    r = r2[r2["subset"].eq("all 151 test probes")].set_index("level").reindex(LEVELS)
-    x = np.arange(len(LEVELS))
-    y, lo, hi = 100 * r["delta"], 100 * r["lo"], 100 * r["hi"]
-    ax.errorbar(x, y, yerr=[y - lo, hi - y], fmt="o", ms=3, color=INK, lw=0.9, capsize=1.5)
-    for xi, L in zip(x, LEVELS):
-        ax.text(xi, 1.0, f"+{REALIGN_ADDED[L]}", transform=ax.get_xaxis_transform(), ha="center",
-                va="bottom", fontsize=5, color=MUTED)
-    ax.axhline(0, color=GREY, lw=0.6)
-    ax.set_xticks(x, LEVELS)
-    ax.set_xlabel("QC level of the training set")
-    ax.set_ylabel("Held-out R² change, with − without\nre-aligned insertions (×100)")
+def plot_realign_alignment(ax, al, summ):
+    s = summ.set_index("model")
+    names = ["release"] + list(REALIGN_MODELS)
+    wide = al.pivot(index="pid", columns="model", values="mean_distance_um")
+    top = 1.2 * max(wide[n].dropna().quantile(0.75) for n in names)
+    for k, n in enumerate(names):
+        v = wide[n].dropna()
+        med, q1, q3 = v.median(), v.quantile(0.25), v.quantile(0.75)
+        ax.errorbar(k, med, yerr=[[med - q1], [q3 - med]], fmt="o", ms=3, color=INK if n == "release" else BLUE,
+                    lw=0.9, capsize=1.5)
+        if n != "release":
+            ax.text(k, q3 + 0.02 * top, f"p = {s.loc[n, 'p_mean_distance_um']:.2g}", ha="center", va="bottom", fontsize=4.8,
+                    color=MUTED)
+    ax.set_xticks(range(len(names)), [REALIGN_TICKS[n] for n in names], fontsize=5)
+    ax.set_ylabel("Test auto-alignment error (µm; median, IQR)")
+    ax.set_ylim(0, top)
+    ax.set_title("Alignment of the test insertions", fontsize=6, pad=2)
     style_axes(ax)
 
 
 def make_figure(save_path: Path = SAVE_PATH):
     figure_style()
     d = load_table()
-    r2 = pd.read_csv(REALIGN_R2)
-    for name, g in [("all", d), ("held-out", d[d["split"].eq("test")])]:
-        for lab, m in group_masks(g).items():
+    for name, g in [("all", d), ("test", d[d["set"].eq("test")])]:
+        for lab, m in {"all": np.ones(len(g), bool), "pass": ~g["bad"].to_numpy(), "fail": g["bad"].to_numpy()}.items():
             s = g[m]
-            print(f"[supp_fig_alignment_qc] {name:8s} {lab:4s} n={len(s):4d} Cosmos {s.cosmos_acc.median():.3f} "
+            print(f"[supp_fig_alignment_qc] {name:5s} {lab:4s} n={len(s):4d} Cosmos {s.cosmos_acc.median():.3f} "
                   f"Beryl {s.beryl_acc.median():.3f} distance {s.mean_distance_um.median():.0f} µm")
+    r2 = pd.read_csv(REALIGN_DIR / "r2_realign.csv")
+    al = pd.read_csv(REALIGN_DIR / "alignment_realign.csv")
+    summ = pd.read_csv(REALIGN_DIR / "alignment_realign_summary.csv")
+    print(r2.round(4).to_string(index=False))
+    print(summ.round(4).to_string(index=False))
 
     fig = double_column_fig()
     fig.set_size_inches(fig.get_size_inches()[0], 7.8)
-    outer = fig.add_gridspec(3, 1, height_ratios=[1.0, 1.05, 1.1], hspace=0.55,
-                             left=0.08, right=0.98, top=0.95, bottom=0.07)
+    outer = fig.add_gridspec(3, 1, height_ratios=[1.0, 1.05, 1.1], hspace=0.55, left=0.08, right=0.98, top=0.95, bottom=0.07)
     gs1 = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[0], wspace=0.35)
     ax_a, ax_b, ax_c = (fig.add_subplot(gs1[i]) for i in range(3))
     plot_ecdf(ax_a, d, "cosmos_acc", "Cosmos accuracy", "{:.2f}")
@@ -260,22 +257,20 @@ def make_figure(save_path: Path = SAVE_PATH):
     plot_ecdf(ax_c, d, "mean_distance_um", "Mean channel distance (µm)", "{:.0f} µm", clip=DISTANCE_MAX_UM)
     ax_c.set_xlim(0, DISTANCE_MAX_UM)
     ax_c.set_xticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", "≥2000"])
-
     gs2 = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[1], wspace=0.25)
     ax_d, ax_e = fig.add_subplot(gs2[0]), fig.add_subplot(gs2[1])
     plot_by_set(ax_d, d, "beryl_acc", "Beryl accuracy", legend=False)
     ax_d.set_ylim(0, 1.05)
     plot_by_set(ax_e, d, "mean_distance_um", "Mean channel distance (µm)", clip=DISTANCE_MAX_UM)
     ax_e.set_ylim(0, DISTANCE_MAX_UM * 1.02)
-
-    gs3 = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[2], wspace=0.5, width_ratios=[1.1, 1.0, 0.9])
+    gs3 = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[2], wspace=0.55, width_ratios=[0.9, 1.0, 1.1])
     ax_f, ax_g, ax_h = (fig.add_subplot(gs3[i]) for i in range(3))
-    plot_shift_agreement(ax_f, d)
-    plot_typicality_gain(ax_g, d)
-    plot_realign_retrain(ax_h, r2)
-
+    groups = plot_typicality(ax_f, d)
+    print("[supp_fig_alignment_qc] typicality groups:", {g[0].split(chr(10))[0]: int(g[1].sum()) for g in groups})
+    plot_realign_r2(ax_g, r2)
+    plot_realign_alignment(ax_h, al, summ)
     for ax, lab in zip((ax_a, ax_b, ax_c, ax_d, ax_e, ax_f, ax_g, ax_h), "abcdefgh"):
-        panel_label(fig, ax, lab, dx=-0.07 if lab in "gh" else -0.06)
+        panel_label(fig, ax, lab, dx=-0.07 if lab in "fgh" else -0.06)
     save_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
