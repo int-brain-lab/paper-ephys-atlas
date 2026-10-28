@@ -31,11 +31,21 @@ from ephysatlas.alignment.result import AlignmentResult
 from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
-from _release import CHANNEL_MODEL_REPO_ID, UNIT_MODEL, UNIT_MODEL_REVISION, VINTAGE, figures_dir as FIGURES_DIR
+from _release import (
+    CHANNEL_MODEL_REPO_ID,
+    CHANNEL_MODEL_TAG,
+    UNIT_MODEL,
+    UNIT_MODEL_REVISION,
+    UNIT_PREPARED_DATA_DIR,
+    VINTAGE,
+    figures_dir as FIGURES_DIR,
+)
 
 # %% Settings ------------------------------------------------------------------------------------
-ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{VINTAGE}_unit_{UNIT_MODEL_REVISION}"
-EXAMPLE_PID = "e92f8734-2c06-4168-9271-d00b3bf57c02"  # held-out insertion whose channel-level cost is ambiguous along the trace
+ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}_unit_{UNIT_MODEL_REVISION}"
+# Example of panel a: None picks the held-out insertion whose mean channel distance decreases most
+# with the unit evidence (an insertion whose channel-level cost is ambiguous along the trace).
+EXAMPLE_PID = None
 RUN_MISSING = True  # align held-out insertions missing from ALIGNMENT_DIR before plotting
 METHODS = ("histology", "histology_unit")
 LABELS = {"histology": "Channel only", "histology_unit": "Channel + unit"}
@@ -47,18 +57,25 @@ SAVE_PATH = FIGURES_DIR / "supp_fig6_unit_alignment.pdf"
 def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MISSING) -> pd.DataFrame:
     """Per-insertion metrics of both methods, on the insertions both aligned."""
     if run_missing:
-        pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, VINTAGE), "test")
+        pids = split_pids(ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG), "test")
         run_alignments(
             pids,
-            RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE,
+            RunSettings(out_dir=alignment_dir, methods=METHODS, trace="picks", vintage=VINTAGE, channel_revision=CHANNEL_MODEL_TAG,
                         channel_repo_id=CHANNEL_MODEL_REPO_ID, unit_repo_id=UNIT_MODEL,
-                        unit_revision=UNIT_MODEL_REVISION),
+                        unit_revision=UNIT_MODEL_REVISION, unit_prepared_data_dir=UNIT_PREPARED_DATA_DIR),
             split_of={p: "test" for p in pids},
         )
     df = pd.read_csv(alignment_dir / "alignment_metrics.csv")
     df = df[df["method"].isin(METHODS) & df["error"].isna()]
     paired = df.groupby("pid")["method"].nunique() == len(METHODS)
     return df[df["pid"].isin(paired.index[paired])]
+
+
+def pick_example(df: pd.DataFrame) -> str:
+    """The insertion whose mean channel distance decreases most from the channel-only to the
+    channel + unit alignment (both methods scored)."""
+    wide = df.pivot(index="pid", columns="method", values="mean_distance_um").dropna()
+    return str((wide[METHODS[0]] - wide[METHODS[1]]).idxmax())
 
 
 def human_trace_index(result: AlignmentResult, human_xyz: np.ndarray) -> np.ndarray:
@@ -124,11 +141,13 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None):
     # a. Example cost matrices.
     gs_a = GridSpecFromSubplotSpec(1, 5, subplot_spec=outer[0],
                                    width_ratios=[1, 0.035, 0.28, 1, 0.035], wspace=0.08)
-    probe = load_probe(EXAMPLE_PID, VINTAGE)
+    pid = EXAMPLE_PID or pick_example(df)
+    print(f"[supp_fig6] example {pid}")
+    probe = load_probe(pid, VINTAGE)
     axes_a = []
     for k, method in enumerate(METHODS):
-        result = AlignmentResult.load(ALIGNMENT_DIR / "results" / method / f"{EXAMPLE_PID}.npz")
-        row = df[(df.pid == EXAMPLE_PID) & (df.method == method)].iloc[0]
+        result = AlignmentResult.load(ALIGNMENT_DIR / "results" / method / f"{pid}.npz")
+        row = df[(df.pid == pid) & (df.method == method)].iloc[0]
         title = (f"{LABELS[method]}\nCosmos {row.cosmos_acc:.0%}, Beryl {row.beryl_acc:.0%}, "
                  f"distance {row.mean_distance_um:.0f} µm")
         ax = fig.add_subplot(gs_a[3 * k])

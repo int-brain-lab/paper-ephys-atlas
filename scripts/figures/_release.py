@@ -39,6 +39,8 @@ UNIT_DATA_VINTAGE = "2026_W41"
 UNIT_MODEL_REVISION = "2026_W44"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
 UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
+# The release's prepared unit data (one directory per release, as scripts/run_unit_model.py).
+UNIT_PREPARED_DATA_DIR = DATA_DIR.joinpath("unit_level_model_data", f"prepared_data_{UNIT_MODEL_REVISION}")
 
 # Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
 data_dir = DATA_DIR
