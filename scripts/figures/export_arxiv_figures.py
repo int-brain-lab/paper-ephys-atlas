@@ -12,11 +12,13 @@ this repository and is not copied.
     Figure 5  putative cell types    ../unit_science/fig_merfish_c4.py      unit_science/figs/putative_merfish_c4.pdf
     Figure 6  auto-alignment         figure5.py                             figure5_auto_alignment.pdf
     Figure 7  ephys-only             figure6.py                             figure6_ephys_only_localization.pdf
-    Figure S1 interpolation ablation supp_fig1.py                           supplementary_figure1_interpolation_ablation_{coronal,sagittal}.pdf
-    Figure S2 unit-model validation  supp_fig2.py                           supp_figure2_unit_model_validation.pdf
-    Figure S3 cost matrix            supp_fig4.py                           supp_figure4_cost_matrix_construction.pdf
-    Figure S4 misaligned probe       supp_fig5.py                           supp_fig5_misaligned_probe_correction.pdf
-    Figure S5 unit-level alignment   supp_fig6.py                           supp_fig6_unit_alignment.pdf
+    Figure S1 quality control        supp_fig_qc.py                         supp_fig_qc_filter.pdf
+    Figure S2 interpolation ablation supp_fig1.py                           supplementary_figure1_interpolation_ablation_{coronal,sagittal}.pdf
+    Figure S3 unit-model validation  supp_fig2.py                           supp_figure2_unit_model_validation.pdf
+    Figure S4 cost matrix            supp_fig4.py                           supp_figure4_cost_matrix_construction.pdf
+    Figure S5 misaligned probe       supp_fig5.py                           supp_fig5_misaligned_probe_correction.pdf
+    Figure S6 unit-level alignment   supp_fig6.py                           supp_fig6_unit_alignment.pdf
+    Figure S7 alignment and QC       supp_fig_alignment_qc.py               supp_fig_alignment_qc.pdf
 
 Settings at the top.
 """
@@ -27,7 +29,7 @@ from _release import figures_dir as FIGURES_DIR
 from ephys_atlas.paths import RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "w42_medians_2026_10_20" / "arXiv_figures"  # destination folder
+OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "qc_pi_2026_10_28" / "arXiv_figures"  # destination folder
 # -------------------------------------------------------------------------------------------------
 
 FIGURES = {
@@ -37,12 +39,14 @@ FIGURES = {
     "figure5_putative_cell_types.pdf": RESULTS_DIR / "unit_science" / "figs" / "putative_merfish_c4.pdf",
     "figure6_auto_alignment.pdf": "figure5_auto_alignment.pdf",
     "figure7_ephys_only_localization.pdf": "figure6_ephys_only_localization.pdf",
-    "supplementary_figure1_interpolation_ablation_coronal.pdf": "supplementary_figure1_interpolation_ablation_coronal.pdf",
-    "supplementary_figure1_interpolation_ablation_sagittal.pdf": "supplementary_figure1_interpolation_ablation_sagittal.pdf",
-    "supp_figure2_unit_model_validation.pdf": "supp_figure2_unit_model_validation.pdf",
-    "supp_figure3_cost_matrix_construction.pdf": "supp_figure4_cost_matrix_construction.pdf",
-    "supp_figure4_misaligned_probe_correction.pdf": "supp_fig5_misaligned_probe_correction.pdf",
-    "supp_figure5_unit_alignment.pdf": "supp_fig6_unit_alignment.pdf",
+    "supp_figure1_qc_filter.pdf": "supp_fig_qc_filter.pdf",
+    "supp_figure2_interpolation_ablation_coronal.pdf": "supplementary_figure1_interpolation_ablation_coronal.pdf",
+    "supp_figure2_interpolation_ablation_sagittal.pdf": "supplementary_figure1_interpolation_ablation_sagittal.pdf",
+    "supp_figure3_unit_model_validation.pdf": "supp_figure2_unit_model_validation.pdf",
+    "supp_figure4_cost_matrix_construction.pdf": "supp_figure4_cost_matrix_construction.pdf",
+    "supp_figure5_misaligned_probe_correction.pdf": "supp_fig5_misaligned_probe_correction.pdf",
+    "supp_figure6_unit_alignment.pdf": "supp_fig6_unit_alignment.pdf",
+    "supp_figure7_alignment_qc.pdf": "supp_fig_alignment_qc.pdf",
 }
 
 

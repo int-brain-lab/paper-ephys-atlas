@@ -1,4 +1,4 @@
-"""Supplementary Figure 2: validation of the unit-level model.
+"""Supplementary Figure 3 (this script's name is historical): validation of the unit-level model.
 
 (a) Held-out reconstructions of the autoencoders; (b) expected waveform features in a sagittal
 slice, observed and predicted by each method; (c) held-out voxel-conditional NLL of the waveform

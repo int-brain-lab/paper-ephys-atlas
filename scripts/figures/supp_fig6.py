@@ -1,4 +1,4 @@
-"""Supplementary Figure 5 (this script's name is historical): adding unit-level evidence to
+"""Supplementary Figure 6 (this script's name is historical): adding unit-level evidence to
 histology-based auto-alignment.
 
 a. One held-out insertion: the channel-level cost matrix and the fused channel + unit cost matrix,

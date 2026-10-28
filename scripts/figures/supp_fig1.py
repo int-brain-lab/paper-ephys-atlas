@@ -1,4 +1,4 @@
-"""Supplementary Figure 1 and held-out interpolation ablation scores.
+"""Supplementary Figure 2 (this script's name is historical) and held-out interpolation ablation scores.
 
 Outputs (under the figures directory, outside the repository; see _release.py)
 -------
