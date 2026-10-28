@@ -1,5 +1,6 @@
 from one.api import ONE
 from pathlib import Path
+import pickle
 from dataclasses import dataclass
 import torch
 import numpy as np
@@ -39,7 +40,13 @@ from _release import (
 
 from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
-TARGET_PID = "2c7b7191-cb21-4f4e-ac8f-3345803337f7"
+# Held-out test insertion that passes the QC, with Cosmos accuracy and channel distance close to the
+# held-out medians (0.89 and 179 um vs 0.84 and 190 um, ibleatools runner), chosen among those for
+# clear RMS LF and AP profiles; it crosses the midbrain, thalamus, hippocampal formation and isocortex.
+TARGET_PID = "6bd246d2-b2c2-4a88-ac44-1a3e0facbaee"
+# Cache of the example alignment and the held-out metrics (re-plotting without re-aligning); delete
+# the file to recompute.
+CACHE_PATH = FIGURES_DIR / "figure5_auto_alignment_cache.pkl"
 # Panel c: probes whose mean channel error exceeds this are not drawn (the median includes them).
 PANEL_C_DISTANCE_MAX_UM = 1000.0
 
@@ -1096,7 +1103,7 @@ def plot_auto_alignment_figure(
         vmin=lf_vmin,
         vmax=lf_vmax,
     )
-    _plot_scalar_stripe(
+    im_lf = _plot_scalar_stripe(
         ax_rec,
         rec_rms_lf_top_aligned,
         "Recorded RMS LF",
@@ -1107,6 +1114,10 @@ def plot_auto_alignment_figure(
 
     for ax in (ax_pred, ax_rec):
         ax.set_anchor("C")
+    cax_lf = ax_pred.inset_axes([0.0, -0.09, 1.0, 0.035])
+    cbar_lf = fig.colorbar(im_lf, cax=cax_lf, orientation="horizontal")
+    cbar_lf.set_label("RMS LF (dB)", fontsize=5.5, labelpad=1)
+    cbar_lf.ax.tick_params(labelsize=5, length=2, pad=1)
 
     for ax in (ax_arrow1, ax_arrow2):
         ax.axis("off")
@@ -1165,22 +1176,25 @@ def plot_auto_alignment_figure(
     # ==============================================================
     gs_b = GridSpecFromSubplotSpec(
         1,
-        2,
+        3,
         subplot_spec=outer[1],
-        width_ratios=[1.0, 1.55],
-        wspace=0.25,
+        width_ratios=[1.0, 0.045, 1.6],
+        wspace=0.3,
     )
 
     ax_cost = fig.add_subplot(gs_b[0, 0])
-    _plot_cost_matrix(ax_cost, out["cost_matrix"], out.get("path"))
+    im_cost = _plot_cost_matrix(ax_cost, out["cost_matrix"], out.get("path"))
+    cbar_cost = fig.colorbar(im_cost, cax=fig.add_subplot(gs_b[0, 1]))
+    cbar_cost.set_label("Cost (squared distance of the\nstandardized features)", fontsize=5.5)
+    cbar_cost.ax.tick_params(labelsize=5, length=2, pad=1)
     _panel_label(ax_cost, "b")
 
     gs_stripes = GridSpecFromSubplotSpec(
         1,
-        9,
-        subplot_spec=gs_b[0, 1],
-        width_ratios=[0.75, 0.75, 0.68, 0.68, 0.68, 0.68, 0.68, 0.18, 0.18],
-        wspace=0.48,
+        7,
+        subplot_spec=gs_b[0, 2],
+        width_ratios=[0.5, 0.5, 0.5, 0.1, 0.32, 1.45, 1.45],
+        wspace=0.3,
     )
 
     # Ground truth (manual alignment) and prediction are each displayed over
@@ -1213,63 +1227,51 @@ def plot_auto_alignment_figure(
         "Predicted\nCosmos",
     )
 
+    for ax, rids in ((ax_true_reg, true_rids_trace), (ax_pred_reg, pred_rids_trace)):
+        _label_region_runs(ax, rids, brain_atlas)
+
+    # Confidence: the probability that each channel is well aligned (the confidence model's
+    # "good" class); channels with p >= 0.5 are the high-confidence channels of panel c.
     ax_conf = fig.add_subplot(gs_stripes[0, 2])
     if out.get("cls_probs_trace") is not None:
         probs = np.asarray(out["cls_probs_trace"], dtype=float)
-        conf = np.full(probs.shape[0], np.nan, dtype=float)
-        valid_rows = np.isfinite(probs).any(axis=1)
-        conf[valid_rows] = np.nanmax(probs[valid_rows], axis=1)
-        conf = _nearest_fill_internal_nans_only(conf)
+        p_good = _nearest_fill_internal_nans_only(probs[:, 0])
     else:
-        conf = np.full(len(xyz_trace), np.nan)
+        p_good = np.full(len(xyz_trace), np.nan)
 
-    _plot_scalar_stripe(
+    im_conf = _plot_scalar_stripe(
         ax_conf,
-        2 * conf - 1,
+        p_good,
         "Confidence",
         vmin=0,
         vmax=1,
         cmap="RdYlGn",
     )
+    cbar_conf = fig.colorbar(im_conf, cax=fig.add_subplot(gs_stripes[0, 3]), ticks=[0, 0.5, 1])
+    cbar_conf.set_label("P(well aligned)", fontsize=5.5, labelpad=1)
+    cbar_conf.ax.tick_params(labelsize=5, length=2, pad=1)
 
-    ax_lf_rec = fig.add_subplot(gs_stripes[0, 3])
-    ax_lf_pred = fig.add_subplot(gs_stripes[0, 4])
-    _plot_scalar_stripe(
-        ax_lf_rec,
-        rec_rms_lf_trace,
-        "RMS LF\nrecorded",
-        vmin=lf_vmin,
-        vmax=lf_vmax,
-    )
-    _plot_scalar_stripe(
-        ax_lf_pred,
-        pred_rms_lf,
-        "RMS LF\npredicted",
-        vmin=lf_vmin,
-        vmax=lf_vmax,
-    )
-
-    ap_vmin, ap_vmax = _safe_limits(np.r_[rec_rms_ap_trace, pred_rms_ap])
-    ax_ap_rec = fig.add_subplot(gs_stripes[0, 5])
-    ax_ap_pred = fig.add_subplot(gs_stripes[0, 6])
-    _plot_scalar_stripe(
-        ax_ap_rec,
-        rec_rms_ap_trace,
-        "RMS AP\nrecorded",
-        vmin=ap_vmin,
-        vmax=ap_vmax,
-    )
-    _plot_scalar_stripe(
-        ax_ap_pred,
-        pred_rms_ap,
-        "RMS AP\npredicted",
-        vmin=ap_vmin,
-        vmax=ap_vmax,
-    )
-
-    ax_dots = fig.add_subplot(gs_stripes[0, 7:])
-    ax_dots.axis("off")
-    ax_dots.text(0.5, 0.5, "…", ha="center", va="center", fontsize=14)
+    # Recorded features where the channels were aligned, beside the model's prediction along the
+    # whole trace (same rows as the stripes: trace positions, top to bottom).
+    rows = np.arange(len(xyz_trace))
+    for k, (rec, pred, name) in enumerate(
+        (
+            (rec_rms_lf_trace, pred_rms_lf, "RMS LF (dB)"),
+            (rec_rms_ap_trace, pred_rms_ap, "RMS AP (dB)"),
+        )
+    ):
+        ax = fig.add_subplot(gs_stripes[0, 5 + k], sharey=ax_true_reg)
+        ax.plot(pred, rows, color="tab:blue", lw=0.9, label="Predicted along the trace")
+        ax.plot(rec, rows, color="black", lw=0.7, label="Recorded, aligned")
+        ax.set_xlabel(name, fontsize=5.5, labelpad=1)
+        ax.tick_params(labelsize=5, length=2, pad=1)
+        ax.tick_params(axis="y", labelleft=False, left=False)
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        ax.xaxis.set_major_locator(plt.MaxNLocator(3))
+        if k == 0:
+            ax.legend(frameon=False, fontsize=5, loc="upper center", bbox_to_anchor=(1.05, 1.13),
+                      ncol=2, handlelength=1.4, columnspacing=1.0)
+    ax_true_reg.set_ylim(len(xyz_trace) - 0.5, -0.5)
 
     # ==============================================================
     # Panel c: held-out test-set alignment evaluation
@@ -1617,6 +1619,20 @@ def _plot_region_id_stripe(ax, rids, brain_atlas, title, width=16):
         s.set_visible(True)
         s.set_color("black")
         s.set_linewidth(0.4)
+
+
+def _label_region_runs(ax, rids, brain_atlas, min_rows=40):
+    """Write the acronym of each run of one region (at least ``min_rows`` trace samples) on a region
+    stripe of :func:`_plot_region_id_stripe` (not ``root``, fiber tracts and ventricles)."""
+    rids = np.nan_to_num(np.asarray(rids, dtype=float).reshape(-1), nan=0).astype(int)
+    edges = np.flatnonzero(np.diff(rids)) + 1
+    for start, stop in zip(np.r_[0, edges], np.r_[edges, len(rids)]):
+        rid = rids[start]
+        acronym = brain_atlas.regions.acronym[rid]
+        if rid <= 0 or stop - start < min_rows or acronym == "root":
+            continue
+        ax.text(0.5, (start + stop - 1) / 2, acronym, rotation=90, ha="center", va="center", fontsize=4.5,
+                color="black", transform=ax.get_yaxis_transform())
 
 
 def _plot_panel_e_histograms(
@@ -2350,56 +2366,77 @@ def main():
         raise RuntimeError("Released feature order does not match FEATURE_LIST.")
 
     handles = build_neighbor_handles(train_loader)
-
-    debug = prepare_auto_alignment_debug_for_pid(
-        pid=TARGET_PID,
-        pid_names=pid_names,
-        ephys=ephys,
-        probe_positions=probe_positions,
-        model=base_model,
-        ctx_manager=ctx_manager,
-        handles=handles,
-        optimization_features=np.arange(len(release["features"])),
-        radius_um=cfg.radius_um,
-        m_max=cfg.m_max,
-        device=device,
-        brain_atlas=AllenAtlas(),
-        conf_model=conf_model,
-    )
-
-    # --------------------------------------------------------------
-    # Panels a/b use TARGET_PID as the example alignment.
-    # Panel c is evaluated on EVERY held-out test PID stored in the
-    # versioned split manifest that came with the Hugging Face release.
-    # --------------------------------------------------------------
     brain_atlas = AllenAtlas()
 
-    test_pids = _extract_test_pids_from_split_manifest(
-        release["split_manifest"],
-        all_pid_names=pid_names,
-    )
-    print(
-        f"[Figure 5] released held-out test set contains "
-        f"{len(test_pids)} PIDs."
-    )
+    cached = None
+    if CACHE_PATH.exists():
+        with open(CACHE_PATH, "rb") as f:
+            cached = pickle.load(f)
+        if cached.get("pid") != TARGET_PID:
+            cached = None
 
-    metrics = evaluate_heldout_test_set_alignments(
-        test_pids=test_pids,
-        pid_names=pid_names,
-        ephys=ephys,
-        probe_positions=probe_positions,
-        model=base_model,
-        ctx_manager=ctx_manager,
-        handles=handles,
-        optimization_features=np.arange(len(release["features"])),
-        radius_um=cfg.radius_um,
-        m_max=cfg.m_max,
-        device=device,
-        brain_atlas=brain_atlas,
-        conf_model=conf_model,
-        confidence_threshold=cfg.confidence_threshold,
-        mapping="Cosmos",
-        fail_fast=cfg.fail_fast_test_alignment,
+    if cached is not None:
+        print(f"[Figure 5] example alignment and held-out metrics from {CACHE_PATH}")
+        debug, metrics = cached["debug"], cached["metrics"]
+    else:
+        debug = prepare_auto_alignment_debug_for_pid(
+            pid=TARGET_PID,
+            pid_names=pid_names,
+            ephys=ephys,
+            probe_positions=probe_positions,
+            model=base_model,
+            ctx_manager=ctx_manager,
+            handles=handles,
+            optimization_features=np.arange(len(release["features"])),
+            radius_um=cfg.radius_um,
+            m_max=cfg.m_max,
+            device=device,
+            brain_atlas=brain_atlas,
+            conf_model=conf_model,
+        )
+
+        # --------------------------------------------------------------
+        # Panels a/b use TARGET_PID as the example alignment.
+        # Panel c is evaluated on EVERY held-out test PID stored in the
+        # versioned split manifest that came with the Hugging Face release.
+        # --------------------------------------------------------------
+        test_pids = _extract_test_pids_from_split_manifest(
+            release["split_manifest"],
+            all_pid_names=pid_names,
+        )
+        print(
+            f"[Figure 5] released held-out test set contains "
+            f"{len(test_pids)} PIDs."
+        )
+
+        metrics = evaluate_heldout_test_set_alignments(
+            test_pids=test_pids,
+            pid_names=pid_names,
+            ephys=ephys,
+            probe_positions=probe_positions,
+            model=base_model,
+            ctx_manager=ctx_manager,
+            handles=handles,
+            optimization_features=np.arange(len(release["features"])),
+            radius_um=cfg.radius_um,
+            m_max=cfg.m_max,
+            device=device,
+            brain_atlas=brain_atlas,
+            conf_model=conf_model,
+            confidence_threshold=cfg.confidence_threshold,
+            mapping="Cosmos",
+            fail_fast=cfg.fail_fast_test_alignment,
+        )
+        with open(CACHE_PATH, "wb") as f:
+            pickle.dump({"pid": TARGET_PID, "debug": debug, "metrics": metrics}, f)
+
+    example = compute_single_alignment_metrics(debug=debug, brain_atlas=brain_atlas, mapping="Cosmos")
+    print(
+        f"[Figure 5] example {TARGET_PID}: Cosmos accuracy "
+        f"{float(example['region_acc_cosmos'][0]):.3f}, mean channel error "
+        f"{float(example['mean_abs_channel_error_um'][0]):.0f} um; held-out median Cosmos "
+        f"{np.nanmedian(metrics['region_acc_cosmos']):.3f}, median error "
+        f"{np.nanmedian(metrics['mean_abs_channel_error_um']):.0f} um"
     )
 
     plot_auto_alignment_figure(
