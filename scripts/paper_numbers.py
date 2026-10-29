@@ -141,6 +141,17 @@ def main():
     put("qc", f"{QC_LEVEL} bad for the LF band only", int((q[f"{QC_LEVEL}_bad"] & ~unit_excluded).sum()),
         QC_DIR / "qc_levels.pqt", "{:,}")
 
+    # ----- planted problems (Figure S1d; Methods, Calibration with planted problems) -----
+    from supp_fig_qc import FAKES_TABLE, planted_rates
+
+    fakes = pd.read_parquet(FAKES_TABLE)
+    for L in ("L2", QC_LEVEL):
+        r = planted_rates(q, fakes, L)
+        for kind, row in r.iterrows():
+            put("planted", f"{L} {kind}: marked bad % [95% CI]; minus as recorded, points [95% CI] (n = {row.n:.0f})",
+                f"{row.rate:.1f} [{row.lo:.1f}, {row.hi:.1f}]; {row['diff']:+.1f} [{row.diff_lo:+.1f}, {row.diff_hi:+.1f}]",
+                FAKES_TABLE, "{}")
+
     # ----- choice of the level (per-level retraining; Methods) -----
     if (RETRAIN / "r2_levels.csv").exists():
         r = pd.read_csv(RETRAIN / "r2_levels.csv").set_index("model")

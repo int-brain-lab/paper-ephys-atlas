@@ -8,8 +8,11 @@ b. Insertions failing each test beyond 2.5 and 1.5 robust SD.
 c. Insertions marked bad at each of the five nested levels, and the groups of the tests that marked
    them (an insertion can fail tests of several groups); for the released level, by set of the
    automatic split.
-d. Problems planted in a random sample of insertions: the share each level marks bad, and the share
-   of the same insertions, unmodified, that it marks bad.
+d. Problems planted in a random sample of insertions: the share the released level marks bad, for
+   the insertions as recorded and for each planted problem (the same insertions, the same tests).
+
+Colors: blue, orange and green are the three groups of tests (a-c); gray, insertions as recorded,
+whatever they fail (c, d); plum, insertions with a planted problem (d).
 
 Inputs (outside the repository): the QC table and the planted problems of the ``levels`` stage of
 ibleatools ``scripts/build_pid_qc_filter.py`` (``RESULTS_DIR/qc/<vintage>``) and the automatic split
@@ -24,6 +27,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle
+from matplotlib.transforms import blended_transform_factory
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
@@ -47,10 +51,20 @@ LEVEL_RULES = {  # number of tests > limit (SD); "+": or the rule of L2
     "L4": "+ 2 > 1.25",
     "L5": "+ 2 > 1",
 }
+LEVEL_LIMITS = {  # (one test beyond, two tests beyond) in SD; reproduces the <level>_bad columns
+    "L1": (3.0, None),
+    "L2": (2.5, None),
+    "L3": (2.5, 1.5),
+    "L4": (2.5, 1.25),
+    "L5": (2.5, 1.0),
+}
+BAD_CHANNEL_FRAC = 0.2  # a fifth of the channels dead or noisy fails the AP signal test
+N_BOOT, SEED = 10_000, 0  # bootstrap over the insertions of the planted problems
 SAVE_PATH = FIGURES_DIR / "supp_fig_qc_filter.pdf"
 
-# Categorical colors (fixed order; validated adjacent-pair palette).
-BLUE, ORANGE, AQUA, YELLOW = "#2a78d6", "#eb6834", "#1baf7a", "#eda100"
+# Categorical colors (fixed order; validated adjacent-pair palette). PLUM, for the planted problems,
+# stays apart from the three group colors (CVD Delta E >= 9, normal vision >= 18; OKLab x100).
+BLUE, ORANGE, AQUA, PLUM = "#2a78d6", "#eb6834", "#1baf7a", "#8a3f9e"
 GREY, INK, MUTED, PAPER = "#8a8985", "#0b0b0b", "#52514e", "#f3f2ee"
 REGION_COLORS = ("#ece6da", "#f4e0dd", "#e2e5f1", "#dfece3")  # backdrop of the schematic: four brain regions
 
@@ -69,12 +83,16 @@ TESTS = {  # name: (label, group)
     "depth": ("At another depth", "position"),
     "swap": ("On the other probe's track", "position"),
 }
-PLANTED = {  # family -> (label, color, planted problems)
-    "position": ("Moved probe", AQUA, ("shift_deeper_500", "shift_shallower_500", "lateral_1mm")),
-    "lf": ("Foreign or noisy LF band", ORANGE, ("lf_swap_full", "lf_swap_half", "lf_noise")),
-    "ap": ("Foreign or noisy AP band", BLUE, ("ap_swap_full", "ap_swap_half", "ap_noise")),
+PLANTED = {  # family heading -> its planted problems, top to bottom: (planted problem, label)
+    "Moved probe": (("shift_deeper_500", "500 µm deeper"), ("shift_shallower_500", "500 µm shallower"),
+                    ("lateral_1mm", "1 mm sideways")),
+    "LF band": (("lf_swap_full", "replaced"), ("lf_swap_half", "half replaced"), ("lf_noise", "noise added")),
+    "AP band, waveforms": (("ap_swap_full", "replaced"), ("ap_swap_half", "half replaced"),
+                           ("ap_noise", "noise added")),
 }
+AS_RECORDED = "As recorded"
 SPLIT_LABEL = {"train": "Training", "validation": "Validation", "test": "Test"}
+SPLIT_HATCH = {"train": None, "validation": "/////", "test": "....."}
 
 
 def style_axes(ax):
@@ -88,6 +106,53 @@ def failed_groups(q: pd.DataFrame, level: str) -> pd.DataFrame:
     failed = bad[f"{level}_failed"].fillna("").str.split(";")
     return pd.DataFrame({g: failed.map(lambda ts, g=g: any(TESTS.get(t, ("", ""))[1] == g for t in ts))
                          for g in GROUPS}, index=bad.index)
+
+
+def level_bad(df: pd.DataFrame, level: str, tests=tuple(TESTS)) -> np.ndarray:
+    """Whether each insertion is bad at ``level`` from its z-scores, with only ``tests`` (the rule of
+    ``ephysatlas.qc.levels.label``: one test beyond the first limit, or two beyond the second)."""
+    one, two = LEVEL_LIMITS[level]
+
+    def fails(k):
+        f = df[[f"z_{t}" for t in tests]].gt(k).to_numpy().copy()
+        if "ap_signal" in tests:
+            f[:, list(tests).index("ap_signal")] |= (pd.to_numeric(df["sig_bad_channel_frac"]) > BAD_CHANNEL_FRAC).to_numpy()
+        return f
+
+    bad = fails(one).sum(axis=1) >= 1
+    if two is not None:
+        bad |= fails(two).sum(axis=1) >= 2
+    return bad
+
+
+def planted_rates(q: pd.DataFrame, fakes: pd.DataFrame, level: str = LEVEL) -> pd.DataFrame:
+    """Share marked bad at ``level`` of the source insertions as recorded and of each planted problem.
+
+    The planted copies have no swap test (no other probe of their session), so the sources are
+    scored here with the other seven tests. Intervals: 95% bootstrap over the source insertions,
+    the same resamples for every row; ``diff``: planted minus as recorded, paired."""
+    for d in (q, fakes):  # the rule reproduces the QC's labels
+        assert (level_bad(d, level) == d[f"{level}_bad"].to_numpy()).all(), level
+    sources = pd.Index(fakes["source_pid"].unique())
+    tests = tuple(t for t in TESTS if t != "swap")
+    rows = {AS_RECORDED: level_bad(q.loc[sources], level, tests)}
+    for kind, _ in (p for family in PLANTED.values() for p in family):
+        f = fakes[fakes["fake"].eq(kind)].set_index("source_pid")
+        rows[kind] = f.loc[sources, f"{level}_bad"].to_numpy(bool)
+    x = np.array(list(rows.values()), float)  # [rows, sources]
+    idx = np.random.default_rng(SEED).integers(0, len(sources), (N_BOOT, len(sources)))
+    boot = x[:, idx].mean(axis=2)  # [rows, resamples]
+    diff = boot - boot[:1]
+    out = pd.DataFrame({
+        "n": len(sources),
+        "rate": 100 * x.mean(axis=1),
+        "lo": 100 * np.percentile(boot, 2.5, axis=1),
+        "hi": 100 * np.percentile(boot, 97.5, axis=1),
+        "diff": 100 * (x.mean(axis=1) - x[0].mean()),
+        "diff_lo": 100 * np.percentile(diff, 2.5, axis=1),
+        "diff_hi": 100 * np.percentile(diff, 97.5, axis=1),
+    }, index=list(rows))
+    return out
 
 
 # %% Panel a: schematic ---------------------------------------------------------------------------
@@ -266,10 +331,13 @@ def plot_removed(ax, q: pd.DataFrame, split: dict):
     sets = pd.Series([which.get(p, "?") for p in bad.index], index=bad.index)
     total = pd.Series([which.get(p, "?") for p in q.index], index=q.index)
     left = 0
-    for (s, label), color in zip(SPLIT_LABEL.items(), (BLUE, AQUA, ORANGE)):
+    # The bad insertions keep the gray of panel c; the texture, not a color, gives the set.
+    for s, label in SPLIT_LABEL.items():
         n, tot = int(sets.eq(s).sum()), int(total.eq(s).sum())
-        ax.barh(0, n, left=left, color=color, height=0.8, edgecolor="white", lw=0.5, label=f"{label}: {n} of {tot}")
-        ax.text(left + n / 2, 0, f"{n}", ha="center", va="center", fontsize=5, color="white", fontweight="bold")
+        ax.barh(0, n, left=left, color=PAPER, height=0.8, edgecolor=GREY, lw=0.5, hatch=SPLIT_HATCH[s],
+                label=f"{label}: {n} of {tot}")
+        if SPLIT_HATCH[s] is None:
+            ax.text(left + n / 2, 0, f"{n}", ha="center", va="center", fontsize=5, color=INK, fontweight="bold")
         left += n
     ax.set_xlim(0, left)
     ax.set_ylim(-0.5, 0.5)
@@ -281,27 +349,42 @@ def plot_removed(ax, q: pd.DataFrame, split: dict):
     ax.spines[["top", "right", "left", "bottom"]].set_visible(False)
 
 
-def detection(fakes, q, level, kinds):
-    src_bad = fakes["source_pid"].map(q[f"{level}_bad"]).fillna(False).astype(bool)
-    rates = [fakes.loc[fakes["fake"].eq(k) & ~src_bad, f"{level}_bad"].mean() for k in kinds]
-    return 100 * float(np.mean(rates)), 100 * float(np.min(rates)), 100 * float(np.max(rates))
-
-
-def plot_calibration(ax, q, fakes):
-    x = np.arange(len(LEVELS))
-    for label, color, kinds in PLANTED.values():
-        d = np.array([detection(fakes, q, L, kinds) for L in LEVELS])
-        ax.fill_between(x, d[:, 1], d[:, 2], color=color, alpha=0.15, lw=0)
-        ax.plot(x, d[:, 0], color=color, lw=1.4, marker="o", ms=3, label=label)
-    sources = fakes["source_pid"].unique()
-    flagged = [100 * q.loc[sources, f"{L}_bad"].mean() for L in LEVELS]
-    ax.plot(x, flagged, color=INK, lw=1.2, ls=(0, (3, 2)), marker="o", ms=2.5, label="The same insertions, unmodified")
-    ax.axvline(LEVELS.index(LEVEL), color=GREY, lw=0.6, zorder=0)
-    ax.set_xticks(x, LEVELS)
-    ax.set_ylabel("Marked bad (%)")
-    ax.set_ylim(0, 60)
-    ax.legend(frameon=False, fontsize=4.8, loc="upper left", handlelength=1.6)
-    ax.set_title(f"Problems planted in {len(sources)} random insertions", fontsize=6, pad=3)
+def plot_planted(ax, q, fakes):
+    """The share marked bad at LEVEL: the source insertions as recorded (gray, as the bad insertions of
+    panel c) and with each planted problem (plum), with 95% bootstrap intervals."""
+    r = planted_rates(q, fakes, LEVEL)
+    rows, y, yy, headings = [(AS_RECORDED, AS_RECORDED)], [0.0], 0.0, []
+    for heading, family in PLANTED.items():
+        yy += 1.1  # the family's heading takes a row
+        headings.append((heading, yy))
+        for kind, label in family:
+            yy += 1.0
+            rows.append((kind, label))
+            y.append(yy)
+    y = np.array(y)
+    for heading, yh in headings:  # bold, right-aligned with the tick labels
+        ax.annotate(heading, (0, yh), xycoords=("axes fraction", "data"), xytext=(-3.5, 0),
+                    textcoords="offset points", ha="right", va="center", fontsize=5.5, fontweight="bold",
+                    color=INK)
+    for (key, _), yi in zip(rows, y):
+        rate, lo, hi = r.loc[key, ["rate", "lo", "hi"]]
+        recorded = key == AS_RECORDED
+        ax.barh(yi, rate, height=0.72, color=PAPER if recorded else PLUM, edgecolor=GREY if recorded else "none",
+                lw=0.5)
+        ax.plot([lo, hi], [yi, yi], color=INK, lw=0.6, solid_capstyle="butt")
+        ax.text(hi + 1.2, yi, f"{rate:.0f}%", va="center", fontsize=5.2, color=INK)
+    base = r.loc[AS_RECORDED, "rate"]
+    ax.plot([base, base], [y[0] - 0.5, y[-1] + 0.5], color=GREY, lw=0.6, ls=(0, (3, 2)), zorder=0)
+    ax.set_yticks(y, [label for _, label in rows], fontsize=5.5)
+    ax.set_ylim(y[-1] + 0.7, y[0] - 0.7)
+    ax.set_xlim(0, 60)
+    ax.set_xlabel(f"Marked bad at {LEVEL} (%)")
+    handles = [plt.Rectangle((0, 0), 1, 1, fc=PAPER, ec=GREY, lw=0.5), plt.Rectangle((0, 0), 1, 1, color=PLUM)]
+    # On the first heading's row, which has no bar.
+    ax.legend(handles, ["As recorded", "Planted problem"], frameon=False, fontsize=5, loc="center right",
+              bbox_to_anchor=(1.0, headings[0][1]), bbox_transform=blended_transform_factory(ax.transAxes, ax.transData),
+              handlelength=1.2, borderaxespad=0.0)
+    ax.set_title(f"Problems planted in {int(r['n'].iloc[0])} random insertions", fontsize=6, pad=3)
     style_axes(ax)
 
 
@@ -330,7 +413,7 @@ def make_figure(save_path: Path = SAVE_PATH):
     ax_c2 = fig.add_subplot(gs[1, 1])
     plot_removed(ax_c2, q, split)
     ax_d = fig.add_subplot(gs[:, 2])
-    plot_calibration(ax_d, q, fakes)
+    plot_planted(ax_d, q, fakes)
     panel_label(ax_a, "a")
     panel_label(ax_b, "b")
     panel_label([ax_c, ax_c2], "c")
