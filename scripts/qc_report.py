@@ -93,7 +93,9 @@ def main():
     ds = QCDataset.load(VINTAGE)
     bins = bin_dataset(ds)
     pids = pick_examples(q)
-    qp.stage_examples(ds, bins, s, ba, qp.build_reference(bins, ba), pids=pids, out_dir=OUT / "examples")
+    marked = [str(p) for p in q.index[q["first_level"].ne("")]]  # every marked insertion gets a figure
+    figures = list(dict.fromkeys(pids + marked))
+    qp.stage_examples(ds, bins, s, ba, qp.build_reference(bins, ba), pids=figures, out_dir=OUT / "examples", overwrite=True)
 
     table = pd.DataFrame(
         {
@@ -154,10 +156,13 @@ def main():
         "",
         "## Examples",
         "",
-        "About a hundred insertions, ordered by the first level that marks them. In each figure, from left to right: the "
-        "Cosmos regions of the probe, top to tip; the residuals of the LF band, the AP band and the waveforms (features "
-        "across, depth down; a band that is fine is pale; the title gives its `level` and `shape` z-scores); and how much "
-        "better the recording fits at another depth or sideways (above zero, it fits better there).",
+        "About a hundred insertions, ordered by the first level that marks them. A figure has one row per failed test, "
+        "from the top of the probe to its tip. For a band test: what the probe recorded (black) against what the other "
+        "insertions record in the same regions (gray, with their spread), for the three features furthest from it, and "
+        "how far every feature of the band is. For `depth`, `sideways` and `swap`: the same with what is expected at the "
+        "better position (green), so a recording that follows green and not gray fits better there, and the fit at every "
+        "position tried. For `channels`: which channels are dead or noisy, and each channel's signal. An insertion that "
+        "no level marks shows the test closest to a limit, so a good fit can be seen too.",
         "",
     ]
     current = None
