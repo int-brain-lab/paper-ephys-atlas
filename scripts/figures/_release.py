@@ -64,7 +64,7 @@ VINTAGE = "2026_W42"  # the feature release
 # (scripts/make_release_split.py). Its local release directory, written by
 # ``scripts/run_channel_model.py --mode train --no-upload``, is used when present, so the figures
 # can be made before the release is published on the Hub.
-CHANNEL_MODEL_TAG = "2026_W44"
+CHANNEL_MODEL_TAG = "2026_W45"
 CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{CHANNEL_MODEL_TAG}_encoder")
 CHANNEL_MODEL_REPO_ID = (
     str(CHANNEL_MODEL_LOCAL_RELEASE) if CHANNEL_MODEL_LOCAL_RELEASE.is_dir() else CHANNEL_MODEL_HUB_REPO_ID
@@ -75,7 +75,7 @@ CHANNEL_MODEL_REPO_ID = (
 # ``scripts/run_unit_model.py --mode train --no-upload``, is used when present, as for the
 # channel model.
 UNIT_DATA_VINTAGE = "2026_W41"
-UNIT_MODEL_REVISION = "2026_W44"
+UNIT_MODEL_REVISION = "2026_W45"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
 UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
 # The release's prepared unit data (one directory per release, as scripts/run_unit_model.py).

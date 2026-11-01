@@ -65,7 +65,7 @@ _logger = logging.getLogger("run_unit_model")
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W41"  # data release: units, probe split and context volumes (channel model tag)
-RELEASE_TAG = "2026_W44"  # Hub tag of the unit-level release
+RELEASE_TAG = "2026_W45"  # Hub tag of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
 # Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
 # directory, and its tag), trained on the same data; None trains a new autoencoder.

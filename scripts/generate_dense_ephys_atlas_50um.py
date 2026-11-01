@@ -42,7 +42,7 @@ from ephysatlas.spatial_encoder.utils import (
 # Grid queries belong to no insertion: an id absent from the neighbour bank excludes nothing.
 GRID_PID = "dense_atlas_voxel"
 
-VINTAGE = "2026_W44"  # Hub tag of the channel-level release (trained on the 2026_W42 features)
+VINTAGE = "2026_W45"  # Hub tag of the channel-level release (trained on the 2026_W42 features)
 # The local release directory written by ``scripts/run_channel_model.py --mode train --no-upload``
 # is used when present (same files as the published release); otherwise the Hub release.
 LOCAL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"
@@ -238,7 +238,7 @@ def main(cfg: Optional[ExportConfig] = None) -> Path:
         h5.attrs["neighbor_source"] = "training split only"
         h5.attrs["neighbor_radius_um"] = int(model_cfg["radius_um"])
         h5.attrs["max_neighbors"] = int(model_cfg["m_max"])
-        h5.attrs["neighbor_selection"] = "nearest max_neighbors within neighbor_radius_um"
+        h5.attrs["neighbor_selection"] = str(dict(zip(("trilinear_context", "neighbour_draws"), wrapper.prediction_options())))
         h5.attrs["void_rule"] = "Allen region ID == 0 excluded"
         h5.attrs["mirror_rule"] = (
             "every voxel predicted at its left-mirrored position (x -> -|x|), written at its own"

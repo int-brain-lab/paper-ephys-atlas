@@ -12,6 +12,7 @@ Writes ``RESULTS_DIR/releases/splits/split_<RELEASE_TAG>.json`` (channel-level m
 """
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -20,11 +21,30 @@ from ephys_atlas.paths import RESULTS_DIR
 
 # %% User settings --------------------------------------------------------------------------------
 VINTAGE = "2026_W42"  # feature release
-RELEASE_TAG = "2026_W44"  # models trained on this split
+RELEASE_TAG = "2026_W45"  # models trained on this split
 SEED = 2026
 FRACTIONS = {"test": 0.20, "validation": 0.10}  # the rest is training
 OUT_DIR = RESULTS_DIR / "releases" / "splits"
 UNIT_COMPONENTS = ("alignment", "ap", "waveform")  # QC components that exclude an insertion's units
+
+
+def insertion_sessions(pids: list, cache: Path, chunk: int = 50) -> dict:
+    """``{pid: eid}``, the session of each insertion, from Alyx, cached in the CSV ``cache``."""
+    known = {}
+    if cache.exists():
+        table = pd.read_csv(cache, dtype=str)
+        known = dict(zip(table["pid"], table["eid"]))
+    todo = [p for p in pids if p not in known]
+    if todo:
+        from one.api import ONE
+
+        one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True)
+        for k in range(0, len(todo), chunk):
+            part = todo[k : k + chunk]
+            for rec in one.alyx.rest("insertions", "list", django=f"id__in,{part}", no_cache=True):
+                known[str(rec["id"])] = str(rec["session"])
+        pd.DataFrame(sorted(known.items()), columns=["pid", "eid"]).to_csv(cache, index=False)
+    return {p: known[p] for p in pids if p in known}
 
 
 def session_split(pids: list, eid_of: dict, seed: int = SEED) -> dict:
@@ -60,7 +80,6 @@ def filtered(split: dict, bad: set, note: str) -> dict:
 def main():
     from ephysatlas.alignment.data import ChannelDataset
     from ephysatlas.fixtures import pid_qc_filter
-    from ephysatlas.qc.data import insertion_sessions
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     pids = sorted(map(str, ChannelDataset.load(VINTAGE, exclude_pids=[]).pids))

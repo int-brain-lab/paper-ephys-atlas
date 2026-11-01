@@ -53,10 +53,10 @@ _logger = logging.getLogger("run_channel_model")
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
 VINTAGE = "2026_W42"  # feature release to train on
-RELEASE_TAG = "2026_W44"  # Hub tag and release name of the model (None: VINTAGE)
+RELEASE_TAG = "2026_W45"  # Hub tag and release name of the model (None: VINTAGE)
 # The split to train on (train_pids, validation_pids, test_pids; insertions the QC marks bad are
 # left out by the data loader); None: a random split, or the --frozen-release's split.
-SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_2026_W44.json"
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_2026_W45.json"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 
@@ -99,6 +99,11 @@ class TrainConfig:
     conf_batch_size: int = 16
     conf_samples_per_probe: int = 8
 
+    # How the published model predicts (SpatialEncoder.predict): the context interpolated between the
+    # voxels of its grid, and the mean over random neighbour sets, as in training.
+    trilinear_context: bool = True
+    neighbour_draws: int = 4
+
     seed: int = 0
 
 
@@ -124,6 +129,24 @@ def _frozen_split(frozen_release: str, revision: str):
 
     released = load_pretrained(frozen_release, revision=revision)
     return released.split(), released.context_dir
+
+
+def held_out_channels(loader, e_mean, e_std) -> tuple:
+    """``(xyz, y)`` of the recorded channels of a test loader, in metres and feature units (clipped
+    as in training)."""
+    xyz, y = [], []
+    for ctx_q, p_q, _, _, _, has, y_std, *_ in loader:
+        keep = has.bool()
+        xyz.append(p_q[keep].cpu().numpy())
+        y.append((y_std[keep].cpu() * e_std.cpu() + e_mean.cpu()).numpy())
+    return np.concatenate(xyz), np.concatenate(y)
+
+
+def r2_per_feature(y: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """R2 of each feature over all the channels."""
+    ss_res = np.nansum((y - pred) ** 2, axis=0)
+    ss_tot = np.nansum((y - np.nanmean(y, axis=0)) ** 2, axis=0)
+    return 1.0 - ss_res / np.maximum(ss_tot, 1e-12)
 
 
 def train(
@@ -161,6 +184,7 @@ def train(
     from ephys_atlas.release import write_spatial_release
     from ephysatlas import model_registry
     from ephysatlas.fixtures import pid_qc_filter
+    from ephysatlas.models.encoder_inpainting import SpatialEncoder
     from ephysatlas.spatial_encoder.model import (
         NeighborInpaintingModel,
         ProbeConfidenceTrainConfig,
@@ -380,6 +404,7 @@ def train(
             stats_file=model_registry.ENCODER_STATS_FILE,
             hemisphere="x mirrored to the left hemisphere (x = -|x|)",
         ),
+        PREDICTION=dict(trilinear_context=cfg.trilinear_context, neighbour_draws=cfg.neighbour_draws),
         CONFIDENCE=dict(architecture=conf_architecture, training=asdict(conf_cfg)),
         HYPERPARAMETERS=dict(**asdict(cfg), feature_groups=FEATURE_GROUPS),
     )
@@ -391,25 +416,39 @@ def train(
         "excluded_pids": sorted(pid_qc_filter.excluded_pids()),
         "source": (split_manifest or {}).get("source", split_info.get("source")),
     }
-    manifest = write_spatial_release(
-        path_model,
-        base_model,
-        meta,
-        handles["bank_xyz"],
-        handles["bank_feat"],
-        bank_pid,
-        conf_model=conf_model,
-        conf_architecture=conf_architecture,
-        split_info=split_info,
-        preprocessing_stats=preprocessing_stats,
-        results=results,
-        training=dict(
-            best_epoch=int(best_epoch),
-            best_value=float(best_value),
-            meters=base_meters,
-            confidence=conf_info,
-        ),
-    )
+    def write_release():
+        return write_spatial_release(
+            path_model,
+            base_model,
+            meta,
+            handles["bank_xyz"],
+            handles["bank_feat"],
+            bank_pid,
+            conf_model=conf_model,
+            conf_architecture=conf_architecture,
+            split_info=split_info,
+            preprocessing_stats=preprocessing_stats,
+            results=results,
+            training=dict(
+                best_epoch=int(best_epoch),
+                best_value=float(best_value),
+                meters=base_meters,
+                confidence=conf_info,
+            ),
+        )
+
+    manifest = write_release()
+
+    # ----- the held-out R2 of what the release predicts, through its own ``predict`` -----
+    # The figure above scores the training collate: nearest voxel, one random neighbour set.
+    xyz, y = held_out_channels(test_loader, e_mean, e_std)
+    encoder = SpatialEncoder(path_model, index=manifest, device=str(device))
+    r2 = r2_per_feature(y, encoder.predict_xyz(xyz))
+    _logger.info(f"[release] mean test R2 through predict: {float(np.nanmean(r2)):.4f}")
+    results["test_r2"]["mean_r2"] = float(np.nanmean(r2))
+    results["test_r2"]["per_feature"] = dict(zip(FEATURE_LIST, r2.tolist()))
+    meta["TRAINING"]["mean_test_r2"] = float(np.nanmean(r2))
+    manifest = write_release()
     _logger.info(f"wrote release at {path_model} (task={manifest['task']}) in {time.time() - start:.0f} s")
     return path_model
 

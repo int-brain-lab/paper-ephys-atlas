@@ -246,7 +246,8 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
                 "radius_um": float(meta.get("RADIUS_UM", 600.0)),
                 "m_max": int(meta.get("M_MAX", 64)),
                 # Deterministic nearest-M, not the training collate's random subset: a published
-                # predict() that returns different numbers each call is a defect.
+                # predict() that returns different numbers each call is a defect. A release can ask
+                # for averaged random sets from a fixed seed instead (``prediction``).
                 "selection": "nearest",
                 "allow_same_probe": bool(meta.get("ALLOW_SAME_PROBE", False)),
             },
@@ -279,6 +280,7 @@ def _optional_config(meta: dict) -> dict:
     out = {}
     for key, block in (
         ("PREPROCESSING", "preprocessing"),
+        ("PREDICTION", "prediction"),
         ("CONFIDENCE", "confidence"),
         ("DATA", "data"),
         ("HYPERPARAMETERS", "hyperparameters"),

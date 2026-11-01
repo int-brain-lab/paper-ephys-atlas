@@ -21,7 +21,7 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 VINTAGE = "2026_W42"
 UNIT_DATA_VINTAGE = "2026_W41"  # units the unit-level release was trained on (same insertions and positions)
 PROJECT = "ea_active"
-RELEASE_TAG = "2026_W44"  # the channel- and unit-level releases the counts describe
+RELEASE_TAG = "2026_W45"  # the channel- and unit-level releases the counts describe
 CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_TAG}_encoder"  # for split.json
 UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"  # the unit-level split
 UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # prepared unit data
