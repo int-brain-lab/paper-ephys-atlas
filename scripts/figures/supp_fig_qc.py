@@ -42,7 +42,13 @@ QC_TABLE = QC_DIR / "qc_levels.pqt"  # one row per insertion: z-scores and label
 PLANTED_TABLE = QC_DIR / "planted_levels.pqt"  # the planted problems, scored like real insertions
 SPLIT_ALL = QC_DIR / "v5" / "split_v5.json"  # the automatic split of every insertion (= make_release_split.py before the QC)
 LEVEL = "L3"  # the level of the released filter
-LEVEL_LIMITS = {"L1": (7, 5), "L2": (6, 4), "L3": (5, 3.5), "L4": (4.5, 3), "L5": (4, 2.5)}  # (band, position) tests
+LEVEL_LIMITS = {  # (band tests, position tests, track rank)
+    "L1": (7, 5, 0.9),
+    "L2": (6, 4, 0.8),
+    "L3": (5, 3.5, 0.65),
+    "L4": (4.5, 3, 0.55),
+    "L5": (4, 2.5, 0.45),
+}
 LEVELS = tuple(LEVEL_LIMITS)
 N_BOOT, SEED = 10_000, 0  # bootstrap over the insertions of the planted problems
 SAVE_PATH = FIGURES_DIR / "supp_fig_qc_filter.pdf"
@@ -59,12 +65,14 @@ GROUPS = {  # group of tests: (name, color, tests)
         BLUE,
         ("lf_level", "lf_shape", "ap_level", "ap_shape", "wf_level", "wf_shape"),
     ),
-    "elsewhere": ("More typical elsewhere", AQUA, ("depth", "sideways", "swap")),
+    "elsewhere": ("More typical elsewhere", AQUA, ("depth", "sideways", "track", "swap")),
     "channels": ("Dead or noisy channels", ORANGE, ("channels",)),
 }
 PLANTED = {  # family of planted problems: its kinds, top to bottom
-    "Moved along the probe": ("shift_deeper_500", "shift_shallower_500"),
-    "Moved sideways": ("lateral_1mm",),
+    "Along the probe, 0.5 mm": ("shift_deeper_500", "shift_shallower_500"),
+    "Along the probe, 1 mm": ("shift_deeper_1000", "shift_shallower_1000"),
+    "Along the probe, 2 mm": ("shift_deeper_2000", "shift_shallower_2000"),
+    "Sideways, 1 mm": ("lateral_1mm",),
     "Band replaced": ("lf_swap_full", "ap_swap_full"),
     "Half a band replaced": ("lf_swap_half", "ap_swap_half"),
     "Noise added": ("lf_noise", "ap_noise"),
@@ -180,17 +188,17 @@ def plot_schematic(ax):
     bump = 2.4 * np.exp(-(((y - 8.5) / 2.2) ** 2))
     _profile(ax, 21.2, y, steps, steps + 0.5 * wiggle + bump, color, "shape")
 
-    # 2. More typical elsewhere: the recording placed at another depth, sideways, on the other track.
+    # 2. More typical elsewhere: the recording placed at another depth, sideways, on another track.
     name, color, _ = GROUPS["elsewhere"]
-    _heading(ax, 28.0, name, color, "the same recording deeper, shallower,\nsideways, or on the other probe's track")
+    _heading(ax, 28.0, name, color, "the recording deeper, shallower, sideways,\non other tracks, or swapped in the mouse")
     _brain(ax, 28.2, 1.5, 19.0, 18.0)
     _probe(ax, 43.8, 6.0, 19.5, GREY, channels=False)
-    ax.text(43.8, 4.6, "other probe,\nsame session", fontsize=4.4, color=MUTED, ha="center", va="top", linespacing=1.1)
+    ax.text(43.8, 4.6, "other probe,\nsame mouse", fontsize=4.4, color=MUTED, ha="center", va="top", linespacing=1.1)
     _probe(ax, 34.0, 1.9, 13.4, color, lw=0.5, ls=(0, (1.5, 1.2)), channels=False, z=3)
     _probe(ax, 38.0, 6.6, 18.0, color, lw=0.5, ls=(0, (1.5, 1.2)), channels=False, z=3)
     _probe(ax, 34.0, 6.0, 19.5, color, lw=0.8)
     _arrow(ax, (31.6, 7.5), (31.6, 14.5), color=color, style="<|-|>", lw=0.5, ms=4)
-    ax.text(31.2, 11.0, "±1 mm", rotation=90, fontsize=4.6, color=color, ha="right", va="center")
+    ax.text(31.2, 11.0, "±2 mm", rotation=90, fontsize=4.6, color=color, ha="right", va="center")
     _arrow(ax, (34.6, 16.6), (37.5, 16.6), color=color, style="<|-|>", lw=0.5, ms=4)
     ax.text(36.0, 17.0, "±1 mm", fontsize=4.2, color=color, ha="center", va="bottom")
     _arrow(ax, (38.4, 11.0), (43.3, 11.0), color=color, style="<|-|>", lw=0.5, rad=-0.3, ms=4)
@@ -209,7 +217,7 @@ def plot_schematic(ax):
     x0, x1, zmax = 70.0, 98.0, 6.0
     to_x = lambda z: x0 + (x1 - x0) * z / zmax  # noqa: E731
     yl = 15.0
-    limit, limit_position = LEVEL_LIMITS[LEVEL]
+    limit, limit_position, limit_track = LEVEL_LIMITS[LEVEL]
     ax.plot([x0, x1], [yl, yl], color=MUTED, lw=0.5)
     for zt, lab in ((0, "0"), (limit, f"{limit} SD")):
         ax.plot([to_x(zt)] * 2, [yl - 0.5, yl + 0.5], color=MUTED, lw=0.5)
@@ -223,8 +231,8 @@ def plot_schematic(ax):
     ax.add_patch(FancyBboxPatch((70.0, 1.5), 28.0, 8.0, boxstyle="round,pad=0,rounding_size=0.8", fc=PAPER, ec=INK,
                                 lw=0.6))
     ax.text(84.0, 7.6, f"Level {LEVEL}: bad when", fontsize=5.6, fontweight="bold", ha="center", va="center")
-    ax.text(84.0, 4.4, f"a band test exceeds {limit} SD, a position test\n{limit_position} SD, the swap fits better, or ≥ 20% dead", fontsize=4.9,
-            ha="center", va="center", linespacing=1.2)
+    ax.text(84.0, 4.2, f"a band test exceeds {limit} SD, a position test\n{limit_position} SD, {100 * limit_track:.0f}% of the tracks fit as well\nas its own, a swap fits better, or ≥ 20% dead",
+            fontsize=4.7, ha="center", va="center", linespacing=1.15)
     _arrow(ax, (84.0, 12.2), (84.0, 9.8))
     for xa, ya in ((48.6, 11.0), (63.0, 11.0)):
         _arrow(ax, (xa, ya), (xa + 1.6, ya), color=MUTED, lw=0.5, ms=4)
@@ -254,11 +262,12 @@ def plot_levels(ax, q: pd.DataFrame):
     for xi, L, tot in zip(x, LEVELS, total):
         ax.text(xi, tot + 2.5, f"{tot}\n({100 * tot / len(q):.0f}%)", ha="center", va="bottom", fontsize=5,
                 fontweight="bold" if L == LEVEL else "normal")
-    ax.set_xticks(x, [f"{L}\n> {LEVEL_LIMITS[L][0]:g} / {LEVEL_LIMITS[L][1]:g}" for L in LEVELS], fontsize=5)
+    ax.set_xticks(x, [f"{L}\n> {LEVEL_LIMITS[L][0]:g} / {LEVEL_LIMITS[L][1]:g}\n> {LEVEL_LIMITS[L][2]:g}" for L in LEVELS], fontsize=5)
     for lab in ax.get_xticklabels():
         if lab.get_text().startswith(LEVEL):
             lab.set_fontweight("bold")
     ax.text(-0.02, -0.075, "SD", transform=ax.transAxes, ha="right", va="top", fontsize=5, color=MUTED)
+    ax.text(-0.02, -0.135, "Rank", transform=ax.transAxes, ha="right", va="top", fontsize=5, color=MUTED)
     ax.set_ylabel(f"Insertions marked bad\n(of {len(q):,})")
     ax.set_ylim(0, total.max() * 1.28)
     style_axes(ax)
@@ -304,7 +313,7 @@ def plot_planted(ax, q, planted):
     ax.plot([base, base], [y[0] - 0.5, y[-1] + 0.5], color=GREY, lw=0.6, ls=(0, (3, 2)), zorder=0)
     ax.set_yticks(y, list(r.index), fontsize=5.5)
     ax.set_ylim(y[-1] + 0.7, y[0] - 0.7)
-    ax.set_xlim(0, 70)
+    ax.set_xlim(0, 100)
     ax.set_xlabel(f"Marked bad at {LEVEL} (%)")
     ax.set_title(f"Problems planted in {int(r['n'].iloc[0])} random insertions", fontsize=6, pad=3)
     style_axes(ax)

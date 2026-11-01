@@ -66,7 +66,10 @@ def tests_text(row) -> str:
     out = []
     for t in str(row[f"{level}_failed"]).split(";"):
         z = row.get(f"z_{t}")
-        out.append(f"{t} ({z:.1f})" if z is not None and np.isfinite(z) else t)
+        if t == "track":
+            out.append(f"track ({row['track_rank']:.2f})")
+        else:
+            out.append(f"{t} ({z:.1f})" if z is not None and np.isfinite(z) else t)
     return ", ".join(out)
 
 
@@ -105,18 +108,19 @@ def main():
             "previous_filter_first_level": previous_first,
         }
     )
-    table = pd.concat([table, q.filter(regex="^z_").round(2), q[["swap_gain", "dead_fraction"]].round(3)], axis=1)
+    table = pd.concat([table, q.filter(regex="^z_").round(2), q[["track_rank", "swap_gain", "dead_fraction"]].round(3)], axis=1)
     order = table.assign(key=table["first_level"].replace("", "Z")).sort_values(["key", "tests"]).index
     table.loc[order].rename_axis("pid").to_csv(OUT / "all_insertions.csv")
 
     levels = []
-    for L, (k, k_position) in LEVEL_LIMITS.items():
+    for L, (k, k_position, k_track) in LEVEL_LIMITS.items():
         r = planted_rates(q, planted, L)["rate"]
         levels.append(
             {
                 "Level": L,
                 "Band test beyond": k,
                 "Position test beyond": k_position,
+                "Track rank beyond": k_track,
                 "Marked bad": f"{int(q[f'{L}_bad'].sum())} ({100 * q[f'{L}_bad'].mean():.1f}%)",
                 "First marked here": int(q["first_level"].eq(L).sum()),
                 **{name: f"{v:.0f}%" for name, v in r.items()},
@@ -133,15 +137,20 @@ def main():
         "A probe is reduced to 100 µm depth bins and compared with what the other insertions record in the same brain "
         "regions (the finest Allen region that at least eight other insertions cover, else Beryl; the probe itself is "
         "left out). A bin's residual is in MADs of that feature in that region. An insertion is marked bad at a level "
-        "when one of these z-scores (`(x - median) / (1.4826 MAD)` over all insertions) is beyond the level's limits:",
+        "when one of these tests is beyond the level's limits, as z-scores (`(x - median) / (1.4826 MAD)` over all "
+        "insertions) except `track`:",
         "",
         "- `lf_level`, `ap_level`, `wf_level`: the band is unlike the other insertions in its regions;",
         "- `lf_shape`, `ap_shape`, `wf_shape`: the same along the probe, after removing the band's offset over the whole probe;",
-        "- `depth`, `sideways`: the recording fits better up to 1 mm deeper or shallower, or up to 1 mm sideways; these "
-        "position tests have a limit of their own, because their z-scores have short tails.",
+        "- `depth`, `sideways`: the recording follows the regions better up to 2 mm deeper or shallower, or up to 1 mm "
+        "sideways; these position tests have a limit of their own, because their z-scores have short tails;",
+        "- `track`: the share of the other insertions' tracks that fit the recording as well as its own.",
         "",
-        "Two tests have natural limits and fail at every level: `swap` (the recording fits better on the track of the "
-        "session's other probe) and `channels` (at least a fifth of the channels dead or noisy).",
+        "A fit is how well the recording follows, along the probe, the profile expected from the regions it crosses: the "
+        "correlation over the bins of each feature, averaged over the features of a band and then over the bands.",
+        "",
+        "Two tests have natural limits and fail at every level: `swap` (the probe and another probe of the mouse, at least "
+        "1 mm away, both fit better swapped) and `channels` (at least a fifth of the channels dead or noisy).",
         "",
         "## What each level marks",
         "",
@@ -156,13 +165,14 @@ def main():
         "",
         "## Examples",
         "",
-        "About a hundred insertions, ordered by the first level that marks them. A figure has one row per failed test, "
-        "from the top of the probe to its tip. For a band test: what the probe recorded (black) against what the other "
-        "insertions record in the same regions (gray, with their spread), for the three features furthest from it, and "
-        "how far every feature of the band is. For `depth`, `sideways` and `swap`: the same with what is expected at the "
-        "better position (green), so a recording that follows green and not gray fits better there, and the fit at every "
-        "position tried. For `channels`: which channels are dead or noisy, and each channel's signal. An insertion that "
-        "no level marks shows the test closest to a limit, so a good fit can be seen too.",
+        "About a hundred insertions, ordered by the first level that marks them. Every figure shows the same features, "
+        "one row per band, from the top of the probe to its tip: what the probe recorded (black) against what the other "
+        "insertions record in the same regions (gray, with their spread), then the feature furthest from it and how far "
+        "every feature of the band is. A row follows for each test of position or channels the insertion fails: the "
+        "regions at the better position and the fit at every position tried, or on every track; what is expected at the "
+        "better position is then drawn in green on the rows of the bands, so a recording that follows green and not gray "
+        "fits better there. For `channels`: which channels are dead or noisy, and each channel's signal. An insertion that "
+        "no level marks shows the test of position closest to a limit, so a good fit can be seen too.",
         "",
     ]
     current = None
