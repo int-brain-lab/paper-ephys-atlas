@@ -232,6 +232,18 @@ class BilateralAverageContextManager:
             "allen_ix": left["allen_ix"],
         }
 
+    def sample_context_trilinear_m(self, xyz_m, mode="clip"):
+        """The context interpolated between voxels, averaged over the two hemispheres."""
+        xyz_m = np.asarray(xyz_m, dtype=np.float64)
+        xyz_left = xyz_m.copy(); xyz_left[:, 0] = -np.abs(xyz_left[:, 0])
+        xyz_right = xyz_m.copy(); xyz_right[:, 0] = np.abs(xyz_right[:, 0])
+        left = self.base.sample_context_trilinear_m(xyz_left, mode=mode, mirror=False)
+        right = self.base.sample_context_trilinear_m(xyz_right, mode=mode, mirror=False)
+        return {
+            "cell_pc": 0.5 * (left["cell_pc"] + right["cell_pc"]),
+            "gene_pc": 0.5 * (left["gene_pc"] + right["gene_pc"]),
+        }
+
     def sample_context_numpy_i(self, xyz_i, s_xyz=np.array([8, 8, 8])):
         xyz_i = np.asarray(xyz_i, dtype=int)
         Xh, Zh, Yh = self.cell_pca.shape[1:]
@@ -414,47 +426,57 @@ class NeuralPredictor(Predictor):
         return np.concatenate(out, axis=0)
 
 
-def loader_arrays(loader, e_mean, e_std, ctx_manager):
+def loader_arrays(loader, e_mean, e_std, ctx_manager, trilinear=False):
+    sample = ctx_manager.sample_context_trilinear_m if trilinear else ctx_manager.sample_context_numpy_m
     xyzs, ys, ctxs = [], [], []
     for batch in loader:
         ctx_q, p_q, _, _, _, has, y_std, *_ = batch
         m = has.bool()
         xyz = p_q[m].cpu().numpy()
         y = y_std[m].cpu().numpy() * e_std[None] + e_mean[None]
-        pack = ctx_manager.sample_context_numpy_m(xyz, mode="clip")
+        pack = sample(xyz, mode="clip")
         ctx = np.concatenate([pack["cell_pc"], pack["gene_pc"]], axis=1)
         xyzs.append(xyz); ys.append(y); ctxs.append(ctx)
     return np.concatenate(xyzs), np.concatenate(ys), np.concatenate(ctxs)
 
 
 @torch.no_grad()
-def evaluate_neural_model_on_loader(model, loader, e_mean, e_std, device, seed=0):
-    """Authoritative held-out evaluation using standardized loader inputs.
+def predict_as_released(model, encoder, ctx_manager, xyz_m, e_mean, e_std, ctx_mean, ctx_std, device,
+                        batch_size=2048):
+    """``[N, F]`` predictions in feature units, the way the release predicts
+    (``SpatialEncoder.predict_xyz`` with its options), for any network and its own context.
 
-    The loader's collate draws a random subset of the neighbours within the radius (numpy's global
-    RNG) whenever more than ``m_max`` qualify. Seeding it here makes the scores independent of what
-    ran before -- training an ablation consumes the RNG, loading its checkpoint does not -- and
-    gives every model the same neighbour draws on the same loader.
+    The context of ``ctx_manager``, interpolated between voxels, and the mean over the random
+    neighbour sets of the release's bank, from a fixed seed: every model sees the same sets, so the
+    held-out scores of the release and of its ablations are like for like. Positions belong to no
+    insertion of the bank.
     """
-    np.random.seed(seed)
+    trilinear, draws = encoder.prediction_options()
+    xyz = mirror_xyz_to_left(xyz_m).astype(np.float32)
+    sample = ctx_manager.sample_context_trilinear_m if trilinear else ctx_manager.sample_context_numpy_m
+    pack = sample(xyz, mode="clip")
+    ctx = np.concatenate([pack["cell_pc"], pack["gene_pc"]], axis=1).astype(np.float32)
+    ctx_mean, ctx_std = np.asarray(ctx_mean, np.float32), np.asarray(ctx_std, np.float32)
+    filled = np.abs(ctx).sum(axis=1) != 0
+    ctx[filled] = (ctx[filled] - ctx_mean) / (ctx_std + 1e-8)
+    pids = np.full(len(xyz), "")
+    sets = encoder._neighbour_draws(xyz, pids, draws) if draws else [encoder._neighbours(xyz, pids)]
     model.eval().to(device)
-    device_type = device.type
-    use_autocast = device_type == "cuda"
-    e_mean_t = torch.as_tensor(e_mean, dtype=torch.float32, device=device)
-    e_std_t = torch.as_tensor(e_std, dtype=torch.float32, device=device)
-    ys, preds = [], []
-    for batch in loader:
-        ctx_q, p_q, e_n, p_n, mask, has, y_std, *_ = [
-            x.to(device) if torch.is_tensor(x) else x for x in batch
-        ]
-        with torch.amp.autocast(device_type=device_type, enabled=use_autocast):
-            _, mu_std = model(ctx_q, p_q, e_n, p_n, mask)
-        m = has.bool()
-        if not m.any():
-            continue
-        ys.append((y_std[m].float() * e_std_t + e_mean_t).cpu().numpy())
-        preds.append((mu_std[m].float() * e_std_t + e_mean_t).cpu().numpy())
-    return np.concatenate(ys), np.concatenate(preds)
+    use_autocast = device.type == "cuda"
+    total = np.zeros((len(xyz), len(e_mean)), np.float64)
+    n_sets = 0
+    for e_n, p_n, mask in sets:
+        for start in range(0, len(xyz), batch_size):
+            stop = start + batch_size
+            inputs = [
+                torch.as_tensor(x[start:stop], device=device)
+                for x in (ctx, xyz, e_n, p_n, mask)
+            ]
+            with torch.amp.autocast(device_type=device.type, enabled=use_autocast):
+                _, mu_std = model(*inputs)
+            total[start:stop] += mu_std.float().cpu().numpy()
+        n_sets += 1
+    return (total / n_sets) * np.asarray(e_std)[None] + np.asarray(e_mean)[None]
 
 
 def r2_per_feature(y, pred):
@@ -1234,11 +1256,14 @@ def main():
         e_std,
         bilateral_ctx_manager,
     )
+    # The held-out context as the release samples it, so that Ridge is compared like for like.
+    trilinear = release.wrapper.prediction_options()[0]
     test_xyz, test_y, test_ctx = loader_arrays(
         test_loader,
         e_mean,
         e_std,
         bilateral_ctx_manager,
+        trilinear=trilinear,
     )
 
     if (
@@ -1404,18 +1429,20 @@ def main():
         METHODS[4]: merfish_model,
         METHODS[5]: agea_model,
     }.items():
-        print(f"Evaluating {method} with bilateral test_loader")
-        y_eval, pred_eval = evaluate_neural_model_on_loader(
-            model,
-            test_loader,
-            e_mean,
-            e_std,
-            cfg.device,
-            seed=cfg.seed,
-        )
+        print(f"Evaluating {method} on the bilateral context, as the release predicts")
         score_map[method] = r2_per_feature(
-            y_eval,
-            pred_eval,
+            test_y,
+            predict_as_released(
+                model,
+                release.wrapper,
+                bilateral_ctx_manager,
+                test_xyz,
+                e_mean,
+                e_std,
+                ctx_mean.cpu().numpy(),
+                ctx_std.cpu().numpy(),
+                cfg.device,
+            ),
         )
         print(
             f"  mean R2 = {np.nanmean(score_map[method]):.4f}"
@@ -1426,17 +1453,15 @@ def main():
         f"Evaluating {METHODS[6]} using released model "
         f"revision={cfg.vintage}"
     )
-    y_eval, pred_eval = evaluate_neural_model_on_loader(
-        released_combined,
+    release_xyz, release_y, _ = loader_arrays(
         release_test_loader,
         release_e_mean,
         release_e_std,
-        cfg.device,
-        seed=cfg.seed,
+        base_ctx_manager,
     )
     score_map[METHODS[6]] = r2_per_feature(
-        y_eval,
-        pred_eval,
+        release_y,
+        release.wrapper.predict_xyz(release_xyz),
     )
     print(
         f"  mean R2 = {np.nanmean(score_map[METHODS[6]]):.4f}"

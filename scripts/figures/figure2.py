@@ -43,9 +43,6 @@ from ephysatlas.spatial_encoder.utils import (
     FEATURE_LIST,
     get_device,
 )
-from ephysatlas.spatial_encoder.model import (
-    evaluate_r2_per_feature,
-)
 
 from _panel_labels import panel_label, place_panel_labels
 
@@ -119,6 +116,7 @@ def load_channel_release(
         "split_manifest": release.split,
         "preprocessing_stats": release.stats,
         "model": release.model,
+        "encoder": release.wrapper,
     }
 
 
@@ -1657,6 +1655,21 @@ def draw_query_neighborhood(
 # =============================================================================
 
 @torch.no_grad()
+def released_r2_per_feature(encoder, test_loader, e_mean, e_std) -> np.ndarray:
+    """Held-out R2 of each feature of what the release predicts (``SpatialEncoder.predict_xyz``)."""
+    e_mean, e_std = e_mean.cpu().numpy(), e_std.cpu().numpy()
+    xyz, y = [], []
+    for ctx_q, p_q, _, _, _, has, y_std, *_ in test_loader:
+        keep = has.bool()
+        xyz.append(p_q[keep].cpu().numpy())
+        y.append(y_std[keep].cpu().numpy() * e_std[None] + e_mean[None])
+    xyz, y = np.concatenate(xyz), np.concatenate(y)
+    pred = encoder.predict_xyz(xyz)
+    ss_res = np.nansum((y - pred) ** 2, axis=0)
+    ss_tot = np.nansum((y - np.nanmean(y, axis=0)) ** 2, axis=0)
+    return 1.0 - ss_res / np.maximum(ss_tot, 1e-12)
+
+
 def make_ephys_atlas_predict_fn(
     *,
     model,
@@ -1705,7 +1718,7 @@ def make_ephys_atlas_predict_fn(
                 / 1e6
             )
 
-            pack = context_manager.sample_context_numpy_m(
+            pack = context_manager.sample_context_trilinear_m(
                 xyz_m,
                 mode="clip",
             )
@@ -2089,17 +2102,11 @@ def main():
     # ------------------------------------------------------------------
     # Evaluate the exact released model on its exact saved test PIDs.
     # ------------------------------------------------------------------
-    r2 = evaluate_r2_per_feature(
-        model,
+    r2_np = released_r2_per_feature(
+        release["encoder"],
         test_loader,
         e_mean,
         e_std,
-        device=cfg.device,
-    )
-
-    r2_np = np.asarray(
-        r2.detach().cpu(),
-        dtype=float,
     )
 
     print(

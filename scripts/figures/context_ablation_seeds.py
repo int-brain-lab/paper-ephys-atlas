@@ -66,6 +66,7 @@ def main():
     f_ctx, f_e, n_cell = int(ctx_mean.numel()), int(e_mean_t.numel()), cfg.n_cell_pcs
     keep = {"cellular": slice(0, n_cell), "molecular": slice(n_cell, f_ctx), "molecular + cellular": slice(0, f_ctx)}
     e_mean, e_std = e_mean_t.cpu().numpy(), e_std_t.cpu().numpy()
+    test_xyz, test_y, _ = s1.loader_arrays(test_loader, e_mean, e_std, bilateral)
 
     rows = []
     for seed in SEEDS:
@@ -76,8 +77,11 @@ def main():
                 cfg, name=name, keep_slice=keep[context], train_loader=train_loader, val_loader=val_loader,
                 f_ctx=f_ctx, f_e=f_e, e_mean_t=e_mean_t, e_std_t=e_std_t, ctx_mean=ctx_mean, ctx_std=ctx_std,
             )
-            y, pred = s1.evaluate_neural_model_on_loader(model, test_loader, e_mean, e_std, cfg.device, seed=0)
-            r2 = s1.r2_per_feature(y, pred)
+            pred = s1.predict_as_released(
+                model, release.wrapper, bilateral, test_xyz, e_mean, e_std,
+                ctx_mean.cpu().numpy(), ctx_std.cpu().numpy(), cfg.device,
+            )
+            r2 = s1.r2_per_feature(test_y, pred)
             print(f"[{context} seed {seed}] mean R2 = {np.nanmean(r2):.4f}", flush=True)
             rows += [{"context": context, "seed": seed, "feature": f, "r2": float(v)} for f, v in zip(FEATURE_LIST, r2)]
             del model

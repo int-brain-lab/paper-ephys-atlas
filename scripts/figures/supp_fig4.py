@@ -221,6 +221,8 @@ def predict_features_at_xyz(
     model.eval()
 
     xyz_m = np.asarray(xyz_m, dtype=np.float32)
+    if handles.get("encoder") is not None:  # what the release predicts, in model units
+        return torch.from_numpy(handles["encoder"].predict_xyz(xyz_m, standardized=True)).float()
     xyz_t = torch.from_numpy(xyz_m).float()
 
     ctx_q = _sample_and_standardize_ctx_for_xyz(
@@ -2193,6 +2195,7 @@ def main():
     conf_model = release.conf_model
 
     handles = build_neighbor_handles(train_loader)
+    handles["encoder"] = release.wrapper
 
     debug = prepare_auto_alignment_debug_for_pid(
         pid=TARGET_PID,

@@ -60,28 +60,36 @@ def robust_z(x: pd.Series, ref: pd.Series) -> pd.Series:
 
 
 def typicality(d: pd.DataFrame) -> pd.Series:
-    """Local band score at the recorded minus at the auto-aligned positions, averaged over the LF, AP
-    and waveform bands (positive: more typical of the nearby insertions' recordings at the
-    auto-aligned positions); cached."""
+    """The QC's fit (how well the recording follows the profile expected from the regions it crosses)
+    at the auto-aligned minus at the recorded positions (positive: more typical of other insertions'
+    recordings at the auto-aligned positions); cached."""
     if TYPICALITY_CACHE.exists():
         return pd.read_csv(TYPICALITY_CACHE, index_col="pid")["gain"]
-    from ephysatlas.alignment.result import AlignmentResult
-    from ephysatlas.qc.data import QCDataset
-    from ephysatlas.qc.pipeline import QCSettings, local_reference
+    from iblatlas.atlas import AllenAtlas
 
-    s = QCSettings(vintage=VINTAGE)
+    from ephysatlas.alignment.result import AlignmentResult
+    from ephysatlas.qc import measures, pipeline
+    from ephysatlas.qc.data import QCDataset
+    from ephysatlas.qc.regions import bin_dataset, bin_probe, parcel_labels
+
+    atlas = AllenAtlas()
     ds = QCDataset.load(VINTAGE)
-    local = local_reference(ds, s)
+    bins = bin_dataset(ds)
+    reference = pipeline.build_reference(bins, atlas)
+    bands = pipeline.bands_of(ds)
     out = {}
     for pid in d.index:
         path = ALIGNMENT_DIR / "results" / "histology" / f"{pid}.npz"
         if not path.exists():
             continue
         i = ds.index(pid)
-        auto = AlignmentResult.load(path).channel_xyz
-        h = local.band_scores(ds.features[i], ds.human_xyz[i], ds.channel_labels[i], [i])
-        a = local.band_scores(ds.features[i], auto, ds.channel_labels[i], [i])
-        out[pid] = np.nanmean([h[b] for b in ("lf", "ap", "waveform")]) - np.nanmean([a[b] for b in ("lf", "ap", "waveform")])
+        auto = bin_probe(ds.features[i], ds.channel_labels[i], AlignmentResult.load(path).channel_xyz)[1]
+
+        def fit_at(xyz):
+            expected = reference.expected(parcel_labels(xyz, atlas), [i])[0]
+            return measures.fit(bins.z[i], expected, bands)[0]
+
+        out[pid] = fit_at(auto) - fit_at(bins.xyz[i])
     g = pd.Series(out, name="gain").rename_axis("pid")
     g.to_csv(TYPICALITY_CACHE)
     return g
@@ -171,7 +179,7 @@ def plot_typicality(ax, d):
     ax.axhline(0, color=GREY, lw=0.6)
     ax.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=5)
     ax.set_xlim(-0.6, len(groups) - 0.4)
-    ax.set_ylabel("More typical at the auto-alignment\n(local band score, recorded − auto)")
+    ax.set_ylabel("More typical at the auto-alignment\n(gain in the fit to the regions)")
     style_axes(ax)
     return groups
 
