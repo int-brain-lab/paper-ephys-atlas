@@ -21,6 +21,7 @@ from _panel_labels import panel_label, place_panel_labels
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
+    release_excluded_pids,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
@@ -208,15 +209,12 @@ def prepare_figure1_unit_metadata(
         ["atlas_id", "atlas_id_final", "allen_id", "ccf_id"],
     )
 
-    # Match the unit-encoder filtering: the insertions the QC filter marks bad for their alignment,
-    # AP band or waveforms are left out (ephysatlas.fixtures.pid_qc_filter).
-    from ephysatlas.fixtures import pid_qc_filter
-
-    excluded = set(pid_qc_filter.excluded_pids(("alignment", "ap", "waveform")))
+    # Match the unit-encoder filtering: the insertions the unit-level release left out.
+    excluded = set(release_excluded_pids("unit"))
     keep = ~df_good[pid_col].astype(str).isin(excluded).to_numpy()
     n_removed = int((~keep).sum())
     df_good = df_good.iloc[np.flatnonzero(keep)].copy()
-    print(f"[figure 1] removed {n_removed:,} good units of insertions the QC filter marks bad")
+    print(f"[figure 1] removed {n_removed:,} good units of insertions the release left out")
 
     br = BrainRegions()
 
@@ -1794,6 +1792,7 @@ def main():
         agg=saved_agg,
         VINTAGE=saved_vintage,
         path_data=cfg.data_dir,
+        exclude_pids=release_excluded_pids(),
     )
 
     pids = np.asarray(pids).astype(str)

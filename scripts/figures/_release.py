@@ -5,17 +5,56 @@ the figure bodies consume, sourced through :func:`ephysatlas.load_pretrained` --
 figure against a newly published model reproduces it with updated numbers, and nothing is read
 from a hand-staged local directory.
 
-This is model access and file locations, not style: nothing here touches how a figure looks.
+Model access and file locations, and one piece of style shared by every figure: the Cosmos colors
+(:data:`COSMOS_COLORS`), set on every ``BrainRegions`` as soon as this module is imported.
 """
 
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
+from iblatlas.regions import BrainRegions
 
 logger = logging.getLogger(__name__)
+
+# The Cosmos colors of the paper: the Allen colors, hand-tuned to be calmer and easier to tell apart.
+COSMOS_COLORS = {
+    "TH": "#E37A89",
+    "MB": "#C579BE",
+    "HPF": "#93C35E",
+    "CNU": "#88C3E7",
+    "CTXsp": "#A4DAB1",
+    "HB": "#F6A88D",
+    "Isocortex": "#67BB75",
+    "HY": "#C65A4F",
+    "OLF": "#93CFC1",
+    "CB": "#E5DF90",
+}
+
+
+def apply_cosmos_colors(regions) -> None:
+    """Set the Cosmos rows of ``regions.rgb`` (both hemispheres) to :data:`COSMOS_COLORS`."""
+    acronym = np.asarray(regions.acronym, dtype=object)
+    for name, color in COSMOS_COLORS.items():
+        regions.rgb[acronym == name] = [int(color[i : i + 2], 16) for i in (1, 3, 5)]
+
+
+def _use_cosmos_colors() -> None:
+    """Every ``BrainRegions`` (and so every ``AllenAtlas``) made from now on has the paper's colors,
+    so the many figures that read ``regions.rgb`` need no change."""
+    original = BrainRegions.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        apply_cosmos_colors(self)
+
+    BrainRegions.__init__ = init
+
+
+_use_cosmos_colors()
 
 # The published interpolation models, and the vintage the figures are made from.
 CHANNEL_MODEL_HUB_REPO_ID = "int-brain-lab/ea-encoder-channel"
@@ -41,6 +80,20 @@ UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f
 UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
 # The release's prepared unit data (one directory per release, as scripts/run_unit_model.py).
 UNIT_PREPARED_DATA_DIR = DATA_DIR.joinpath("unit_level_model_data", f"prepared_data_{UNIT_MODEL_REVISION}")
+
+# The insertions each release left out, written by scripts/make_release_split.py.
+RELEASE_SPLITS = {
+    "channel": RESULTS_DIR.joinpath("releases", "splits", f"split_{CHANNEL_MODEL_TAG}.json"),
+    "unit": RESULTS_DIR.joinpath("releases", "splits", f"split_{UNIT_MODEL_REVISION}_unit.json"),
+}
+
+
+def release_excluded_pids(model: str = "channel") -> list:
+    """The insertions the ``"channel"`` or ``"unit"`` release was trained and scored without, as its
+    split recorded them. The figures of a release use this list rather than the current QC filter, so
+    they keep showing that release's models and insertions when the filter changes."""
+    return json.loads(RELEASE_SPLITS[model].read_text())["excluded_pids"]
+
 
 # Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
 data_dir = DATA_DIR

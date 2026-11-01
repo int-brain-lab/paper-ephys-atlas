@@ -14,7 +14,7 @@ from _common import DATA, type_label
 DIV = {"Cortex/HPF": ("01", "02", "03", "04", "05", "06", "07"), "CNU": ("08", "09", "10", "11", "13"),
        "HY": ("12", "14", "15", "16", "17"), "TH": ("18",), "MB": ("19", "20", "21", "22"),
        "HB": ("23", "24", "25", "26", "27"), "CB": ("28", "29")}
-DCOL = {"Cortex/HPF": "#70c47b", "CNU": "#98d6f9", "HY": "#e64438", "TH": "#ff7080", "MB": "#ff64ff", "HB": "#ff9b88", "CB": "#e0e060"}
+DCOL = {"Cortex/HPF": "#67BB75", "CNU": "#88C3E7", "HY": "#C65A4F", "TH": "#E37A89", "MB": "#C579BE", "HB": "#F6A88D", "CB": "#E5DF90"}  # Cosmos colors of _release.COSMOS_COLORS
 REG2DIV = {"Isocortex": "Cortex/HPF", "HPF": "Cortex/HPF", "OLF": "Cortex/HPF", "CTXsp": "Cortex/HPF", "CNU": "CNU", "HY": "HY",
            "TH": "TH", "MB": "MB", "HB": "HB", "CB": "CB"}
 

@@ -30,6 +30,7 @@ from ephysatlas.spatial_encoder.utils import (
 from ephys_atlas.paths import RESULTS_DIR
 
 from _release import (
+    release_excluded_pids,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
@@ -2339,11 +2340,10 @@ def main():
 
     from ephysatlas.alignment.data import load_probe
     from ephysatlas.alignment.models import ChannelModel
-    from ephysatlas.fixtures import pid_qc_filter
 
     metrics = pd.read_csv(ALIGNMENT_DIR / "alignment_metrics.csv")
     metrics = metrics[metrics["method"].eq("histology") & metrics["error"].isna()].reset_index(drop=True)
-    pid = TARGET_PID or choose_example(metrics, ALIGNMENT_DIR, set(pid_qc_filter.excluded_pids()))
+    pid = TARGET_PID or choose_example(metrics, ALIGNMENT_DIR, set(release_excluded_pids()))
     row = metrics[metrics["pid"].astype(str).eq(pid)].iloc[0]
     print(
         f"[Figure 6] {len(metrics)} held-out insertions: median Cosmos {metrics.cosmos_acc.median():.3f}, "

@@ -32,6 +32,7 @@ from ephysatlas.spatial_encoder.utils import (
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
+    release_excluded_pids,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
@@ -3138,17 +3139,14 @@ def main():
     # ------------------------------------------------------------------
     # 3. Load the channel-level Ephys Atlas data.
     # ------------------------------------------------------------------
-    # The example is flagged by the QC filter (ephysatlas.fixtures.pid_qc_filter), which
-    # LoadInsertionData drops by default. Load it anyway: the release's split manifest (step 4) lists
+    # The release left the example out. Load it anyway: the release's split manifest (step 4) lists
     # only the model's insertions, so it stays out of the neighbour bank and never predicts itself.
-    from ephysatlas.fixtures import pid_qc_filter
-
     pid_names, ephys, probe_positions, probe_planned_positions = LoadInsertionData(
         project=cfg.project,
         agg=cfg.agg,
         VINTAGE=cfg.vintage,
         path_data=cfg.data_dir,
-        exclude_pids=[p for p in pid_qc_filter.excluded_pids() if p != TARGET_PID],
+        exclude_pids=[p for p in release_excluded_pids() if p != TARGET_PID],
     )
     pid_names = [str(x) for x in pid_names]
     if TARGET_PID in set(map(str, release["split_manifest"].get("train_pids", []))):

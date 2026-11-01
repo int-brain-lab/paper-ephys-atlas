@@ -41,6 +41,7 @@ from ephys_atlas.paths import RESULTS_DIR
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
+    release_excluded_pids,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
@@ -1133,6 +1134,7 @@ def main():
         agg=cfg.agg,
         VINTAGE=cfg.vintage,
         path_data=cfg.data_dir,
+        exclude_pids=release_excluded_pids(),
     )
     pid_names = [str(x) for x in pid_names]
 

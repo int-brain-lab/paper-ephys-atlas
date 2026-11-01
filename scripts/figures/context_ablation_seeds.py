@@ -49,7 +49,7 @@ def main():
         output_dir=release.context_dir,
     )
     bilateral = s1.BilateralAverageContextManager(base)
-    pid_names, ephys, positions, _ = LoadInsertionData(project=cfg.project, agg=cfg.agg, VINTAGE=cfg.vintage, path_data=cfg.data_dir)
+    pid_names, ephys, positions, _ = LoadInsertionData(project=cfg.project, agg=cfg.agg, VINTAGE=cfg.vintage, path_data=cfg.data_dir, exclude_pids=s1.release_excluded_pids())
     train_loader, _, val_loader, test_loader, e_mean_t, e_std_t, ctx_mean, ctx_std, _ = build_channels_plus_emptyvoxels_with_neighbors(
         bilateral,
         ephys,
