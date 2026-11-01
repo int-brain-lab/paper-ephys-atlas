@@ -131,9 +131,7 @@ def main():
         put("qc", f"{L} bad", int(q[f"{L}_bad"].sum()), QC_DIR / "qc_levels.pqt", "{:,}")
         put("qc", f"{L} review", int(q[f"{L}_review"].sum()), QC_DIR / "qc_levels.pqt", "{:,}")
     groups = failed_groups(q, QC_LEVEL)
-    put("qc", f"{QC_LEVEL} bad failing a test of each group (band / signal / position)", groups.sum().to_dict(),
-        QC_DIR / "qc_levels.pqt", "{}")
-    put("qc", f"{QC_LEVEL} bad failing tests of one group only", groups[groups.sum(axis=1).eq(1)].sum().to_dict(),
+    put("qc", f"{QC_LEVEL} bad failing a test of each group (regions / elsewhere / channels)", groups.sum().to_dict(),
         QC_DIR / "qc_levels.pqt", "{}")
     unit_excluded = q[f"{QC_LEVEL}_bad"] & (q[f"{QC_LEVEL}_alignment"] | q[f"{QC_LEVEL}_ap"] | q[f"{QC_LEVEL}_waveform"])
     put("qc", f"{QC_LEVEL} bad for positions, AP or waveforms (unit-model exclusion)", int(unit_excluded.sum()),
@@ -141,34 +139,32 @@ def main():
     put("qc", f"{QC_LEVEL} bad for the LF band only", int((q[f"{QC_LEVEL}_bad"] & ~unit_excluded).sum()),
         QC_DIR / "qc_levels.pqt", "{:,}")
 
-    # ----- planted problems (Figure S1d; Methods, Calibration with planted problems) -----
-    from supp_fig_qc import FAKES_TABLE, planted_rates
+    # ----- planted problems (Figure S1d) -----
+    from supp_fig_qc import PLANTED_TABLE, planted_rates
 
-    fakes = pd.read_parquet(FAKES_TABLE)
-    for L in ("L2", QC_LEVEL):
-        r = planted_rates(q, fakes, L)
-        for kind, row in r.iterrows():
-            put("planted", f"{L} {kind}: marked bad % [95% CI]; minus as recorded, points [95% CI] (n = {row.n:.0f})",
+    planted = pd.read_parquet(PLANTED_TABLE)
+    for L in ("L1", "L2", "L3", "L4", "L5"):
+        for family, row in planted_rates(q, planted, L).iterrows():
+            put("planted", f"{L} {family}: marked bad % [95% CI]; minus as recorded, points [95% CI] (n = {row.n:.0f})",
                 f"{row.rate:.1f} [{row.lo:.1f}, {row.hi:.1f}]; {row['diff']:+.1f} [{row.diff_lo:+.1f}, {row.diff_hi:+.1f}]",
-                FAKES_TABLE, "{}")
+                PLANTED_TABLE, "{}")
 
-    # ----- choice of the level (per-level retraining; Methods) -----
-    if (RETRAIN / "r2_levels.csv").exists():
-        r = pd.read_csv(RETRAIN / "r2_levels.csv").set_index("model")
-        for L in ("L1", "L2", "L3", "L4", "L5"):
-            put("level choice", f"{L}: R2 change vs no QC [95% CI] (146 common test insertions)",
-                f"{r.loc[L, 'delta_common']:+.3f} [{r.loc[L, 'lo_common']:+.3f}, {r.loc[L, 'hi_common']:+.3f}]",
-                RETRAIN / "r2_levels.csv", "{}")
-        post = pd.read_csv(RETRAIN / "r2_posthoc.csv").set_index("level")
-        put("level choice", f"no-QC model, R2 of test insertions pass / bad at {QC_LEVEL}",
-            f"{post.loc[QC_LEVEL, 'r2_pass']:.3f} ({post.loc[QC_LEVEL, 'n_pass']}) / "
-            f"{post.loc[QC_LEVEL, 'r2_fail']:.3f} ({post.loc[QC_LEVEL, 'n_fail']})", RETRAIN / "r2_posthoc.csv", "{}")
-        al = pd.read_csv(RETRAIN / "alignment_metrics_v5.csv")
-        al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")
-        bad = q[f"{QC_LEVEL}_bad"].reindex(al.index).fillna(False).astype(bool)
-        put("level choice", f"no-QC model, alignment distance of test insertions pass / bad at {QC_LEVEL}",
-            f"{med(al.loc[~bad, DISTANCE]):.0f} ({int((~bad).sum())}) / {med(al.loc[bad, DISTANCE]):.0f} ({int(bad.sum())})",
-            RETRAIN / "alignment_metrics_v5.csv", "{}")
+    # ----- post hoc: the model trained without any QC, on its held-out insertions -----
+    sums = np.load(RETRAIN / "sums" / "none.npz", allow_pickle=True)
+    test = sums["pids"].astype(str)
+
+    def r2(mask):
+        n, s1, s2, res = (sums[k][mask] for k in ("n", "s1", "s2", "res"))
+        return float(np.nanmean(1 - res.sum(axis=0) / (s2.sum(axis=0) - s1.sum(axis=0) ** 2 / n.sum())))
+
+    al = pd.read_csv(RETRAIN / "alignment_metrics_v5.csv")
+    al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")[DISTANCE].reindex(test).to_numpy(float)
+    for L in ("L1", "L2", "L3", "L4", "L5"):
+        bad = q[f"{L}_bad"].reindex(test).fillna(False).to_numpy(bool)
+        put("post hoc", f"no-QC model, {L}: R2 of held-out insertions pass / bad (n)",
+            f"{r2(~bad):.3f} ({int((~bad).sum())}) / {r2(bad):.3f} ({int(bad.sum())})", RETRAIN / "sums" / "none.npz", "{}")
+        put("post hoc", f"no-QC model, {L}: alignment distance of held-out insertions pass / bad",
+            f"{med(al[~bad]):.0f} / {med(al[bad]):.0f}", RETRAIN / "alignment_metrics_v5.csv", "{}")
 
     # ----- channel-level model (Figure 2d, Table S2: supp_fig1.py) -----
     scores = FIGURES / "interpolation_model_ablation_scores.csv"
