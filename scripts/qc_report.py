@@ -108,12 +108,13 @@ def main():
     table.loc[order].rename_axis("pid").to_csv(OUT / "all_insertions.csv")
 
     levels = []
-    for L, k in LEVEL_LIMITS.items():
+    for L, (k, k_position) in LEVEL_LIMITS.items():
         r = planted_rates(q, planted, L)["rate"]
         levels.append(
             {
                 "Level": L,
-                "One z-score beyond": k,
+                "Band test beyond": k,
+                "Position test beyond": k_position,
                 "Marked bad": f"{int(q[f'{L}_bad'].sum())} ({100 * q[f'{L}_bad'].mean():.1f}%)",
                 "First marked here": int(q["first_level"].eq(L).sum()),
                 **{name: f"{v:.0f}%" for name, v in r.items()},
@@ -130,11 +131,12 @@ def main():
         "A probe is reduced to 100 µm depth bins and compared with what the other insertions record in the same brain "
         "regions (the finest Allen region that at least eight other insertions cover, else Beryl; the probe itself is "
         "left out). A bin's residual is in MADs of that feature in that region. An insertion is marked bad at a level "
-        "when one of these z-scores (`(x - median) / (1.4826 MAD)` over all insertions) is beyond the level's limit:",
+        "when one of these z-scores (`(x - median) / (1.4826 MAD)` over all insertions) is beyond the level's limits:",
         "",
         "- `lf_level`, `ap_level`, `wf_level`: the band is unlike the other insertions in its regions;",
         "- `lf_shape`, `ap_shape`, `wf_shape`: the same along the probe, after removing the band's offset over the whole probe;",
-        "- `depth`, `sideways`: the recording fits better up to 1 mm deeper or shallower, or up to 1 mm sideways.",
+        "- `depth`, `sideways`: the recording fits better up to 1 mm deeper or shallower, or up to 1 mm sideways; these "
+        "position tests have a limit of their own, because their z-scores have short tails.",
         "",
         "Two tests have natural limits and fail at every level: `swap` (the recording fits better on the track of the "
         "session's other probe) and `channels` (at least a fifth of the channels dead or noisy).",

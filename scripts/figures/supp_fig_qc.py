@@ -42,7 +42,7 @@ QC_TABLE = QC_DIR / "qc_levels.pqt"  # one row per insertion: z-scores and label
 PLANTED_TABLE = QC_DIR / "planted_levels.pqt"  # the planted problems, scored like real insertions
 SPLIT_ALL = QC_DIR / "v5" / "split_v5.json"  # the automatic split of every insertion (= make_release_split.py before the QC)
 LEVEL = "L3"  # the level of the released filter
-LEVEL_LIMITS = {"L1": 6, "L2": 5, "L3": 4.5, "L4": 4, "L5": 3.5}  # one z-score beyond this
+LEVEL_LIMITS = {"L1": (7, 5), "L2": (6, 4), "L3": (5, 3.5), "L4": (4.5, 3), "L5": (4, 2.5)}  # (band, position) tests
 LEVELS = tuple(LEVEL_LIMITS)
 N_BOOT, SEED = 10_000, 0  # bootstrap over the insertions of the planted problems
 SAVE_PATH = FIGURES_DIR / "supp_fig_qc_filter.pdf"
@@ -209,13 +209,13 @@ def plot_schematic(ax):
     x0, x1, zmax = 70.0, 98.0, 6.0
     to_x = lambda z: x0 + (x1 - x0) * z / zmax  # noqa: E731
     yl = 15.0
-    limit = LEVEL_LIMITS[LEVEL]
+    limit, limit_position = LEVEL_LIMITS[LEVEL]
     ax.plot([x0, x1], [yl, yl], color=MUTED, lw=0.5)
     for zt, lab in ((0, "0"), (limit, f"{limit} SD")):
         ax.plot([to_x(zt)] * 2, [yl - 0.5, yl + 0.5], color=MUTED, lw=0.5)
         ax.text(to_x(zt), yl - 1.0, lab, fontsize=4.6, color=MUTED, ha="center", va="top")
     ax.plot([to_x(limit)] * 2, [yl + 0.5, yl + 2.6], color=MUTED, lw=0.4, ls=(0, (1.5, 1.2)))
-    example = {"regions": (0.3, 0.7, 1.2, 0.2, 0.9, 5.1), "elsewhere": (0.5, 1.1)}  # an insertion bad at L3
+    example = {"regions": (0.3, 0.7, 1.2, 0.2, 0.9, 5.6), "elsewhere": (0.5, 1.1)}  # an insertion bad at L3
     for g, zs in example.items():
         ax.scatter([to_x(zv) for zv in zs], [yl + 1.5] * len(zs), s=9, color=GROUPS[g][1], lw=0, zorder=5)
     ax.text(x0, yl + 3.0, "the z-scores of one insertion:\none beyond the limit", fontsize=4.6, color=MUTED, ha="left",
@@ -223,7 +223,7 @@ def plot_schematic(ax):
     ax.add_patch(FancyBboxPatch((70.0, 1.5), 28.0, 8.0, boxstyle="round,pad=0,rounding_size=0.8", fc=PAPER, ec=INK,
                                 lw=0.6))
     ax.text(84.0, 7.6, f"Level {LEVEL}: bad when", fontsize=5.6, fontweight="bold", ha="center", va="center")
-    ax.text(84.0, 4.4, f"one test exceeds {limit} SD, or the swap\nfits better, or ≥ 20% dead or noisy", fontsize=5.0,
+    ax.text(84.0, 4.4, f"a band test exceeds {limit} SD, a position test\n{limit_position} SD, the swap fits better, or ≥ 20% dead", fontsize=4.9,
             ha="center", va="center", linespacing=1.2)
     _arrow(ax, (84.0, 12.2), (84.0, 9.8))
     for xa, ya in ((48.6, 11.0), (63.0, 11.0)):
@@ -254,7 +254,7 @@ def plot_levels(ax, q: pd.DataFrame):
     for xi, L, tot in zip(x, LEVELS, total):
         ax.text(xi, tot + 2.5, f"{tot}\n({100 * tot / len(q):.0f}%)", ha="center", va="bottom", fontsize=5,
                 fontweight="bold" if L == LEVEL else "normal")
-    ax.set_xticks(x, [f"{L}\n> {LEVEL_LIMITS[L]:g}" for L in LEVELS], fontsize=5)
+    ax.set_xticks(x, [f"{L}\n> {LEVEL_LIMITS[L][0]:g} / {LEVEL_LIMITS[L][1]:g}" for L in LEVELS], fontsize=5)
     for lab in ax.get_xticklabels():
         if lab.get_text().startswith(LEVEL):
             lab.set_fontweight("bold")
