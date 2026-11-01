@@ -31,7 +31,7 @@ import pandas as pd
 from ephys_atlas.paths import RESULTS_DIR
 
 # %% User settings --------------------------------------------------------------------------------
-TAG = "2026_W44"  # channel- and unit-level releases
+TAG = "2026_W45"  # channel- and unit-level releases
 VINTAGE = "2026_W42"  # feature release
 QC_LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
@@ -43,7 +43,7 @@ HELDOUT_UNIT = ALIGN / f"heldout_{TAG}_unit_{TAG}" / "alignment_metrics.csv"
 DATASET = ALIGN / f"dataset_{TAG}" / "alignment_metrics.csv"
 SINGLE_MODEL = ALIGN / f"single_model_{TAG}"
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
-RETRAIN = QC_DIR / "v5" / "retrain"
+RETRAIN = QC_DIR / "retrain_levels"
 FIGURES = RESULTS_DIR / "figures"
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
 DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{TAG}.json"
@@ -157,14 +157,14 @@ def main():
         n, s1, s2, res = (sums[k][mask] for k in ("n", "s1", "s2", "res"))
         return float(np.nanmean(1 - res.sum(axis=0) / (s2.sum(axis=0) - s1.sum(axis=0) ** 2 / n.sum())))
 
-    al = pd.read_csv(RETRAIN / "alignment_metrics_v5.csv")
+    al = pd.read_csv(RETRAIN / "alignment_metrics.csv")
     al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")[DISTANCE].reindex(test).to_numpy(float)
     for L in ("L1", "L2", "L3", "L4", "L5"):
         bad = q[f"{L}_bad"].reindex(test).fillna(False).to_numpy(bool)
         put("post hoc", f"no-QC model, {L}: R2 of held-out insertions pass / bad (n)",
             f"{r2(~bad):.3f} ({int((~bad).sum())}) / {r2(bad):.3f} ({int(bad.sum())})", RETRAIN / "sums" / "none.npz", "{}")
         put("post hoc", f"no-QC model, {L}: alignment distance of held-out insertions pass / bad",
-            f"{med(al[~bad]):.0f} / {med(al[bad]):.0f}", RETRAIN / "alignment_metrics_v5.csv", "{}")
+            f"{med(al[~bad]):.0f} / {med(al[bad]):.0f}", RETRAIN / "alignment_metrics.csv", "{}")
 
     # ----- channel-level model (Figure 2d, Table S2: supp_fig1.py) -----
     scores = FIGURES / "interpolation_model_ablation_scores.csv"

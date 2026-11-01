@@ -26,9 +26,9 @@ TABLE_LEVELS = ("L1", "L2", "L3")  # the insertions listed at the end
 
 def post_hoc(q: pd.DataFrame) -> pd.DataFrame:
     """Per level: R2 and alignment distance of the held-out insertions of the model trained without QC."""
-    sums = np.load(QC_DIR / "v5" / "retrain" / "sums" / "none.npz", allow_pickle=True)
+    sums = np.load(QC_DIR / "retrain_levels" / "sums" / "none.npz", allow_pickle=True)
     test = sums["pids"].astype(str)
-    al = pd.read_csv(QC_DIR / "v5" / "retrain" / "alignment_metrics_v5.csv")
+    al = pd.read_csv(QC_DIR / "retrain_levels" / "alignment_metrics.csv")
     al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")["median_distance_um"].reindex(test).to_numpy(float)
 
     def r2(m):

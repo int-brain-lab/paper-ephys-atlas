@@ -8,7 +8,7 @@
 - Histology auto-alignment of every test insertion with every model (``ephysatlas.alignment``
   runner), scored against the recorded positions.
 
-Reports (in this folder): r2_levels.csv (mean R2 per model on: the 146 test insertions that pass
+Reports (in this folder): r2_levels.csv (mean R2 per model on: the test insertions that pass
 every level, the test insertions that pass the model's level, all 210), r2_posthoc.csv (the
 unfiltered model on test insertions that pass vs fail each level), alignment_levels.csv.
 """
@@ -81,26 +81,11 @@ def boot_delta(a, b, mask, rng):
 
 
 def alignments(name, path, test):
-    import functools
-
-    from ephysatlas.alignment import data as adata
     from ephysatlas.alignment.runner import RunSettings, run_alignments
 
-    # The runner loads the release without the old misaligned list by default; keep every insertion.
-    if not getattr(adata.ChannelDataset.load, "_all_insertions", False):
-        load = adata.ChannelDataset.load.__func__
-
-        @classmethod
-        @functools.wraps(load)
-        def load_all(cls, *args, **kw):
-            kw.setdefault("exclude_pids", [])
-            return load(cls, *args, **kw)
-
-        load_all.__func__._all_insertions = True
-        adata.ChannelDataset.load = load_all
-
-    csv = run_alignments(test, RunSettings(out_dir=HERE / "alignment" / name, methods=("histology",),
-                                           trace="picks", vintage=VINTAGE, channel_repo_id=str(path)))
+    # Every insertion, whatever the QC says of it.
+    csv = run_alignments(test, RunSettings(out_dir=HERE / "alignment" / name, methods=("histology",), trace="picks",
+                                           vintage=VINTAGE, channel_repo_id=str(path), exclude_pids=[]))
     m = pd.read_csv(csv)
     m["model"] = name
     return m
@@ -134,7 +119,7 @@ def main():
                 d, a, b = boot_delta(s, sums["none"], mask, rng)
                 row.update({f"delta_{subset}": d, f"lo_{subset}": a, f"hi_{subset}": b})
         rows.append(row)
-    man = json.loads((HERE / "manifests_v5.json").read_text())
+    man = json.loads((HERE / "manifests.json").read_text())
     r2 = pd.DataFrame(rows)
     r2["n_train"] = [man[m]["train_pids"] for m in r2["model"]]
     r2.to_csv(HERE / "r2_levels.csv", index=False)
@@ -152,10 +137,10 @@ def main():
         print(post.round(4).to_string(index=False))
 
     al = pd.concat([alignments(n, p, test) for n, p in ready.items()], ignore_index=True)
-    al.to_csv(HERE / "alignment_metrics_v5.csv", index=False)
+    al.to_csv(HERE / "alignment_metrics.csv", index=False)
     al = al[al["error"].isna()].merge(lab[[f"{L}_bad" for L in LEVELS]], left_on="pid", right_index=True)
     al["common"] = ~al[[f"{L}_bad" for L in LEVELS]].any(axis=1)
-    summ = (al[al["common"]].groupby("model")[["cosmos_acc", "beryl_acc", "mean_distance_um"]].median()
+    summ = (al[al["common"]].groupby("model")[["cosmos_acc", "beryl_acc", "median_distance_um"]].median()
             .reindex(list(ready)))
     summ.to_csv(HERE / "alignment_levels.csv")
     print(summ.round(3).to_string())

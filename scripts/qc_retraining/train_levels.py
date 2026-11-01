@@ -3,7 +3,7 @@
 Models: ``none`` (no QC: every training and validation insertion of the split) and ``L1``..``L5``
 (the training and validation insertions that pass that level, ``qc_levels.pqt`` of ibleatools
 scripts/build_pid_qc_filter.py). The test set is
-the split's 210 test insertions, never trained on; scores on subsets of it come from score_v5.py.
+the split's 210 test insertions, never trained on; scores on subsets of it come from score_levels.py.
 The context volumes are those of the 2026_W42 release (atlas-derived, no electrophysiology), the
 architecture and settings are the release's, one seed per model, and the probe-confidence model is
 not trained (it plays no part in R2 or in the alignment path).
@@ -26,7 +26,7 @@ from ephys_atlas.paths import RESULTS_DIR
 
 VINTAGE = "2026_W42"
 QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"  # ibleatools scripts/build_pid_qc_filter.py
-OUT_DIR = RESULTS_DIR / "qc" / VINTAGE / "v5" / "retrain"  # one release directory per model
+OUT_DIR = RESULTS_DIR / "qc" / VINTAGE / "retrain_levels"  # one release directory per model
 CONTEXT_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / "2026_W42_encoder"  # context volumes
 PAPER_SCRIPTS = Path(__file__).resolve().parents[1]
 MODELS = ("none", "L1", "L2", "L3", "L4", "L5")
@@ -36,8 +36,7 @@ HERE = OUT_DIR
 def manifests() -> dict:
     sys.path.insert(0, str(PAPER_SCRIPTS))
     from ephysatlas.alignment.data import ChannelDataset
-    from ephysatlas.qc.data import insertion_sessions
-    from make_release_split import OUT_DIR as SPLIT_DIR, SEED, session_split
+    from make_release_split import OUT_DIR as SPLIT_DIR, SEED, insertion_sessions, session_split
 
     pids = sorted(map(str, ChannelDataset.load(VINTAGE, exclude_pids=[]).pids))
     split = session_split(pids, insertion_sessions(pids, cache=SPLIT_DIR / f"sessions_{VINTAGE}.csv"))
@@ -55,7 +54,7 @@ def manifests() -> dict:
             seed=split["seed"],
         )
     HERE.mkdir(parents=True, exist_ok=True)
-    (HERE / "manifests_v5.json").write_text(
+    (HERE / "manifests.json").write_text(
         json.dumps({m: {k: (len(v) if isinstance(v, list) else v) for k, v in d.items()} for m, d in out.items()},
                    indent=1)
     )
