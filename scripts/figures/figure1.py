@@ -158,7 +158,8 @@ def prepare_figure1_unit_metadata(
         return cosmos_path, pids_path, xyz_path
 
     path_project = root_path / project
-    cells_agg_path = path_project / "cells_aggregates"
+    # The release's own folder of cells_aggregates/, where read_cells_features reads it.
+    cells_agg_path = path_project / "cells_aggregates" / ephysatlas.data.CELLS_AGGREGATES_LABEL
     clusters_table_path = cells_agg_path / "clusters.table.pqt"
 
     # Same small-data download pattern used by the unit encoder preparation.
@@ -179,7 +180,7 @@ def prepare_figure1_unit_metadata(
 
     if not clusters_table_path.exists():
         raise FileNotFoundError(
-            "Could not find the unit metadata required for Figure 1 panel b:\n"
+            "Could not find the unit metadata required for the Figure 1 neuron panels:\n"
             f"  {clusters_table_path}\n\n"
             "Either set download_unit_data=True or point unit_data_root to a "
             "directory containing the downloaded Ephys Atlas cell aggregates."
