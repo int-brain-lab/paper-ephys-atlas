@@ -6,3 +6,4 @@ seaborn
 daft
 anytree
 scikit-image
+pyvista

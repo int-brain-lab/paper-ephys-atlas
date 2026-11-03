@@ -31,7 +31,7 @@ COSMOS_COLORS = {
     "Isocortex": "#67BB75",
     "HY": "#C65A4F",
     "OLF": "#93CFC1",
-    "CB": "#E5DF90",
+    "CB": "#D7B528",  # darkened from #E5DF90 (2026-11-01): it was lost against the gray brain
 }
 
 

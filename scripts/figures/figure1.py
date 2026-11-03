@@ -8,15 +8,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
-from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 
 from ibl_style.style import figure_style
-from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
 from iblatlas.regions import BrainRegions
 
 import ephysatlas.data
 
+import _neuron_map
 from _panel_labels import panel_label, place_panel_labels
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
@@ -106,16 +105,16 @@ def prepare_figure1_unit_metadata(
     download: bool = True,
     one_base_url: str = "https://alyx.internationalbrainlab.org",
     overwrite_cache: bool = False,
-) -> tuple[Path, Path]:
+) -> tuple[Path, Path, Path]:
     """
-    Download the cell aggregate metadata needed by Figure 1 panel b and create
-    local ``cosmos.npy`` and ``pids.npy`` arrays using the same filtering logic
+    Download the cell aggregate metadata needed by the Figure 1 neuron panels and create
+    local ``cosmos.npy``, ``pids.npy`` and ``xyz.npy`` arrays using the same filtering logic
     as the unit-level encoder preparation code.
 
     Only the small cell metadata are needed here. We intentionally do NOT
     download the large multichannel waveform files or the 3D ACG aggregate,
-    because Figure 1 panel b only needs one Cosmos region ID and one PID per
-    retained unit.
+    because Figure 1 only needs one Cosmos region ID, one PID and one position
+    (IBL xyz, m, of the unit's peak channel) per retained unit.
 
     Filtering matches the unit encoder preparation:
       1. keep clusters with bitwise_fail == 0
@@ -125,7 +124,7 @@ def prepare_figure1_unit_metadata(
 
     Returns
     -------
-    cosmos_path, pids_path : Path
+    cosmos_path, pids_path, xyz_path : Path
         Paths to cached arrays used by ``plot_ephys_atlas_dataset_summary_figure_ibl_style``.
     """
     root_path = Path(root_path).expanduser().resolve()
@@ -134,25 +133,29 @@ def prepare_figure1_unit_metadata(
 
     cosmos_path = cache_dir / "cosmos.npy"
     pids_path = cache_dir / "pids.npy"
+    xyz_path = cache_dir / "xyz.npy"
 
+    # A cache from before the neuron-location panels has no xyz.npy and is rebuilt.
     if (
         cosmos_path.exists()
         and pids_path.exists()
+        and xyz_path.exists()
         and not overwrite_cache
     ):
         cosmos = np.load(cosmos_path, allow_pickle=False)
         pids = np.load(pids_path, allow_pickle=True)
-        if len(cosmos) != len(pids):
+        xyz = np.load(xyz_path, allow_pickle=False)
+        if not len(cosmos) == len(pids) == len(xyz):
             raise ValueError(
                 "Existing Figure 1 unit cache is inconsistent: "
-                f"cosmos.npy has {len(cosmos)} rows but pids.npy has {len(pids)}. "
+                f"cosmos.npy has {len(cosmos)} rows, pids.npy {len(pids)} and xyz.npy {len(xyz)}. "
                 "Delete the cache or set overwrite_unit_cache=True."
             )
         print(
             f"[figure 1] using cached unit metadata: {cache_dir} "
             f"({len(cosmos):,} units)"
         )
-        return cosmos_path, pids_path
+        return cosmos_path, pids_path, xyz_path
 
     path_project = root_path / project
     cells_agg_path = path_project / "cells_aggregates"
@@ -226,6 +229,7 @@ def prepare_figure1_unit_metadata(
     ).astype(np.int64)
 
     pids = df_good[pid_col].astype(str).to_numpy()
+    xyz = df_good[["x", "y", "z"]].to_numpy(dtype=np.float64)
 
     # Keep only valid Cosmos IDs, using the same convention as the encoder.
     # Remove root by acronym as well as by ID=1, because the anatomical root
@@ -253,9 +257,11 @@ def prepare_figure1_unit_metadata(
 
     cosmos_ids = cosmos_ids[valid]
     pids = pids[valid]
+    xyz = xyz[valid]
 
     np.save(cosmos_path, cosmos_ids.astype(np.int64), allow_pickle=False)
     np.save(pids_path, pids.astype(object), allow_pickle=True)
+    np.save(xyz_path, xyz, allow_pickle=False)
 
     print(
         f"[figure 1] prepared unit metadata: {len(cosmos_ids):,} units, "
@@ -264,26 +270,28 @@ def prepare_figure1_unit_metadata(
     )
     print(f"[figure 1] saved {cosmos_path}")
     print(f"[figure 1] saved {pids_path}")
+    print(f"[figure 1] saved {xyz_path}")
 
-    return cosmos_path, pids_path
+    return cosmos_path, pids_path, xyz_path
 
 
 # -----------------------------------------------------------------------------
 # Plot helpers
 # -----------------------------------------------------------------------------
 
+# Keys are the group labels drawn above the heatmap columns, on two lines to fit three columns.
 PANEL_C_FEATURE_GROUPS = {
-    "Local field potential features": [
+    "Local field potential\nfeatures": [
         "rms_lf",
         "psd_alpha",
         "psd_gamma",
     ],
-    "Action potential features": [
+    "Action potential\nfeatures": [
         "rms_ap",
         "alpha_mean",
         "alpha_std",
     ],
-    "Waveform features": [
+    "Waveform\nfeatures": [
         "spike_width_secs",
         "peak_to_trough_ratio_log",
     ],
@@ -308,6 +316,9 @@ EXCLUDED_REGION_IDS = {1}
 # 20 um), and the length of its scale bar.
 CHANNEL_ROW_UM = 10.0
 SCALE_BAR_UM = 1000.0
+
+# Row 3 (panels i and j): title height in axes fraction, above the two-line group labels of i.
+TITLE_Y_ROW3 = 1.21
 
 
 def _root_region_ids(
@@ -426,11 +437,20 @@ def _region_label(brain_atlas: AllenAtlas, rid: int) -> str:
     return str(brain_atlas.regions.acronym[idx])
 
 
+def _region_name(brain_atlas: AllenAtlas, rid: int) -> str:
+    """The Allen structure name of a region ID ("Hippocampal formation" for HPF)."""
+    idx = _atlas_region_index(brain_atlas, rid)
+    if idx is None:
+        return str(int(rid))
+    return str(brain_atlas.regions.name[idx])
+
+
 def _region_color(brain_atlas: AllenAtlas, rid: int):
     """
-    Return the canonical Allen color for a region ID.
+    Return the color of a region ID: the paper's Cosmos colors, which _release sets on every
+    BrainRegions, else the canonical Allen color.
 
-    Used identically by panels a and b.
+    Used identically by every Figure 1 panel.
     """
     idx = _atlas_region_index(brain_atlas, rid)
     if idx is None:
@@ -575,8 +595,9 @@ def _plot_region_sampling_density(
     rids = rids[order]
     density = density[order]
 
+    # Full structure names: the bars are where the reader first meets the regions.
     labels = [
-        _region_label(
+        _region_name(
             brain_atlas,
             int(rid),
         )
@@ -594,10 +615,12 @@ def _plot_region_sampling_density(
     ax.bar(
         x,
         density,
+        width=0.78,
         color=colors,
-        edgecolor="black",
-        linewidth=0.25,
+        edgecolor=[tuple(0.72 * np.asarray(c)) for c in colors],
+        linewidth=0.4,
     )
+    ax.set_xlim(-0.6, len(rids) - 0.4)
 
     ax.set_title(
         title,
@@ -607,12 +630,13 @@ def _plot_region_sampling_density(
     ax.set_xticks(x)
     ax.set_xticklabels(
         labels,
-        rotation=90,
-        ha="center",
+        rotation=45,
+        ha="right",
+        rotation_mode="anchor",
     )
     ax.tick_params(
         axis="x",
-        labelsize=5,
+        labelsize=6,
     )
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -707,7 +731,8 @@ def _pick_random_probe_for_panel_c(
 
 def _plot_probe_feature_panel(
     fig,
-    subplot_spec,
+    ax,
+    cax,
     *,
     pid: str,
     probe_ephys: np.ndarray,
@@ -718,7 +743,8 @@ def _plot_probe_feature_panel(
     mirror_fn,
 ):
     """
-    Panel c: z-scored electrophysiological feature heatmap for one probe.
+    Panel i: z-scored electrophysiological feature heatmap for one probe, in ``ax``, with its
+    color bar in ``cax``.
 
     Columns are electrophysiological features and rows are recording channels.
     Each feature is independently z-scored across valid recording channels.
@@ -732,7 +758,6 @@ def _plot_probe_feature_panel(
       - group labels sit directly above the heatmap
       - the panel title is placed higher to avoid overlap with group labels
     """
-    ax = fig.add_subplot(subplot_spec)
 
     probe_xyz = np.asarray(
         probe_xyz,
@@ -835,19 +860,21 @@ def _plot_probe_feature_panel(
     # No channel ticks: a vertical scale bar gives the distance along the probe.
     ax.set_yticks([])
     ax.tick_params(axis="y", left=False, labelleft=False)
-    ax.set_ylabel("Depth along the probe", labelpad=14)
+    ax.set_ylabel("Depth along the probe", labelpad=24)  # clear of the scale bar and its label
     bar_x = -0.5 - 0.35
     ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
             solid_capstyle="butt", clip_on=False)
     ax.text(bar_x - 0.2, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
             rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
+    ax.set_xlim(-0.5, z.shape[1] - 0.5)
+    ax.spines["left"].set_visible(False)
     ax.set_xlabel("Electrophysiological feature")
 
     # Put the title clearly above the feature-group labels.
     ax.set_title(
         "Z-scored feature profiles along one probe",
         fontsize=8,
-        y=1.145,
+        y=TITLE_Y_ROW3,
         pad=0,
     )
 
@@ -887,17 +914,16 @@ def _plot_probe_feature_panel(
             transform=ax.get_xaxis_transform(),
             ha="center",
             va="bottom",
-            fontsize=7,
+            fontsize=6,
             fontweight="bold",
+            linespacing=1.0,
             clip_on=False,
         )
         left = right
 
     cbar = fig.colorbar(
         im,
-        ax=ax,
-        fraction=0.025,
-        pad=0.02,
+        cax=cax,
     )
     cbar.set_label("Z score", fontsize=7)
     cbar.ax.tick_params(labelsize=6)
@@ -1420,8 +1446,8 @@ def _draw_panel_d_waveform(ax):
     ax.text(
         0.5 * (peak_t + trough_t),
         width_y - 0.05,
-        "spike width",
-        fontsize=7,
+        "Spike width",
+        fontsize=6,
         ha="center",
         va="top",
     )
@@ -1434,90 +1460,82 @@ def _draw_panel_d_waveform(ax):
     ax.text(
         height_x + 0.05,
         0.5 * (peak_v + trough_v),
-        "peak-to-trough\nratio",
-        fontsize=7,
+        "Peak-to-trough\nratio",
+        fontsize=6,
+        linespacing=1.0,
         ha="left",
         va="center",
     )
 
-    ax.set_xlim(-0.65, 1.25)
+    ax.set_xlim(-0.65, 1.6)  # room on the right for the peak-to-trough label
     ax.set_ylim(
         width_y - 0.22,
         max(waveform) + 0.22,
     )
+    # Level with the title of the heatmap beside it, whose axes have the same top and height.
     ax.set_title(
         "Average spike waveform",
-        pad=2,
+        fontsize=8,
+        y=TITLE_Y_ROW3,
+        pad=0,
     )
     ax.set_xlabel("Time [ms]")
     ax.set_ylabel("Normalized amplitude")
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def _plot_feature_computation_cartoon(
-    fig,
-    subplot_spec,
-):
-    """
-    Panel d.
+# -----------------------------------------------------------------------------
+# Layout
+# -----------------------------------------------------------------------------
+#
+#   row 1   a  3D render of the neurons      b  sagittal / coronal / horizontal projections
+#   row 2   c  channel sampling density      e  LFP signal              f  AP signal
+#           d  neuron sampling density       g  LFP power spectrum      h  spike magnitudes
+#   row 3   i  feature profiles along one probe                         j  average spike waveform
+#
+# Every box is (x, y, width, height) in inches from the top left of the page.
 
-    Left:
-      top    = LFP + RMS
-      bottom = PSD with alpha/gamma bands
+PAGE_IN = (6.373, 8.48)
+RENDER_BOX = (0.14, 0.12, 3.10)  # x, y, width; the height follows the image
+PROJECTIONS_BOX = (3.40, 0.10, 2.85)  # x, y, width
+CHANNEL_BARS_BOX = (0.46, 2.64, 1.80, 0.72)
+NEURON_BARS_BOX = (0.46, 4.28, 1.80, 0.72)
+# Panels e-h, at the size of the axes of the earlier layout's panel c
+SIGNAL_BOXES = {
+    "lfp_rms": (2.911, 2.609, 1.454, 1.118),
+    "ap_rms": (4.872, 2.609, 1.454, 1.118),
+    "lfp_psd": (2.911, 4.198, 1.454, 1.118),
+    "alpha": (4.872, 4.198, 1.454, 1.118),
+}
+HEATMAP_BOX = (0.50, 6.28, 8 * 0.37, 1.22)  # eight feature columns of 0.37 in
+COLORBAR_BOX = (0.50 + 8 * 0.37 + 0.07, 6.28, 0.065, 1.22)
+WAVEFORM_BOX = (4.62, 6.28, 1.66, 1.22)  # same top and height as the heatmap
 
-    Middle:
-      top    = AP + RMS
-      bottom = distribution of spike-localization brightness alpha
+# Panel b's legend, in the order of the Cosmos hierarchy
+COSMOS_LEGEND = ["Isocortex", "OLF", "HPF", "CTXsp", "CNU", "TH", "HY", "MB", "HB", "CB"]
 
-    Right:
-      average spike waveform with its spike width and peak-to-trough ratio
-    """
-    outer = GridSpecFromSubplotSpec(
-        1,
-        3,
-        subplot_spec=subplot_spec,
-        width_ratios=[1.0, 1.0, 1.08],
-        wspace=0.34,
-    )
 
-    lfp = GridSpecFromSubplotSpec(
-        2,
-        1,
-        subplot_spec=outer[0, 0],
-        height_ratios=[1.0, 1.0],
-        hspace=0.42,
-    )
-    ap = GridSpecFromSubplotSpec(
-        2,
-        1,
-        subplot_spec=outer[0, 1],
-        height_ratios=[1.0, 1.0],
-        hspace=0.42,
-    )
-
-    ax_lfp_rms = fig.add_subplot(lfp[0, 0])
-    ax_lfp_psd = fig.add_subplot(lfp[1, 0])
-    ax_ap_rms = fig.add_subplot(ap[0, 0])
-    ax_alpha = fig.add_subplot(ap[1, 0])
-    ax_wave = fig.add_subplot(outer[0, 2])
-
-    _draw_panel_d_lfp_rms(ax_lfp_rms)
-    _draw_panel_d_lfp_psd(ax_lfp_psd)
-    _draw_panel_d_ap_rms(ax_ap_rms)
-    _draw_panel_d_alpha(ax_alpha)
-    _draw_panel_d_waveform(ax_wave)
-
-    return [
-        ax_lfp_rms,
-        ax_lfp_psd,
-        ax_ap_rms,
-        ax_alpha,
-        ax_wave,
-    ]
+def _ax_at(fig, box):
+    """Axes at ``box`` = (x, y, width, height) inches from the top left of the page."""
+    W, H = PAGE_IN
+    x, y, w, h = box
+    return fig.add_axes([x / W, 1 - (y + h) / H, w / W, h / H])
 
 
 def _add_panel_label(ax, label: str, y: float = 1.04):
     panel_label(ax, label)
+
+
+def _plot_neuron_render(fig, *, xyz_um, colors, surface, n_neurons, n_insertions):
+    """Panel a: every neuron as a sphere in a 3D render of the brain, with the counts."""
+    img = _neuron_map.render_neurons_3d(xyz_um, colors, surface)
+    x, y, w = RENDER_BOX
+    ax = _ax_at(fig, (x, y, w, w * img.shape[0] / img.shape[1]))
+    ax.imshow(img, interpolation="none")
+    ax.axis("off")
+    ax.text(0.0, 1.0, f"{n_neurons:,} neurons\n{n_insertions:,} insertions", transform=ax.transAxes,
+            va="top", fontsize=7, linespacing=1.35)
+    return ax
 
 
 # -----------------------------------------------------------------------------
@@ -1533,6 +1551,8 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     probe_positions: np.ndarray,
     unit_cosmos_path: Path,
     unit_pids_path: Path,
+    unit_xyz_path: Path,
+    surface_cache_path: Optional[Path] = None,
     save_path: Optional[Path] = None,
     seed: int = 0,
     mapping: str = "Cosmos",
@@ -1542,10 +1562,12 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
 ):
     """
     Figure 1:
-      a. Recording-channel sampling density by brain region.
-      b. Sorted-neuron sampling density by brain region.
-      c. Cartoon explaining representative signal and waveform features.
-      d. Z-scored channel-by-feature heatmap for one random non-root probe.
+      a. 3D render of every neuron in the brain.
+      b. The neurons in sagittal, coronal and horizontal projections.
+      c. Recording-channel sampling density by brain region.
+      d. Sorted-neuron sampling density by brain region.
+      e-h, j. Cartoons explaining representative signal and waveform features.
+      i. Z-scored channel-by-feature heatmap for one random non-root probe.
 
     Cosmos root (rid=1) is excluded throughout.
     """
@@ -1557,7 +1579,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     )
 
     # ------------------------------------------------------------------
-    # Panel a: channel sampling density by region
+    # Panel c: channel sampling density by region
     # ------------------------------------------------------------------
     channel_rids = []
     for xyz in probe_positions:
@@ -1589,24 +1611,28 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     )
 
     # ------------------------------------------------------------------
-    # Panel b: unit sampling density by region
+    # Panels a, b and d: the neurons, their positions and their density by region
     # ------------------------------------------------------------------
     unit_rids = np.load(unit_cosmos_path, allow_pickle=True).astype(int)
-    # Load the PIDs too, even though splits are no longer displayed. This
-    # keeps a simple sanity check that the two unit-level arrays correspond.
     unit_pids = np.load(unit_pids_path, allow_pickle=True).astype(str)
-    if len(unit_rids) != len(unit_pids):
+    unit_xyz = np.load(unit_xyz_path, allow_pickle=False)
+    if not len(unit_rids) == len(unit_pids) == len(unit_xyz):
         raise ValueError(
-            f"unit Cosmos IDs ({len(unit_rids)}) and unit PIDs ({len(unit_pids)}) "
-            "have different lengths."
+            f"unit Cosmos IDs ({len(unit_rids)}), unit PIDs ({len(unit_pids)}) and unit "
+            f"positions ({len(unit_xyz)}) have different lengths."
         )
     unit_counts = _count_regions(
         unit_rids,
         brain_atlas=brain_atlas,
     )
+    # Mirrored about the annotation's plane of symmetry, not bregma: see _neuron_map.
+    unit_xyz_um = _neuron_map.neuron_positions_um(unit_xyz, brain_atlas)
+    color_of = {rid: _region_color(brain_atlas, rid) for rid in np.unique(unit_rids)}
+    unit_colors = [color_of[rid] for rid in unit_rids]
+    surface = _neuron_map.brain_surface(brain_atlas, cache_path=surface_cache_path)
 
     # ------------------------------------------------------------------
-    # Panel c: one reproducibly random probe for the z-scored heatmap
+    # Panel i: one reproducibly random probe for the z-scored heatmap
     # ------------------------------------------------------------------
     random_probe_idx = _pick_random_probe_for_panel_c(
         pids=pids,
@@ -1624,27 +1650,35 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
-    fig = double_column_fig()
-    fig.set_size_inches(
-        fig.get_size_inches()[0],
-        9.2,
+    fig = plt.figure(figsize=PAGE_IN)
+
+    # Row 1: where the neurons were recorded.
+    ax_render = _plot_neuron_render(
+        fig,
+        xyz_um=unit_xyz_um,
+        colors=unit_colors,
+        surface=surface,
+        n_neurons=len(unit_rids),
+        n_insertions=len(np.unique(unit_pids)),
+    )
+    acronyms = list(np.asarray(brain_atlas.regions.acronym, dtype=str))
+    legend = [
+        (acr, _region_color(brain_atlas, int(brain_atlas.regions.id[acronyms.index(acr)])))
+        for acr in COSMOS_LEGEND
+    ]
+    projection_axes = _neuron_map.draw_projections(
+        fig,
+        PROJECTIONS_BOX,
+        xyz_um=unit_xyz_um,
+        colors=unit_colors,
+        brain_atlas=brain_atlas,
+        legend=legend,
+        page_in=PAGE_IN,
     )
 
-    gs = GridSpec(
-        3,
-        2,
-        height_ratios=[0.82, 1.55, 0.90],
-        hspace=0.36,
-        wspace=0.18,
-        figure=fig,
-    )
-
-    ax_ch = fig.add_subplot(
-        gs[0, 0]
-    )
-    ax_unit = fig.add_subplot(
-        gs[0, 1]
-    )
+    # Row 2, left: sampling density by region.
+    ax_ch = _ax_at(fig, CHANNEL_BARS_BOX)
+    ax_unit = _ax_at(fig, NEURON_BARS_BOX)
 
     _plot_region_sampling_density(
         ax_ch,
@@ -1666,26 +1700,19 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         max_regions=max_regions,
     )
 
-    # Panel c: explain how the representative features are computed.
-    panel_c_axes = _plot_feature_computation_cartoon(
-        fig,
-        gs[1, :],
-    )
+    # Row 2, right: how the representative features are computed.
+    signal_axes = {name: _ax_at(fig, box) for name, box in SIGNAL_BOXES.items()}
+    _draw_panel_d_lfp_rms(signal_axes["lfp_rms"])
+    _draw_panel_d_ap_rms(signal_axes["ap_rms"])
+    _draw_panel_d_lfp_psd(signal_axes["lfp_psd"])
+    _draw_panel_d_alpha(signal_axes["alpha"])
 
-    # Panel d: show those features along a representative probe.
-    panel_d_frame = GridSpecFromSubplotSpec(
-        3,
-        3,
-        subplot_spec=gs[2, :],
-        width_ratios=[0.10, 0.80, 0.10],
-        height_ratios=[0.10, 0.80, 0.10],
-        wspace=0.0,
-        hspace=0.0,
-    )
-
-    panel_d_axes = _plot_probe_feature_panel(
+    # Row 3: those features along a representative probe, and the waveform features.
+    ax_heat = _ax_at(fig, HEATMAP_BOX)
+    panel_i_axes = _plot_probe_feature_panel(
         fig,
-        panel_d_frame[1, 1],
+        ax_heat,
+        _ax_at(fig, COLORBAR_BOX),
         pid=random_pid,
         probe_ephys=ephys[random_probe_idx],
         probe_xyz=probe_positions[random_probe_idx],
@@ -1694,15 +1721,22 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         mapping=mapping,
         mirror_fn=mirror_fn,
     )
+    ax_wave = _ax_at(fig, WAVEFORM_BOX)
+    _draw_panel_d_waveform(ax_wave)
 
-    _add_panel_label(ax_ch, "a")
-    _add_panel_label(ax_unit, "b")
-    # Above the subplot titles, which start at the left edge of panel c.
-    _add_panel_label(panel_c_axes[0], "c", y=1.22)
-    _add_panel_label(panel_d_axes[0], "d")
+    _add_panel_label(ax_render, "a")
+    _add_panel_label(list(projection_axes.values()), "b")
+    _add_panel_label(ax_ch, "c")
+    _add_panel_label(ax_unit, "d")
+    _add_panel_label(signal_axes["lfp_rms"], "e")
+    _add_panel_label(signal_axes["ap_rms"], "f")
+    _add_panel_label(signal_axes["lfp_psd"], "g")
+    _add_panel_label(signal_axes["alpha"], "h")
+    _add_panel_label(panel_i_axes[0], "i")
+    _add_panel_label(ax_wave, "j")
 
     fig.align_ylabels([ax_ch, ax_unit])
-    place_panel_labels(fig)
+    place_panel_labels(fig, rows=["ab", "cef", "d", "gh", "ij"])
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1729,10 +1763,10 @@ class RunConfig:
 
     hf_token: Optional[str] = None
 
-    # Unit-level metadata used for panel b.
+    # Unit-level metadata used for panels a, b and d.
     #
     # Figure 1 now downloads/reads the same cell aggregates used by the
-    # unit-level encoder preparation code and builds its own cosmos.npy/pids.npy
+    # unit-level encoder preparation code and builds its own cosmos.npy/pids.npy/xyz.npy
     # cache. Large waveform/ACG files are not needed for this figure.
     unit_data_root: Path = DATA_DIR
     unit_project: str = UNIT_PROJECT_DEFAULT
@@ -1741,6 +1775,9 @@ class RunConfig:
     download_unit_data: bool = True
     overwrite_unit_cache: bool = False
     one_base_url: str = "https://alyx.internationalbrainlab.org"
+
+    # The brain surface of panel a depends only on the atlas, so one cache serves every release.
+    surface_cache_path: Path = FIGURES_DIR / f"figure1_brain_surface_v{_neuron_map.SURFACE_VERSION}.vtp"
 
     output_path: Path = FIGURES_DIR / "figure1_dataset_summary_cosmos_features_ibl_style.pdf"
 
@@ -1798,11 +1835,11 @@ def main():
     pids = np.asarray(pids).astype(str)
 
     # ------------------------------------------------------------------
-    # Download/prepare the unit-level metadata needed by panel b.
+    # Download/prepare the unit-level metadata needed by panels a, b and d.
     # This mirrors the good-unit / misaligned-PID / Cosmos-remapping logic
     # used by the unit encoder preparation script.
     # ------------------------------------------------------------------
-    unit_cosmos_path, unit_pids_path = prepare_figure1_unit_metadata(
+    unit_cosmos_path, unit_pids_path, unit_xyz_path = prepare_figure1_unit_metadata(
         root_path=cfg.unit_data_root,
         cache_dir=cfg.unit_cache_dir,
         project=cfg.unit_project,
@@ -1819,6 +1856,8 @@ def main():
         probe_positions=probe_positions,
         unit_cosmos_path=unit_cosmos_path,
         unit_pids_path=unit_pids_path,
+        unit_xyz_path=unit_xyz_path,
+        surface_cache_path=cfg.surface_cache_path,
         save_path=cfg.output_path,
         seed=cfg.seed,
         mirror_fn=mirror_xyz_to_left,
