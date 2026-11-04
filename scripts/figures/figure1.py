@@ -862,10 +862,13 @@ def _plot_probe_feature_panel(
     ax.set_yticks([])
     ax.tick_params(axis="y", left=False, labelleft=False)
     ax.set_ylabel("Depth along the probe", labelpad=24)  # clear of the scale bar and its label
-    bar_x = -0.5 - 0.35
+    # The bar sits 0.13 in left of the heatmap and its label 0.07 in further, whatever the
+    # width of the feature columns.
+    column_in = ax.get_position().width * fig.get_figwidth() / z.shape[1]
+    bar_x = -0.5 - 0.13 / column_in
     ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
             solid_capstyle="butt", clip_on=False)
-    ax.text(bar_x - 0.2, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
+    ax.text(bar_x - 0.07 / column_in, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
             rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
     ax.set_xlim(-0.5, z.shape[1] - 0.5)
     ax.spines["left"].set_visible(False)
@@ -1180,102 +1183,6 @@ def _draw_panel_d_lfp_psd(ax):
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def _draw_panel_d_ap_rms(ax):
-    """Top-middle: AP-band signal and time-resolved RMS computation."""
-    fs = 30_000.0
-    duration = 0.020
-    t = np.arange(
-        int(fs * duration)
-    ) / fs
-
-    rng = np.random.default_rng(7)
-
-    # Fast AP-band activity with an envelope change so the RMS trace has visible
-    # temporal structure.
-    envelope = (
-        0.72
-        + 0.48 * np.exp(
-            -0.5
-            * ((t - 0.0105) / 0.0022) ** 2
-        )
-    )
-
-    fast_signal = (
-        0.15 * rng.standard_normal(
-            len(t)
-        )
-        + 0.105 * np.sin(
-            2 * np.pi * 720.0 * t
-        )
-        + 0.045 * np.sin(
-            2 * np.pi * 1850.0 * t + 0.5
-        )
-    )
-    signal = envelope * fast_signal
-
-    # 1-ms window for a schematic AP RMS time series.
-    rms_trace = _rolling_rms(
-        signal,
-        window_samples=round(
-            0.001 * fs
-        ),
-    )
-
-    time_ms = t * 1000
-
-    ax.plot(
-        time_ms,
-        signal,
-        color="black",
-        lw=0.55,
-        label="Action potential",
-    )
-    ax.plot(
-        time_ms,
-        rms_trace,
-        color="tab:orange",
-        lw=1.05,
-        label="Root mean square (1 ms)",
-    )
-    ax.axhline(
-        0,
-        color="0.55",
-        lw=0.4,
-    )
-
-    ax.set_title(
-        "Action potential signal (30 kHz)",
-        pad=2,
-    )
-    ax.set_ylabel("Amplitude [a.u.]")
-    ax.set_xlabel("Time [ms]")
-    ax.set_xticks([])
-
-    # Add vertical headroom so the legend does not occlude the traces.
-    y_min = min(
-        float(np.min(signal)),
-        float(np.min(rms_trace)),
-    )
-    y_max = max(
-        float(np.max(signal)),
-        float(np.max(rms_trace)),
-    )
-    y_range = y_max - y_min
-
-    ax.set_ylim(
-        y_min - 0.08 * y_range,
-        y_max + 0.45 * y_range,
-    )
-
-    ax.legend(
-        frameon=False,
-        fontsize=5.7,
-        loc="upper right",
-        handlelength=1.5,
-    )
-    ax.spines[["top", "right"]].set_visible(False)
-
-
 def _draw_panel_d_alpha(ax):
     """
     Bottom-middle: alpha_mean / alpha_std.
@@ -1473,12 +1380,9 @@ def _draw_panel_d_waveform(ax):
         width_y - 0.22,
         max(waveform) + 0.22,
     )
-    # Level with the title of the heatmap beside it, whose axes have the same top and height.
     ax.set_title(
         "Average spike waveform",
-        fontsize=8,
-        y=TITLE_Y_ROW3,
-        pad=0,
+        pad=2,
     )
     ax.set_xlabel("Time [ms]")
     ax.set_ylabel("Normalized amplitude")
@@ -1490,9 +1394,9 @@ def _draw_panel_d_waveform(ax):
 # -----------------------------------------------------------------------------
 #
 #   row 1   a  3D render of the neurons      b  sagittal / coronal / horizontal projections
-#   row 2   c  channel sampling density      e  LFP signal              f  AP signal
-#           d  neuron sampling density       g  LFP power spectrum      h  spike magnitudes
-#   row 3   i  feature profiles along one probe                         j  average spike waveform
+#   row 2   c  channel sampling density      e  LFP signal              f  LFP power spectrum
+#           d  neuron sampling density       g  spike magnitudes        h  average spike waveform
+#   row 3   i  feature profiles along one probe, the last panel
 #
 # Every box is (x, y, width, height) in inches from the top left of the page.
 
@@ -1504,13 +1408,12 @@ NEURON_BARS_BOX = (0.46, 4.28, 1.80, 0.72)
 # Panels e-h, at the size of the axes of the earlier layout's panel c
 SIGNAL_BOXES = {
     "lfp_rms": (2.911, 2.609, 1.454, 1.118),
-    "ap_rms": (4.872, 2.609, 1.454, 1.118),
-    "lfp_psd": (2.911, 4.198, 1.454, 1.118),
-    "alpha": (4.872, 4.198, 1.454, 1.118),
+    "lfp_psd": (4.872, 2.609, 1.454, 1.118),
+    "alpha": (2.911, 4.198, 1.454, 1.118),
+    "waveform": (4.872, 4.198, 1.454, 1.118),
 }
-HEATMAP_BOX = (0.50, 6.28, 8 * 0.37, 1.22)  # eight feature columns of 0.37 in
-COLORBAR_BOX = (0.50 + 8 * 0.37 + 0.07, 6.28, 0.065, 1.22)
-WAVEFORM_BOX = (4.62, 6.28, 1.66, 1.22)  # same top and height as the heatmap
+HEATMAP_BOX = (0.50, 6.28, 8 * 0.62, 1.22)  # eight feature columns of 0.62 in, the row to itself
+COLORBAR_BOX = (0.50 + 8 * 0.62 + 0.07, 6.28, 0.065, 1.22)
 
 # Panel b's legend, in the order of the Cosmos hierarchy
 COSMOS_LEGEND = ["Isocortex", "OLF", "HPF", "CTXsp", "CNU", "TH", "HY", "MB", "HB", "CB"]
@@ -1567,7 +1470,8 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
       b. The neurons in sagittal, coronal and horizontal projections.
       c. Recording-channel sampling density by brain region.
       d. Sorted-neuron sampling density by brain region.
-      e-h, j. Cartoons explaining representative signal and waveform features.
+      e-h. Cartoons explaining representative features: the LFP signal and its spectrum,
+           the spike magnitudes and the average spike waveform.
       i. Z-scored channel-by-feature heatmap for one random non-root probe.
 
     Cosmos root (rid=1) is excluded throughout.
@@ -1704,11 +1608,11 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     # Row 2, right: how the representative features are computed.
     signal_axes = {name: _ax_at(fig, box) for name, box in SIGNAL_BOXES.items()}
     _draw_panel_d_lfp_rms(signal_axes["lfp_rms"])
-    _draw_panel_d_ap_rms(signal_axes["ap_rms"])
     _draw_panel_d_lfp_psd(signal_axes["lfp_psd"])
     _draw_panel_d_alpha(signal_axes["alpha"])
+    _draw_panel_d_waveform(signal_axes["waveform"])
 
-    # Row 3: those features along a representative probe, and the waveform features.
+    # Row 3: those features along a representative probe.
     ax_heat = _ax_at(fig, HEATMAP_BOX)
     panel_i_axes = _plot_probe_feature_panel(
         fig,
@@ -1722,22 +1626,19 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         mapping=mapping,
         mirror_fn=mirror_fn,
     )
-    ax_wave = _ax_at(fig, WAVEFORM_BOX)
-    _draw_panel_d_waveform(ax_wave)
 
     _add_panel_label(ax_render, "a")
     _add_panel_label(list(projection_axes.values()), "b")
     _add_panel_label(ax_ch, "c")
     _add_panel_label(ax_unit, "d")
     _add_panel_label(signal_axes["lfp_rms"], "e")
-    _add_panel_label(signal_axes["ap_rms"], "f")
-    _add_panel_label(signal_axes["lfp_psd"], "g")
-    _add_panel_label(signal_axes["alpha"], "h")
+    _add_panel_label(signal_axes["lfp_psd"], "f")
+    _add_panel_label(signal_axes["alpha"], "g")
+    _add_panel_label(signal_axes["waveform"], "h")
     _add_panel_label(panel_i_axes[0], "i")
-    _add_panel_label(ax_wave, "j")
 
     fig.align_ylabels([ax_ch, ax_unit])
-    place_panel_labels(fig, rows=["ab", "cef", "d", "gh", "ij"])
+    place_panel_labels(fig, rows=["ab", "cef", "d", "gh", "i"])
 
     if save_path is not None:
         save_path = Path(save_path)
