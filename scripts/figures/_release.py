@@ -99,6 +99,9 @@ def release_excluded_pids(model: str = "channel") -> list:
 data_dir = DATA_DIR
 figures_dir = RESULTS_DIR.joinpath("figures")
 figures_dir.mkdir(parents=True, exist_ok=True)
+# Outputs of scripts/interpolation_evaluation (held-out scores with intervals, smoothing widths,
+# ceiling, sampling density, five-fold cross-validation), read by figure2.py and the Figure S3 script.
+interpolation_evaluation_dir = RESULTS_DIR.joinpath("interpolation_evaluation", CHANNEL_MODEL_TAG)
 
 
 def _held_out_pids(split):

@@ -14,11 +14,14 @@ this repository and is not copied.
     Figure 7  ephys-only             figure6.py                             figure6_ephys_only_localization.pdf
     Figure S1 quality control        supp_fig_qc.py                         supp_fig_qc_filter.pdf
     Figure S2 interpolation ablation supp_fig1.py                           supplementary_figure1_interpolation_ablation_{coronal,sagittal}.pdf
-    Figure S3 unit-model validation  supp_fig2.py                           supp_figure2_unit_model_validation.pdf
-    Figure S4 cost matrix            supp_fig4.py                           supp_figure4_cost_matrix_construction.pdf
+    Figure S3 interpolation accuracy supp_fig_interpolation_evaluation.py   supp_fig_interpolation_evaluation.pdf
+    Figure S4 unit-model validation  supp_fig2.py                           supp_figure2_unit_model_validation.pdf
     Figure S5 misaligned probe       supp_fig5.py                           supp_fig5_misaligned_probe_correction.pdf
     Figure S6 unit-level alignment   supp_fig6.py                           supp_fig6_unit_alignment.pdf
     Figure S7 alignment and QC       supp_fig_alignment_qc.py               supp_fig_alignment_qc.pdf
+
+The cost-matrix schematic of the alignment (supp_fig4.py) is no longer in the paper; it is still
+copied, as unused_dtw_cost_matrix_construction.pdf.
 
 Settings at the top.
 """
@@ -42,8 +45,9 @@ FIGURES = {
     "supp_figure1_qc_filter.pdf": "supp_fig_qc_filter.pdf",
     "supp_figure2_interpolation_ablation_coronal.pdf": "supplementary_figure1_interpolation_ablation_coronal.pdf",
     "supp_figure2_interpolation_ablation_sagittal.pdf": "supplementary_figure1_interpolation_ablation_sagittal.pdf",
-    "supp_figure3_unit_model_validation.pdf": "supp_figure2_unit_model_validation.pdf",
-    "supp_figure4_cost_matrix_construction.pdf": "supp_figure4_cost_matrix_construction.pdf",
+    "supp_figure3_interpolation_evaluation.pdf": "supp_fig_interpolation_evaluation.pdf",
+    "supp_figure4_unit_model_validation.pdf": "supp_figure2_unit_model_validation.pdf",
+    "unused_dtw_cost_matrix_construction.pdf": "supp_figure4_cost_matrix_construction.pdf",
     "supp_figure5_misaligned_probe_correction.pdf": "supp_fig5_misaligned_probe_correction.pdf",
     "supp_figure6_unit_alignment.pdf": "supp_fig6_unit_alignment.pdf",
     "supp_figure7_alignment_qc.pdf": "supp_fig_alignment_qc.pdf",

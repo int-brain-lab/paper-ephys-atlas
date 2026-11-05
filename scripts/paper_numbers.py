@@ -45,6 +45,7 @@ SINGLE_MODEL = ALIGN / f"single_model_{TAG}"
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
 RETRAIN = QC_DIR / "retrain_levels"
 FIGURES = RESULTS_DIR / "figures"
+EVAL = RESULTS_DIR / "interpolation_evaluation" / TAG  # scripts/interpolation_evaluation
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
 DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{TAG}.json"
 OUT = RESULTS_DIR / "paper_numbers" / f"paper_numbers_{TAG}.json"
@@ -178,12 +179,53 @@ def main():
             put("R2", f"{method}: all", float(g["r2"].mean()), scores)
             for grp, gg in g.groupby("group"):
                 put("R2", f"{method}: {grp}", float(gg["r2"].mean()), scores)
-    seeds = FIGURES / "context_ablation_seeds.csv"
-    if current(seeds):
-        s = pd.read_csv(seeds)
-        per = s.groupby(["context", "seed"])["r2"].mean().groupby("context")
-        for ctx, v in per:
-            put("R2 seeds", f"{ctx}: mean ± SD over seeds", f"{v.mean():.3f} ± {v.std():.3f}", seeds, "{}")
+    # ----- interpolation accuracy (Figure 2d, Figure S3, Table S2: scripts/interpolation_evaluation) -----
+    boot = EVAL / "heldout" / "bootstrap.csv"
+    if current(boot):
+        b = pd.read_csv(boot)
+        for r in b[b["unit"].eq("insertion")].itertuples():
+            put("R2 [95% CI]", f"{r.method}: {r.group}", f"{r.r2:.3f} [{r.lo:.3f}, {r.hi:.3f}]", boot, "{}")
+            if pd.notna(r.model_minus_method):
+                put("R2, model minus method [95% CI]", f"{r.method}: {r.group}",
+                    f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}]", boot, "{}")
+        for r in b[b["unit"].eq("insertion, partner within 50 µm")].itertuples():
+            gap = f"; ceiling minus method {r.ceiling_minus_method:+.3f} [{r.ceiling_diff_lo:+.3f}, {r.ceiling_diff_hi:+.3f}]" \
+                if pd.notna(r.ceiling_minus_method) else ""
+            put("ceiling set (another mouse within 50 um)", f"{r.method}: {r.group}", f"{r.r2:.3f}{gap}", boot, "{}")
+    ceiling = EVAL / "heldout" / "ceiling.csv"
+    if current(ceiling):
+        c = pd.read_csv(ceiling).query("radius_um == 50")
+        put("ceiling set (another mouse within 50 um)", "test channels", int(c["channels"].iloc[0]), ceiling, "{:,}")
+    smoothing = EVAL / "heldout" / "smoothing.csv"
+    if current(smoothing):
+        s = pd.read_csv(smoothing)
+        put("smoothing", "kernel width chosen on validation (um)", int(s.loc[s["all_val"].idxmax(), "sigma_um"]), smoothing, "{}")
+    controlled = EVAL / "density" / "controlled.csv"
+    if current(controlled):
+        d = pd.read_csv(controlled)
+        for k_min, g in d.groupby("k_min"):
+            curves = g[g["seed"] >= 0].groupby(["method", "k"])["r2_all"].mean()
+            for (method, k), v in curves.items():
+                put(f"density, >= {k_min} nearby training insertions ({int(g['channels'].iloc[0]):,} channels)",
+                    f"{method}: {k} kept", float(v), controlled)
+            for r in g[g["seed"] < 0].itertuples():
+                put(f"density, >= {k_min} nearby training insertions ({int(g['channels'].iloc[0]):,} channels)",
+                    r.method, float(r.r2_ceilingset_all if r.method.startswith("Ceiling") else r.r2_all), controlled)
+    observed = EVAL / "density" / "observational.csv"
+    if current(observed):
+        o = pd.read_csv(observed)
+        for _, r in o.iterrows():
+            put("density, as sampled", f"{r['method']}: {r['from']}-{r['to']} nearby insertions ({r['channels']:,} channels)",
+                float(r["r2_all"]), observed)
+    folds = EVAL / "cv" / "summary.csv"
+    if current(folds):
+        f = pd.read_csv(folds)
+        per_fold, pooled = f[f["fold"].ne("pooled")], f[f["fold"].eq("pooled")].set_index("method")
+        for method, g in per_fold.groupby("method"):
+            put("five folds", f"{method}: R2 range over folds; pooled", f"{g['all'].min():.3f} to {g['all'].max():.3f}; "
+                f"{pooled.loc[method, 'all']:.3f}", folds, "{}")
+            put("five folds", f"model minus {method}: range over folds", f"{g['model_minus_all'].min():+.3f} to "
+                f"{g['model_minus_all'].max():+.3f}", folds, "{}")
 
     # ----- histology-based alignment and ephys-only localization (Figures 6, 7) -----
     if current(HELDOUT):

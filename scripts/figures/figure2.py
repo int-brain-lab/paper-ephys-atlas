@@ -18,7 +18,6 @@ from __future__ import annotations
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
-import csv
 
 import numpy as np
 import torch
@@ -45,6 +44,7 @@ from ephysatlas.spatial_encoder.utils import (
 )
 
 from _panel_labels import panel_label, place_panel_labels
+import _interpolation_scores as interpolation_scores
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
@@ -227,237 +227,17 @@ def _draw_empty_matrix(ax, xy, width, height, color, rows=4, cols=7, lw=0.8):
             )
 
 
-def _read_ablation_scores(path, feature_list):
-    """Read per-feature held-out R² values while preserving feature order."""
-    path = Path(path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Missing {path}. Run the interpolation ablation analysis first."
-        )
-
-    # supp_fig1.py writes UTF-8; "utf-8-sig" also accepts a byte-order mark (a spreadsheet re-save).
-    used_encoding = "utf-8-sig"
-    with path.open("r", newline="", encoding=used_encoding) as f:
-        rows = list(csv.DictReader(f))
-
-    print(
-        f"[Figure 2] loaded ablation scores from {path} "
-        f"using encoding={used_encoding}"
-    )
-
-    required = {"method", "feature", "r2"}
-
-    if not rows:
-        raise ValueError(
-            f"{path} is empty."
-        )
-
-    missing_columns = required.difference(rows[0].keys())
-    if missing_columns:
-        raise ValueError(
-            f"{path} must contain columns: method, feature, r2. "
-            f"Missing: {sorted(missing_columns)}. "
-            f"Found: {list(rows[0].keys())}"
-        )
-
-    methods = []
-    by_method = {}
-
-    for row in rows:
-        method = str(row["method"]).strip()
-        feature = str(row["feature"]).strip()
-
-        if method not in methods:
-            methods.append(method)
-
-        try:
-            score = float(row["r2"])
-        except (TypeError, ValueError):
-            score = np.nan
-
-        by_method.setdefault(method, {})[feature] = score
-
-    scores = np.full(
-        (len(methods), len(feature_list)),
-        np.nan,
-        dtype=float,
-    )
-
-    for mi, method in enumerate(methods):
-        for fi, feature in enumerate(feature_list):
-            if feature in by_method[method]:
-                scores[mi, fi] = by_method[method][feature]
-
-    return methods, scores
-
-
-def _feature_group_indices(feature_list, names, group_name):
-    missing = [name for name in names if name not in feature_list]
-    if missing:
-        raise ValueError(
-            f"{group_name} feature group contains features absent from "
-            f"the released FEATURE_LIST: {missing}"
-        )
-    return np.asarray(
-        [feature_list.index(name) for name in names],
-        dtype=int,
-    )
-
-
-def _r2_stats_by_feature_group(scores, feature_list):
-    """
-    Convert [n_methods, n_features] per-feature R² scores into
-    mean and standard deviation for AP, LF, and Waveform groups.
-    """
-    scores = np.asarray(scores, dtype=float)
-
-    group_names = ("AP", "LF", "Waveform")
-    group_features = (
-        AP_FEATURES,
-        LF_FEATURES,
-        SPIKE_FEATURES,
-    )
-
-    means = {}
-    stds = {}
-
-    for group_name, names in zip(
-        group_names,
-        group_features,
-    ):
-        idx = _feature_group_indices(
-            feature_list,
-            names,
-            group_name,
-        )
-
-        vals = scores[:, idx]
-
-        group_means = np.full(
-            scores.shape[0],
-            np.nan,
-            dtype=float,
-        )
-        group_stds = np.full(
-            scores.shape[0],
-            np.nan,
-            dtype=float,
-        )
-
-        for mi in range(scores.shape[0]):
-            finite_vals = vals[mi][
-                np.isfinite(vals[mi])
-            ]
-
-            if finite_vals.size:
-                group_means[mi] = float(
-                    np.mean(finite_vals)
-                )
-                group_stds[mi] = float(
-                    np.std(
-                        finite_vals,
-                        ddof=0,
-                    )
-                )
-
-        means[group_name] = group_means
-        stds[group_name] = group_stds
-
-    return means, stds
-
-
-def _plot_panel_d_group_bars(
-    ax,
-    *,
-    methods,
-    method_scores,
-    feature_list,
-):
-    """
-    Panel d: mean held-out R² for AP, LF, and Waveform features
-    for each interpolation method.
-
-    Bar height = mean R² across features in each group.
-
-    Colors:
-        AP    = purple
-        LF    = green
-        Waveform = blue
-    """
-    group_means, _ = _r2_stats_by_feature_group(
-        method_scores,
-        feature_list,
-    )
-
-    x = np.arange(
-        len(methods),
-        dtype=float,
-    )
-
-    width = 0.24
-
-    group_order = (
-        "AP",
-        "LF",
-        "Waveform",
-    )
-
-    offsets = {
-        "AP": -width,
-        "LF": 0.0,
-        "Waveform": width,
-    }
-
-    for group_name in group_order:
-        means = group_means[group_name]
-
-        ax.bar(
-            x + offsets[group_name],
-            means,
-            width=width,
-            color=GROUP_COLORS[group_name],
-            edgecolor="black",
-            linewidth=0.4,
-            label=group_name,
-            zorder=2,
-        )
-
-    ax.axhline(
-        0,
-        color="black",
-        lw=0.8,
-        zorder=1,
-    )
-
-    ax.set_xlim(
-        -0.5,
-        len(methods) - 0.5,
-    )
-
-    ax.set_xticks(x)
-    ax.set_xticklabels(
-        methods,
-        rotation=35,
-        ha="right",
-    )
-
-    ax.set_ylabel(
-        r"Mean held-out $R^2$"
-    )
-
-    ax.spines[
-        ["top", "right"]
-    ].set_visible(False)
-
-    ax.legend(
-        frameon=False,
-        loc="best",
-        fontsize=6,
-        handlelength=1.0,
-        handletextpad=0.4,
-    )
-
-    return group_means
+def _plot_panel_d(axes):
+    """Panel d: held-out R² of every interpolation method, one panel per feature group (LF, AP,
+    waveform), the methods side by side, with 95% intervals over resamples of the test insertions
+    (scripts/interpolation_evaluation, heldout/bootstrap.csv)."""
+    scores = interpolation_scores.bootstrap(interpolation_scores.TEST)
+    colors = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"]}
+    interpolation_scores.draw_group_bars(axes, scores, colors, xmax=0.62)
+    axes[0].set_xlabel(r"Held-out $R^2$")
+    axes[1].set_xlabel(r"Held-out $R^2$ (lines, 95% intervals over test insertions)")
+    axes[2].set_xlabel(r"Held-out $R^2$")
+    return scores
 
 
 def plot_ephys_atlas_interpolation_summary(
@@ -471,7 +251,6 @@ def plot_ephys_atlas_interpolation_summary(
     train_ephys,
     r2,
     train_pid=None,
-    ablation_scores_csv="interpolation_model_ablation_scores.csv",
     brain_atlas=None,
     coord_um=-1200,
     voxel_size_um=200,
@@ -574,12 +353,12 @@ def plot_ephys_atlas_interpolation_summary(
     # Figure
     # ------------------------------------------------------------------
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 10.0)
+    fig.set_size_inches(fig.get_size_inches()[0], 10.6)
 
     outer = fig.add_gridspec(
         4,
         1,
-        height_ratios=[1.05, 1.62, 2.75, 0.95],
+        height_ratios=[1.05, 1.62, 2.75, 1.45],
         hspace=0.26,
     )
 
@@ -904,53 +683,21 @@ def plot_ephys_atlas_interpolation_summary(
     # ------------------------------------------------------------------
     # Panel d
     # ------------------------------------------------------------------
-    # Full-width comparison of interpolation methods.
-    #
-    # Each method has three bars:
-    #   green  = AP
-    #   purple = LF
-    #   blue   = Waveform
-    #
-    # Bar height = mean R² across features in that group.
-    # Error bar  = standard deviation across those feature R² values.
+    # One panel per feature group, the methods side by side (heldout/bootstrap.csv of
+    # scripts/interpolation_evaluation).
     gs_d = GridSpecFromSubplotSpec(
         1,
-        1,
+        3,
         subplot_spec=outer[3],
+        wspace=0.08,
     )
-
-    ax_d = fig.add_subplot(
-        gs_d[0, 0]
-    )
-
-    methods, method_scores = _read_ablation_scores(
-        ablation_scores_csv,
-        feature_list,
-    )
-
-    group_means = _plot_panel_d_group_bars(
-        ax_d,
-        methods=methods,
-        method_scores=method_scores,
-        feature_list=feature_list,
-    )
-
-    _panel_label(
-        ax_d,
-        "d",
-    )
-
-    print(
-        "\n[Figure 2 panel d] mean R² by method:"
-    )
-
-    for mi, method in enumerate(methods):
-        print(
-            f"  {method}: "
-            f"AP={group_means['AP'][mi]:.4f}, "
-            f"LF={group_means['LF'][mi]:.4f}, "
-            f"Waveform={group_means['Waveform'][mi]:.4f}"
-        )
+    d_axes = [fig.add_subplot(gs_d[0, i]) for i in range(3)]
+    scores = _plot_panel_d(d_axes)
+    _panel_label(d_axes, "d")
+    print("[Figure 2 panel d] held-out R² [95% interval] by method:")
+    for method, rows in scores.groupby("method", sort=False):
+        print("  " + method + ": " + ", ".join(
+            f"{r.group} {r.r2:.3f} [{r.lo:.3f}, {r.hi:.3f}]" for r in rows.itertuples()))
 
     fig.subplots_adjust(
         left=0.035,
@@ -974,6 +721,8 @@ def plot_ephys_atlas_interpolation_summary(
             bbox_inches="tight",
             pad_inches=0.02,
         )
+        # A PNG copy to look at without a PDF viewer.
+        fig.savefig(save_path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
 
         plt.close(fig)
 
@@ -1899,9 +1648,6 @@ class RunConfig:
 
     coord_um: int = -1200
 
-    # Per-feature R² values for ALL interpolation/baseline methods, written by supp_fig1.py.
-    ablation_scores_csv: Path = FIGURES_DIR / "interpolation_model_ablation_scores.csv"
-
     save_path: Path = FIGURES_DIR / "figure2_ephys_atlas_interpolation.pdf"
 
 
@@ -2148,7 +1894,6 @@ def main():
         train_ephys=train_ephys,
         train_pid=train_pid,
         r2=r2_np,
-        ablation_scores_csv=cfg.ablation_scores_csv,
         brain_atlas=AllenAtlas(),
         coord_um=cfg.coord_um,
         save_path=cfg.save_path,
