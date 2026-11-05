@@ -193,8 +193,6 @@ def main():
     panel_controlled(ax_e, 64)
     panel_observed(ax_f)
     ax_e.set_ylabel("")
-    ax_e.legend(*ax_d.get_legend_handles_labels(), frameon=False, fontsize=5, loc="lower right", ncol=2,
-                handlelength=1.6, columnspacing=0.8)
     for ax, lab in ((ax_d, "d"), (ax_e, "e"), (ax_f, "f")):
         panel_label(ax, lab)
 
@@ -205,6 +203,10 @@ def main():
     panel_label(ax_h, "h")
 
     fig.subplots_adjust(left=0.13, right=0.985, top=0.975, bottom=0.075)
+    # The legend of d and e, in the gap under them, clear of every curve.
+    box_d, box_e = ax_d.get_position(), ax_e.get_position()
+    fig.legend(*ax_d.get_legend_handles_labels(), loc="upper center", ncol=5, frameon=False, fontsize=5.5,
+               handlelength=1.8, columnspacing=1.2, bbox_to_anchor=((box_d.x0 + box_e.x1) / 2, box_d.y0 - 0.042))
     place_panel_labels(fig)
     fig.savefig(SAVE_PATH, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(SAVE_PATH.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
