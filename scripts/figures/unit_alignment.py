@@ -1,5 +1,4 @@
-"""Supplementary Figure 6 (this script's name is historical): adding unit-level evidence to
-histology-based auto-alignment.
+"""The unit alignment figure: adding unit-level evidence to histology-based auto-alignment.
 
 a. One held-out insertion: the channel-level cost matrix and the fused channel + unit cost matrix,
    each with its dynamic-time-warping path and the human alignment for reference.
@@ -53,7 +52,7 @@ LABELS = {"histology": "Channel only", "histology_unit": "Channel + unit"}
 COLORS = {"histology": "tab:blue", "histology_unit": "tab:orange"}
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 DISTANCE_MAX_UM = 1500.0  # larger distances are counted in the last bin
-SAVE_PATH = FIGURES_DIR / "supp_fig6_unit_alignment.pdf"
+SAVE_PATH = FIGURES_DIR / "unit_alignment.pdf"
 
 
 def load_metrics(alignment_dir: Path = ALIGNMENT_DIR, run_missing: bool = RUN_MISSING) -> pd.DataFrame:
@@ -114,7 +113,7 @@ def paired_histogram(ax, df: pd.DataFrame, column: str, xlabel: str, *, bins, fm
         if clip is not None:
             v = np.minimum(v, clip)
         m = float(np.median(wide[method]))
-        print(f"[supp_fig6] {column} {method}: median {m:.4f}, n {len(wide)}")
+        print(f"[unit_alignment] {column} {method}: median {m:.4f}, n {len(wide)}")
         ax.hist(v, bins=bins, color=COLORS[method], alpha=0.55,
                 label=f"{LABELS[method]}, median {fmt.format(m)}")
         ax.axvline(m, color=COLORS[method], lw=1.2)
@@ -142,7 +141,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None):
     gs_a = GridSpecFromSubplotSpec(1, 5, subplot_spec=outer[0],
                                    width_ratios=[1, 0.035, 0.28, 1, 0.035], wspace=0.08)
     pid = EXAMPLE_PID or pick_example(df)
-    print(f"[supp_fig6] example {pid}")
+    print(f"[unit_alignment] example {pid}")
     probe = load_probe(pid, VINTAGE)
     axes_a = []
     for k, method in enumerate(METHODS):

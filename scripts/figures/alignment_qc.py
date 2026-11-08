@@ -1,4 +1,4 @@
-"""Supplementary Figure 7: histology-based auto-alignment of every insertion by quality control (QC).
+"""The alignment QC figure: histology-based auto-alignment of every insertion by quality control (QC).
 
 a-c. Agreement between the auto-alignment along the reconstructed histology track and the recorded
      (manually aligned) channel positions, for every insertion of the release, those that pass the
@@ -40,8 +40,8 @@ MOVED_UM = 200.0  # panel g: insertions the auto-alignment moves by more than th
 RELOCATION_DISTANCE_Z = 1.0  # relocation check: the auto-alignment lands farther than this (robust z)
 RELOCATION_GAIN_Z = 2.5  # ... and the recording is more typical there by more than this (robust z)
 DISTANCE_MAX_UM = 2000.0
-TYPICALITY_CACHE = FIGURES_DIR / f"supp_fig_alignment_qc_typicality_{CHANNEL_MODEL_TAG}.csv"
-SAVE_PATH = FIGURES_DIR / "supp_fig_alignment_qc.pdf"
+TYPICALITY_CACHE = FIGURES_DIR / f"alignment_qc_typicality_{CHANNEL_MODEL_TAG}.csv"
+SAVE_PATH = FIGURES_DIR / "alignment_qc.pdf"
 
 BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
 GREY, INK, MUTED = "#8a8985", "#0b0b0b", "#52514e"
@@ -190,7 +190,7 @@ def make_figure(save_path: Path = SAVE_PATH):
     for name, g in [("all", d), ("test", d[d["set"].eq("test")])]:
         for lab, m in {"all": np.ones(len(g), bool), "pass": ~g["bad"].to_numpy(), "fail": g["bad"].to_numpy()}.items():
             s = g[m]
-            print(f"[supp_fig_alignment_qc] {name:5s} {lab:4s} n={len(s):4d} Cosmos {s.cosmos_acc.median():.3f} "
+            print(f"[alignment_qc] {name:5s} {lab:4s} n={len(s):4d} Cosmos {s.cosmos_acc.median():.3f} "
                   f"Beryl {s.beryl_acc.median():.3f} distance {s[DISTANCE].median():.0f} µm")
 
     fig = double_column_fig()
@@ -213,7 +213,7 @@ def make_figure(save_path: Path = SAVE_PATH):
     ax_f.set_ylim(0, DISTANCE_MAX_UM * 1.02)
     ax_f.set_yticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", "≥2000"])
     groups = plot_typicality(ax_g, d)
-    print("[supp_fig_alignment_qc] typicality groups:",
+    print("[alignment_qc] typicality groups:",
           {g[0].split(chr(10))[0]: (int(g[1].sum()), int((g[1] & d["bad"]).sum())) for g in groups})
     for ax, lab in zip((ax_a, ax_b, ax_c, ax_d, ax_e, ax_f, ax_g), "abcdefg"):
         panel_label(ax, lab)

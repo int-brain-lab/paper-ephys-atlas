@@ -1,4 +1,5 @@
-"""Retrain the channel-level model on the automatic split, once per QC level (Figure S1e-g).
+"""Retrain the channel-level model on the automatic split, once per QC level (the QC filter figure,
+panels e-g).
 
 Models: ``none`` (no QC: every training and validation insertion of the split) and ``L1``..``L5``
 (the training and validation insertions that pass that level, ``qc_levels.pqt`` of ibleatools

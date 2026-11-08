@@ -7,13 +7,12 @@ training insertion. For the released split this prints, for the test insertions 
   distance between the units of the two probes, in the brain's own coordinates);
 - the distance from each test unit to the nearest training unit, in the mirrored coordinates the
   models use, for test insertions with and without a sibling (median over units);
-- if the voxel-conditional unit-feature NLL of supp_fig2.py is available, the released model's mean
-  NLL on the test insertions without and with a sibling.
+- if the voxel-conditional unit-feature NLL of unit_model_validation.py is available, the released
+  model's mean NLL on the test insertions without and with a sibling.
 
 Sessions come from the Alyx cache of dataset_numbers.py. Settings at the top; seconds to run.
 """
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -27,7 +26,7 @@ CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_T
 UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # pids, cluster ids, mirrored xyz
 UNIT_TABLE = DATA_DIR / f"ibl_neuropixel_brainwide_01_{VINTAGE}" / "cells_aggregates" / "clusters.table.pqt"
 SESSIONS = DATA_DIR / "alignment" / "insertion_sessions.pqt"  # written by dataset_numbers.py
-SUPP_FIG2 = RESULTS_DIR / "figures" / "supp_figure2_unit_model_validation.npz"  # optional
+UNIT_MODEL_VALIDATION = RESULTS_DIR / "figures" / "unit_model_validation.npz"  # optional
 # -------------------------------------------------------------------------------------------------
 
 
@@ -71,8 +70,8 @@ def main():
             "without_sibling": float(np.median(nearest_um[~with_sibling])),
         },
     }
-    if SUPP_FIG2.exists():
-        z = np.load(SUPP_FIG2, allow_pickle=True)
+    if UNIT_MODEL_VALIDATION.exists():
+        z = np.load(UNIT_MODEL_VALIDATION, allow_pickle=True)
         scored = z["scored_pids"].astype(str)
         sib = np.isin(scored, list(sibling))
         per_unit = z["unit_nll"].mean(axis=2)  # [method, unit]: mean over the scored features

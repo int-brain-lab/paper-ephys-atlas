@@ -1,5 +1,5 @@
-"""Figure 1 panels a and b: where the neurons were recorded, as a 3D render of the brain and as
-three orthogonal projections.
+"""The dataset summary figure, panels a and b: where the neurons were recorded, as a 3D render of
+the brain and as three orthogonal projections.
 
 Positions are Allen CCF micrometres in (AP, DV, ML) order, as ``AllenAtlas.xyz2ccf`` returns them
 (voxel i at i * 25 um), and the brain is ``AllenAtlas.label`` at 25 um. Hemisphere is ignored in
@@ -76,7 +76,7 @@ def neuron_positions_um(xyz_m, brain_atlas, *, jitter_um=JITTER_UM, seed=JITTER_
 def brain_mask(brain_atlas) -> np.ndarray:
     """Voxels inside the brain, indexed [ap, dv, ml] (``label`` is [ap, ml, dv]; 0 is void)."""
     if float(brain_atlas.res_um) != RES_UM:
-        raise ValueError(f"Figure 1's brain needs the {RES_UM:g} um atlas, not {brain_atlas.res_um} um")
+        raise ValueError(f"The dataset summary figure's brain needs the {RES_UM:g} um atlas, not {brain_atlas.res_um} um")
     return np.ascontiguousarray((np.asarray(brain_atlas.label) != 0).transpose(0, 2, 1))
 
 

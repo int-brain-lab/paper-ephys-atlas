@@ -1,4 +1,5 @@
-"""Held-out scores of the interpolation methods, drawn as Figure 2d and Figure S3a draw them.
+"""Held-out scores of the interpolation methods, drawn as panel d of the channel interpolation figure
+and panel a of the interpolation accuracy figure draw them.
 
 Reads ``heldout/bootstrap.csv`` of scripts/interpolation_evaluation: the R2 of every method on the
 test insertions of the release, per feature group, with 95% intervals over 10,000 resamples of the
@@ -14,7 +15,7 @@ GROUPS = ("lf", "ap", "waveform")
 GROUP_TITLES = {"lf": "LFP features (26)", "ap": "AP-band features (4)", "waveform": "Waveform features (13)"}
 MODEL = "Interpolation: molecular + cellular"
 CEILING = "Ceiling (other mice, same place)"
-# The methods of Figure 2d, top to bottom, and their labels.
+# The methods of the channel interpolation figure's panel d, top to bottom, and their labels.
 METHODS = {
     "Region mean baseline": "Cosmos regions",
     "Gaussian KDE 200 µm": "Smoothing, 200 µm",

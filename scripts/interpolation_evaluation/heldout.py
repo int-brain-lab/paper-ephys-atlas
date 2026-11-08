@@ -1,6 +1,7 @@
 """Held-out analyses of the channel-level release on its own split (663 / 97 / 196 insertions).
 
-1. Every Figure 2d method on the 196 test insertions, per channel, as supp_fig1 scores them.
+1. Every method of the channel interpolation figure (panel d) on the 196 test insertions, per
+   channel, as interpolation_ablation.py scores them.
 2. Gaussian spatial smoothing over a range of kernel widths, and the best spatial smoother that
    the validation insertions can choose: one width, one width per feature, or a non-negative
    combination of all widths per feature (multi-scale). The width that is best on the TEST set per
@@ -35,7 +36,7 @@ from common import (
     adaptive_smoothing,
     channel_arrays,
     group_scores,
-    s1,
+    ablation,
     session_of,
     subject_of,
 )
@@ -49,8 +50,9 @@ from iblatlas.atlas import AllenAtlas
 
 # --- user-editable settings ---------------------------------------------------------------------
 SIGMAS_UM = (25, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000)
-EXACT_BELOW_UM = 500  # kernel widths up to this one use the exact smoother of supp_fig1 (3-sigma ball,
-# nearest channel when the ball is empty), so they match Figure 2d; wider ones the grid (common.py)
+EXACT_BELOW_UM = 500  # kernel widths up to this one use the exact smoother of interpolation_ablation (3-sigma ball,
+# nearest channel when the ball is empty), so they match the channel interpolation figure; wider ones
+# the grid (common.py)
 CEILING_RADII_UM = (25, 50, 100, 200)
 PARTNER_CAP = 30
 VARIOGRAM_EDGES_UM = (0, 25, 50, 100, 200, 350, 500)
@@ -60,16 +62,16 @@ OUT = EVAL_DIR / "heldout"
 
 
 def setup():
-    cfg = s1.Config()
-    release, release_dir, release_config, split_manifest, stats = s1._resolve_verified_release(cfg)
-    s1._apply_release_settings(cfg, release_config)
+    cfg = ablation.Config()
+    release, release_dir, release_config, split_manifest, stats = ablation._resolve_verified_release(cfg)
+    ablation._apply_release_settings(cfg, release_config)
     cfg.release_tag = hashlib.sha1(Path(release_dir).joinpath("checksums.json").read_bytes()).hexdigest()[:12]
     cfg.use_positions = bool(release.model.use_positions)
     base = ContextAtlasManager(AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs),
                                regenerate_context=False, output_dir=release.context_dir)
-    bilateral = s1.BilateralAverageContextManager(base)
+    bilateral = ablation.BilateralAverageContextManager(base)
     pid_names, ephys, positions, _ = LoadInsertionData(project=cfg.project, agg=cfg.agg, VINTAGE=cfg.vintage,
-                                                       path_data=cfg.data_dir, exclude_pids=s1.release_excluded_pids())
+                                                       path_data=cfg.data_dir, exclude_pids=ablation.release_excluded_pids())
     pid_names = [str(p) for p in pid_names]
     loaders = build_channels_plus_emptyvoxels_with_neighbors(
         bilateral, ephys, positions, RADIUS_UM=cfg.radius_um, M_MAX=cfg.m_max, pid_names=pid_names,
@@ -89,11 +91,11 @@ def neural_predictions(cfg, release, bilateral, loaders, test_xyz):
         ("Interpolation: cellular only", "merfish_only_bilateral", slice(0, n_cell)),
         ("Interpolation: molecular only", "agea_only_bilateral", slice(n_cell, f_ctx)),
     ):
-        model = s1.train_or_load_ablation_model(
+        model = ablation.train_or_load_ablation_model(
             cfg, name=name, keep_slice=keep, train_loader=train_loader, val_loader=val_loader, f_ctx=f_ctx,
             f_e=f_e, e_mean_t=e_mean_t, e_std_t=e_std_t, ctx_mean=ctx_mean, ctx_std=ctx_std, enabled=False,
         )
-        out[method] = s1.predict_as_released(model, release.wrapper, bilateral, test_xyz, e_mean, e_std,
+        out[method] = ablation.predict_as_released(model, release.wrapper, bilateral, test_xyz, e_mean, e_std,
                                              ctx_mean.cpu().numpy(), ctx_std.cpu().numpy(), cfg.device)
     return out
 
@@ -110,7 +112,7 @@ def smoothing(train_xyz, train_y, query_xyz, tag):
             out[sigma] = np.load(path)
             continue
         t = time.time()
-        out[sigma] = (s1.GaussianKDEPredictor(train_xyz, train_y, sigma).predict(query_xyz) if exact
+        out[sigma] = (ablation.GaussianKDEPredictor(train_xyz, train_y, sigma).predict(query_xyz) if exact
                       else grid.predict(query_xyz, sigma)).astype(np.float32)
         np.save(path, out[sigma])
         print(f"  sigma {sigma} um ({'exact' if exact else 'grid'}): {time.time() - t:.0f} s", flush=True)
@@ -120,8 +122,8 @@ def smoothing(train_xyz, train_y, query_xyz, tag):
 def best_smoothers(val_y, val_kde, test_y, test_kde):
     """Test predictions of the smoothers the validation set chooses, and the test oracle."""
     sigmas = list(val_kde)
-    val_r2 = np.stack([s1.r2_per_feature(val_y, val_kde[s]) for s in sigmas])  # [S, F]
-    test_r2 = np.stack([s1.r2_per_feature(test_y, test_kde[s]) for s in sigmas])
+    val_r2 = np.stack([ablation.r2_per_feature(val_y, val_kde[s]) for s in sigmas])  # [S, F]
+    test_r2 = np.stack([ablation.r2_per_feature(test_y, test_kde[s]) for s in sigmas])
     one = sigmas[int(np.argmax(val_r2.mean(1)))]
     per_feature = np.array([sigmas[i] for i in np.argmax(val_r2, axis=0)])
     oracle = np.array([sigmas[i] for i in np.argmax(test_r2, axis=0)])
@@ -168,9 +170,9 @@ def ceiling(test_xyz, test_y, test_subj, train_xyz, train_y, train_subj, preds):
         var = np.nanvar(y, axis=0)
         r2_ceiling = 1 - np.nanmean(half[has], axis=0) / var
         scored = {"Ceiling (other mice, same place)": r2_ceiling,
-                  "Lookup: mean of the training partners": s1.r2_per_feature(y, look[has])}
+                  "Lookup: mean of the training partners": ablation.r2_per_feature(y, look[has])}
         for m, p in preds.items():
-            scored[m] = s1.r2_per_feature(y, p[has])
+            scored[m] = ablation.r2_per_feature(y, p[has])
         for m, r2 in scored.items():
             rows.append({"radius_um": radius, "method": m, "channels": int(has.sum()),
                          **group_scores(r2)})
@@ -235,8 +237,8 @@ def main():
     else:
         preds = {}
         brain_atlas = AllenAtlas()
-        preds["Region mean baseline"] = s1.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
-        preds["Ridge regression"] = s1.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
+        preds["Region mean baseline"] = ablation.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
+        preds["Ridge regression"] = ablation.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
         print("[neural]", flush=True)
         preds.update(neural_predictions(cfg, release, bilateral, loaders, test_xyz))
     print("[smoothing] test", flush=True)
@@ -256,11 +258,11 @@ def main():
     pd.DataFrame(weights).T.to_csv(OUT / "smoothing_stack_weights.csv")
     np.savez(OUT / "predictions.npz", **{k: v.astype(np.float32) for k, v in preds.items()})
 
-    scores = pd.DataFrame([{"method": m, **group_scores(s1.r2_per_feature(test_y, p))} for m, p in preds.items()])
+    scores = pd.DataFrame([{"method": m, **group_scores(ablation.r2_per_feature(test_y, p))} for m, p in preds.items()])
     scores.to_csv(OUT / "scores.csv", index=False)
     print(scores.round(4).to_string(index=False), flush=True)
-    val_scores = pd.DataFrame([{"sigma_um": s, **group_scores(s1.r2_per_feature(val_y, p))} for s, p in val_kde.items()])
-    test_scores = pd.DataFrame([{"sigma_um": s, **group_scores(s1.r2_per_feature(test_y, p))} for s, p in test_kde.items()])
+    val_scores = pd.DataFrame([{"sigma_um": s, **group_scores(ablation.r2_per_feature(val_y, p))} for s, p in val_kde.items()])
+    test_scores = pd.DataFrame([{"sigma_um": s, **group_scores(ablation.r2_per_feature(test_y, p))} for s, p in test_kde.items()])
     smoothing_table = val_scores.merge(test_scores, on="sigma_um", suffixes=("_val", "_test"))
     smoothing_table.to_csv(OUT / "smoothing.csv", index=False)
     print(smoothing_table.round(4).to_string(index=False), flush=True)

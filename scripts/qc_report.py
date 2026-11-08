@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "figures"))
 from _release import VINTAGE  # noqa: E402  (first: it sets the Cosmos colors of the atlas)
-from supp_fig_qc import LEVEL_LIMITS, PLANTED_TABLE, QC_TABLE, planted_rates  # noqa: E402
+from qc_filter import LEVEL_LIMITS, PLANTED_TABLE, QC_TABLE, planted_rates  # noqa: E402
 
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
 OUT = QC_DIR / "summary"

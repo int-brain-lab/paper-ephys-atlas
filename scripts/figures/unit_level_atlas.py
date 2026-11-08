@@ -1,12 +1,11 @@
-"""Figure 4: the unit-level atlas.
+"""The unit-level atlas figure.
 
 (a, b) Waveform features of the recorded units across the brain and in two regions; (c) the
 unit-level model: modality encoders, latent, hierarchical GMM of types and sub-types with
 context-conditioned weights, and the members readout; (d) observed and predicted feature
 distributions in five brain divisions, predicted at the positions of the held-out units.
 
-The script is ``figure3.py`` for historical reasons; the paper calls the figure Figure 4.
-Usage: python scripts/figures/figure3.py
+Usage: python scripts/figures/unit_level_atlas.py
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from matplotlib.patches import Ellipse, FancyBboxPatch, Rectangle
+from matplotlib.patches import Ellipse, FancyBboxPatch
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 from skimage.measure import marching_cubes
@@ -44,7 +43,7 @@ class FigureConfig:
     prepared_data_dir: Path = DEFAULT_PREPARED_DATA_DIR
     cache_dir: Path = DEFAULT_CACHE_DIR
     recompute_cache: bool = False
-    save_path: Path = figures_dir / "figure3_unit_level_atlas.pdf"
+    save_path: Path = figures_dir / "unit_level_atlas.pdf"
     dpi: int = 600
     seed: int = 0
 
@@ -837,7 +836,7 @@ def _panel_d_distributions(bundle, fig_cfg):
     requested_features = [
         ("peak_to_trough_ratio_log", "Peak/trough ratio (log)", 1.0, 0.0),
         ("spike_width_secs", "Spike width (ms)", 1e3, sample_s),
-        # Model-space waveforms are max-abs normalised: amplitude per ms, as in Supp. Fig. 2.
+        # Model-space waveforms are max-abs normalised: amplitude per ms, as in the unit-model validation figure.
         ("repolarisation_slope", "Repolarization slope (norm. amp./ms)", 1e-3, 0.0),
     ]
     selected = [
@@ -861,7 +860,7 @@ def _panel_d_distributions(bundle, fig_cfg):
         "_feature_scales": [scale for _, _, scale, _ in requested_features],
         "_feature_quanta": [quantum for _, _, _, quantum in requested_features],
     }
-    print("[Figure 3 panel d] held-out units by requested Cosmos region:")
+    print("[unit_level_atlas panel d] held-out units by requested Cosmos region:")
 
     cosmos_test = np.abs(np.asarray(data.cosmos_ids[test], dtype=np.int64))
 
@@ -946,11 +945,11 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
 
     cache_path = (
         cache_dir
-        / f"figure3_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.revision}_{_model_tag(bundle)}.npz"
+        / f"unit_level_atlas_panel_d_v{PANEL_D_CACHE_VERSION}_{fig_cfg.revision}_{_model_tag(bundle)}.npz"
     )
 
     if cache_path.exists() and not bool(fig_cfg.recompute_cache):
-        print(f"[Figure 3] loading cached panel-d data: {cache_path}")
+        print(f"[unit_level_atlas] loading cached panel-d data: {cache_path}")
         payload = np.load(cache_path, allow_pickle=False)
 
         cache_version = int(
@@ -1007,11 +1006,11 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
             return out
 
         print(
-            "[Figure 3] panel-d cache is stale/empty/incompatible; "
+            "[unit_level_atlas] panel-d cache is stale/empty/incompatible; "
             "recomputing it."
         )
 
-    print("[Figure 3] computing panel-d distributions")
+    print("[unit_level_atlas] computing panel-d distributions")
     out = _panel_d_distributions(bundle, fig_cfg)
 
     save_payload = {
@@ -1055,7 +1054,7 @@ def _cached_panel_d_distributions(bundle, fig_cfg):
             )
 
     np.savez_compressed(cache_path, **save_payload)
-    print(f"[Figure 3] saved panel-d cache: {cache_path}")
+    print(f"[unit_level_atlas] saved panel-d cache: {cache_path}")
 
     return out
 
@@ -1215,7 +1214,7 @@ def draw_panel_d(fig, spec, bundle, fig_cfg):
 
 
 
-def make_figure3(fig_cfg=FigureConfig()):
+def make_figure(fig_cfg=FigureConfig()):
     figure_style()
     bundle = unit_release(
         fig_cfg.repo_id,
@@ -1259,4 +1258,4 @@ def make_figure3(fig_cfg=FigureConfig()):
 
 
 if __name__ == "__main__":
-    make_figure3()
+    make_figure()

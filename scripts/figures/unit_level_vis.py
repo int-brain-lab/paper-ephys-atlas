@@ -1,4 +1,4 @@
-"""Shared helpers of the unit-level figures (Figure 4, Supplementary Figure 2).
+"""Shared helpers of the unit-level figures (the unit-level atlas and unit-model validation figures).
 
 A *method* is a dict naming how it predicts the waveform features of units at a position:
 

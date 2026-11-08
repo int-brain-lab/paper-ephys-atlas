@@ -1,3 +1,14 @@
+"""The auto-alignment figure: histology-based alignment of a probe's channels along its histology trace.
+
+a. One held-out insertion: its histology trace, the RMS LF the channel-level model predicts along the
+   trace and the recorded RMS LF, which the alignment shifts along the prediction.
+b. Its alignment: the cost matrix and warping path; along the trace the true and predicted Cosmos
+   regions, the channels' confidence, and the recorded and predicted RMS LF and RMS AP.
+c. Every held-out insertion: the Cosmos accuracy of the high- and low-confidence channels, and the
+   channel distance.
+
+misaligned_probe_correction.py and dtw_cost_matrix.py reuse the helpers of this script.
+"""
 from pathlib import Path
 
 import numpy as np
@@ -28,9 +39,9 @@ from _release import (
 
 from _panel_labels import panel_label, place_panel_labels
 
-# Figure 6 is drawn from the held-out alignments of the ibleatools runner
-# (scripts/run_alignment_heldout.py, method "histology"), the same results as Figures 7, S6 and S7,
-# so that every alignment number of the paper comes from one implementation and one metric.
+# Drawn from the held-out alignments of the ibleatools runner (scripts/run_alignment_heldout.py,
+# method "histology"), the same results as the ephys-only localization, unit alignment and alignment
+# QC figures, so that every alignment number of the paper comes from one implementation and one metric.
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
 # Example of panels a-b: None picks it with choose_example (a held-out insertion that passes the QC,
 # with Cosmos accuracy and channel distance near the held-out medians, and among those the one
@@ -247,14 +258,12 @@ def plot_auto_alignment_figure(
     acc_suspicious=None,
 ):
     """
-    Main Figure 5.
+    The auto-alignment figure.
 
     Panel a is a compact overview cartoon:
       histological trace -> predicted RMS LF -> recorded RMS LF
     with vertical arrows indicating that the recorded trace is shifted to
     find the optimal alignment.
-
-    The former panels d/e are retained and relabeled b/c.
     """
     figure_style()
 
@@ -742,7 +751,7 @@ def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) ->
             rs.append(np.corrcoef(a[g], b[g])[0, 1])
         if np.mean(rs) > best_r:
             best, best_r = pid, float(np.mean(rs))
-    print(f"[Figure 6] example {best}: mean correlation of RMS LF and AP {best_r:.2f} "
+    print(f"[auto_alignment] example {best}: mean correlation of RMS LF and AP {best_r:.2f} "
           f"({len(near)} candidates near the medians)")
     return best
 
@@ -753,7 +762,7 @@ def main():
     pid = TARGET_PID or choose_example(metrics, ALIGNMENT_DIR, set(release_excluded_pids()))
     row = metrics[metrics["pid"].astype(str).eq(pid)].iloc[0]
     print(
-        f"[Figure 6] {len(metrics)} held-out insertions: median Cosmos {metrics.cosmos_acc.median():.3f}, "
+        f"[auto_alignment] {len(metrics)} held-out insertions: median Cosmos {metrics.cosmos_acc.median():.3f}, "
         f"median Beryl {metrics.beryl_acc.median():.3f}, median channel distance "
         f"{metrics[DISTANCE].median():.0f} um; example {pid}: Cosmos {row.cosmos_acc:.3f}, "
         f"Beryl {row.beryl_acc:.3f}, {row[DISTANCE]:.0f} um"
@@ -764,7 +773,7 @@ def main():
         model=ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG),
         feature_list=[str(f) for f in FEATURE_LIST],
         brain_atlas=AllenAtlas(),
-        save_path=FIGURES_DIR / "figure5_auto_alignment.pdf",
+        save_path=FIGURES_DIR / "auto_alignment.pdf",
         cosmos_accuracy=metrics["cosmos_acc"].to_numpy(),
         alignment_distance_um=metrics[DISTANCE].to_numpy(),
         acc_good=metrics["cosmos_acc_high_conf"].dropna().to_numpy(),

@@ -1,4 +1,5 @@
-"""Figure S3: how good the channel-level interpolation is, related to Figure 2.
+"""The interpolation accuracy figure: how good the channel-level interpolation is, related to the
+channel interpolation figure.
 
 (a) Replicability ceiling: every method and the ceiling on the test channels with a training
     recording of another mouse within 50 µm, per feature group.
@@ -12,7 +13,7 @@
     minus each method.
 
 Reads the outputs of scripts/interpolation_evaluation (``_release.interpolation_evaluation_dir``);
-writes FIGURES_DIR/supp_fig_interpolation_evaluation.{pdf,png}.
+writes FIGURES_DIR/interpolation_accuracy.{pdf,png}.
 """
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,10 +26,10 @@ import _interpolation_scores as interpolation_scores
 from _panel_labels import panel_label, place_panel_labels
 from _release import figures_dir as FIGURES_DIR
 from _release import interpolation_evaluation_dir as EVAL_DIR
-from figure2 import GROUP_COLORS
+from channel_interpolation import GROUP_COLORS
 
 # --- user-editable settings ---------------------------------------------------------------------
-SAVE_PATH = FIGURES_DIR / "supp_fig_interpolation_evaluation.pdf"
+SAVE_PATH = FIGURES_DIR / "interpolation_accuracy.pdf"
 FIG_HEIGHT_IN = 9.6
 # -------------------------------------------------------------------------------------------------
 

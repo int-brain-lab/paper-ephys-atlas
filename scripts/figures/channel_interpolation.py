@@ -1,4 +1,4 @@
-# Figure 2: Ephys Atlas interpolation summary
+# The channel interpolation figure: Ephys Atlas interpolation summary
 # Loads the vintage-tagged channel model from the Hugging Face Hub.
 #
 # Key changes:
@@ -10,7 +10,7 @@
 #         purple = LF features
 #         blue   = spike-related features
 #
-# The rest of the Figure 2 layout is intentionally kept close to the
+# The rest of the layout is intentionally kept close to the
 # previous implementation.
 
 from __future__ import annotations
@@ -106,8 +106,8 @@ def load_channel_release(
     release = channel_release(hf_repo_id, CHANNEL_MODEL_TAG, device=device)
     check_features(release.features, FEATURE_LIST)
 
-    print(f"[Figure 2] loaded release vintage={vintage}")
-    print(f"[Figure 2] release directory: {release.dir}")
+    print(f"[channel_interpolation] loaded release vintage={vintage}")
+    print(f"[channel_interpolation] release directory: {release.dir}")
 
     return {
         "release_dir": release.dir,
@@ -695,7 +695,7 @@ def plot_ephys_atlas_interpolation_summary(
     d_axes = [fig.add_subplot(gs_d[0, i]) for i in range(3)]
     scores = _plot_panel_d(d_axes)
     panel_label(d_axes, "d")
-    print("[Figure 2 panel d] held-out R² [95% interval] by method:")
+    print("[channel_interpolation panel d] held-out R² [95% interval] by method:")
     for method, rows in scores.groupby("method", sort=False):
         print("  " + method + ": " + ", ".join(
             f"{r.group} {r.r2:.3f} [{r.lo:.3f}, {r.hi:.3f}]" for r in rows.itertuples()))
@@ -1427,7 +1427,7 @@ def make_ephys_atlas_predict_fn(
 ):
     """
     Predict from anatomical context only (no neighboring observations), matching
-    the previous Figure 2 dense-map visualization behavior.
+    the dense-map visualization of the previous version of this figure.
     """
     model.eval()
 
@@ -1645,7 +1645,7 @@ class RunConfig:
 
     coord_um: int = -1200
 
-    save_path: Path = FIGURES_DIR / "figure2_ephys_atlas_interpolation.pdf"
+    save_path: Path = FIGURES_DIR / "channel_interpolation.pdf"
 
 
 def main():
@@ -1824,7 +1824,7 @@ def main():
     ) = loaders
 
     print(
-        "[Figure 2] evaluation split:",
+        "[channel_interpolation] evaluation split:",
         f"train={len(split_info['p_tr_names'])},",
         f"val={len(split_info['p_va_names'])},",
         f"test={len(split_info['p_te_names'])}",
@@ -1853,7 +1853,7 @@ def main():
     )
 
     print(
-        "[Figure 2] released model mean test R²:",
+        "[channel_interpolation] released model mean test R²:",
         float(
             np.nanmean(
                 r2_np

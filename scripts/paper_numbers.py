@@ -123,9 +123,9 @@ def main():
             if k in d:
                 put("dataset", k, d[k], DATASET_NUMBERS, "{}")
 
-    # ----- QC (Figure S1) -----
+    # ----- QC (the QC filter figure) -----
     sys.path.insert(0, str(Path(__file__).resolve().parent / "figures"))
-    from supp_fig_qc import failed_groups
+    from qc_filter import failed_groups
 
     q = pd.read_parquet(QC_DIR / "qc_levels.pqt")
     for L in ("L1", "L2", "L3", "L4", "L5"):
@@ -140,8 +140,8 @@ def main():
     put("qc", f"{QC_LEVEL} bad for the LF band only", int((q[f"{QC_LEVEL}_bad"] & ~unit_excluded).sum()),
         QC_DIR / "qc_levels.pqt", "{:,}")
 
-    # ----- planted problems (Figure S1d) -----
-    from supp_fig_qc import PLANTED_TABLE, planted_rates
+    # ----- planted problems (the QC filter figure, panel d) -----
+    from qc_filter import PLANTED_TABLE, planted_rates
 
     planted = pd.read_parquet(PLANTED_TABLE)
     for L in ("L1", "L2", "L3", "L4", "L5"):
@@ -167,7 +167,8 @@ def main():
         put("post hoc", f"no-QC model, {L}: alignment distance of held-out insertions pass / bad",
             f"{med(al[~bad]):.0f} / {med(al[bad]):.0f}", RETRAIN / "alignment_metrics.csv", "{}")
 
-    # ----- channel-level model (Figure 2d, Table S2: supp_fig1.py) -----
+    # ----- channel-level model (the channel interpolation figure, panel d, Table S2:
+    # interpolation_ablation.py) -----
     scores = FIGURES / "interpolation_model_ablation_scores.csv"
     if current(scores):
         from ephysatlas.spatial_encoder.utils import FEATURE_GROUPS
@@ -179,7 +180,8 @@ def main():
             put("R2", f"{method}: all", float(g["r2"].mean()), scores)
             for grp, gg in g.groupby("group"):
                 put("R2", f"{method}: {grp}", float(gg["r2"].mean()), scores)
-    # ----- interpolation accuracy (Figure 2d, Figure S3, Table S2: scripts/interpolation_evaluation) -----
+    # ----- interpolation accuracy (the channel interpolation figure, panel d, the interpolation accuracy figure,
+    # Table S2: scripts/interpolation_evaluation) -----
     boot = EVAL / "heldout" / "bootstrap.csv"
     if current(boot):
         b = pd.read_csv(boot)
@@ -227,7 +229,8 @@ def main():
             put("five folds", f"model minus {method}: range over folds", f"{g['model_minus_all'].min():+.3f} to "
                 f"{g['model_minus_all'].max():+.3f}", folds, "{}")
 
-    # ----- histology-based alignment and ephys-only localization (Figures 6, 7) -----
+    # ----- histology-based alignment and ephys-only localization (the auto-alignment and ephys-only
+    # localization figures) -----
     if current(HELDOUT):
         h, e = scored(HELDOUT, "histology"), scored(HELDOUT, "ephys_only")
         for method, g in (("histology", h), ("ephys_only", e)):
@@ -243,10 +246,10 @@ def main():
         win = (e[DISTANCE] < plan.loc[e.index, f"planned_{DISTANCE}"]).mean()
         put("alignment", "ephys_only closer than the plan: fraction of insertions", float(win), HELDOUT, "{:.2f}")
 
-    # ----- unit-level evidence (Figure S6) -----
+    # ----- unit-level evidence (the unit alignment figure) -----
     if current(HELDOUT_UNIT):
         m = pd.read_csv(HELDOUT_UNIT)
-        # An insertion without units keeps its channel-only alignment (as in supp_fig6.py).
+        # An insertion without units keeps its channel-only alignment (as in unit_alignment.py).
         no_units = m.loc[m["method"].eq("histology_unit") & m["error"].fillna("").str.contains("no unit evidence"), "pid"]
         put("unit evidence", "insertions without units (channel-only alignment kept)", len(no_units), HELDOUT_UNIT, "{}")
         h = m[m["method"].eq("histology") & m["error"].isna()].set_index("pid")
@@ -260,7 +263,7 @@ def main():
                 f"{fmt_of(c).format(med(b[ok]))} / {fmt_of(c).format(med(a[ok]))}", HELDOUT_UNIT, "{}")
             put_difference("unit evidence", f"channel + unit - channel only, {c}", a[ok], b[ok], HELDOUT_UNIT, c)
 
-    # ----- every insertion by QC status (Figure S7) -----
+    # ----- every insertion by QC status (the alignment QC figure) -----
     if current(DATASET):
         m = scored(DATASET, "histology")
         bad = q[f"{QC_LEVEL}_bad"].reindex(m.index).fillna(False).astype(bool)
@@ -277,7 +280,7 @@ def main():
                 DATASET, "{}")
             put_difference("dataset-wide", f"test insertions, QC bad - QC pass, {c}", m.loc[test & bad, c],
                            m.loc[test & ~bad, c], DATASET, c, paired=False)
-        from supp_fig_alignment_qc import load_table, relocation_groups
+        from alignment_qc import load_table, relocation_groups
 
         dtab = load_table()
         _, masks = relocation_groups(dtab)

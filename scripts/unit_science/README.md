@@ -1,6 +1,6 @@
-# Putative cell types of the unit-level model (paper Figure 5)
+# Putative cell types of the unit-level model (the putative cell types figure)
 
-Figure 5 relates the 30 putative cell types (the types of the hierarchical mixture) of the released
+The putative cell types figure relates the 30 putative cell types (the types of the hierarchical mixture) of the released
 unit-level model to the transcriptomic classes of the cellular atlas (MERFISH) and to the ground-truth
 cerebellar neurons of the C4 database (Beau et al., 2025). The unit model is the release
 `UNIT_MODEL` at `UNIT_MODEL_REVISION` of `scripts/figures/_release.py` (its local release directory

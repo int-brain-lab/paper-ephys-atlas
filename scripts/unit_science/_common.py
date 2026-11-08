@@ -1,4 +1,5 @@
-"""Shared loaders for the putative cell-type analyses of the unit-level model (paper Figure 5).
+"""Shared loaders for the putative cell-type analyses of the unit-level model (the putative cell
+types figure).
 
 Run the scripts in the order of README.md. Intermediate arrays go to
 ``RESULTS_DIR/unit_science/data`` and figures to ``RESULTS_DIR/unit_science/figs``; the unit model is

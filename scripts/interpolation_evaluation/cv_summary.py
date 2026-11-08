@@ -1,9 +1,10 @@
-"""Smoothing baselines of the five folds with the smoother of Figure 2d, and the fold summary.
+"""Smoothing baselines of the five folds with the smoother of the channel interpolation figure, and
+the fold summary.
 
 cv_folds.py trains the networks and scores the region and ridge baselines; its own smoothing used an
-earlier grid smoother that differs from Figure 2d's. Here every fold's channels are rebuilt from the
+earlier grid smoother that differs from that one. Here every fold's channels are rebuilt from the
 features exactly as the loaders build them (checked against the saved test values), smoothed at
-each width with common.GridSmoother (which matches Figure 2d's smoother), and the width is chosen
+each width with common.GridSmoother (which matches that smoother), and the width is chosen
 on the fold's validation insertions.
 
 Outputs (cv/): fold<k>_smoothing.npz, scores_final.csv (fold, method, feature, r2; fold "pooled" =
@@ -15,7 +16,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from common import FEATURE_LIST, GROUP_INDEX, GROUPS, EVAL_DIR, GridSmoother, adaptive_smoothing, s1
+from common import FEATURE_LIST, GROUP_INDEX, GROUPS, EVAL_DIR, GridSmoother, adaptive_smoothing, ablation
 from ephysatlas.spatial_encoder.utils import LoadInsertionData, mirror_xyz_to_left
 
 # --- user-editable settings ---------------------------------------------------------------------
@@ -45,9 +46,9 @@ def fold_arrays(pid_names, ephys, positions, manifest):
 
 
 def main():
-    cfg = s1.Config()
+    cfg = ablation.Config()
     pid_names, ephys, positions, _ = LoadInsertionData(project=cfg.project, agg=cfg.agg, VINTAGE=cfg.vintage,
-                                                       path_data=cfg.data_dir, exclude_pids=s1.release_excluded_pids())
+                                                       path_data=cfg.data_dir, exclude_pids=ablation.release_excluded_pids())
     pid_names = [str(p) for p in pid_names]
     rows, pooled = [], {}
     for k in range(N_FOLDS):
@@ -72,7 +73,7 @@ def main():
                 sm[f"val::{sigma}"] = grid.predict(a["validation"][0], sigma)
             sm["val_y"] = a["validation"][1]
             np.savez(smooth_npz, **sm)
-        val_r2 = {s_: np.mean(s1.r2_per_feature(sm["val_y"], sm[f"val::{s_}"])) for s_ in SIGMAS_UM}
+        val_r2 = {s_: np.mean(ablation.r2_per_feature(sm["val_y"], sm[f"val::{s_}"])) for s_ in SIGMAS_UM}
         best = max(val_r2, key=val_r2.get)
         preds = {key[6:]: v for key, v in saved.items() if key.startswith("pred::") and not key.startswith("pred::Gaussian KDE")}
         preds["Smoothing 200 µm"] = sm["test::200"]
@@ -83,16 +84,16 @@ def main():
             test_xyz, {s_: sm[f"test::{s_}"] for s_ in SIGMAS_UM})
         preds["Smoothing, adaptive width"] = adaptive
         print(f"[fold {k}] {len(np.unique(saved['pid']))} test insertions; width chosen on validation: {best} µm; adaptive m {m_best}; "
-              + ", ".join(f"{m} {np.mean(s1.r2_per_feature(saved['y'], p)):.3f}" for m, p in preds.items()), flush=True)
+              + ", ".join(f"{m} {np.mean(ablation.r2_per_feature(saved['y'], p)):.3f}" for m, p in preds.items()), flush=True)
         for m, p in preds.items():
-            r2 = s1.r2_per_feature(saved["y"], p)
+            r2 = ablation.r2_per_feature(saved["y"], p)
             rows += [{"fold": k, "method": m, "feature": f, "r2": float(v), "sigma_um": best} for f, v in zip(FEATURE_LIST, r2)]
             pooled.setdefault(m, []).append(p)
         pooled.setdefault("__y__", []).append(saved["y"])
     complete = [m for m, v in pooled.items() if m != "__y__" and len(v) == len(pooled["__y__"])]
     y = np.concatenate(pooled["__y__"])
     for m in complete:
-        r2 = s1.r2_per_feature(y, np.concatenate(pooled[m]))
+        r2 = ablation.r2_per_feature(y, np.concatenate(pooled[m]))
         rows += [{"fold": "pooled", "method": m, "feature": f, "r2": float(v)} for f, v in zip(FEATURE_LIST, r2)]
     scores = pd.DataFrame(rows)
     scores.to_csv(CV / "scores_final.csv", index=False)

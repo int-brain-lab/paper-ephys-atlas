@@ -37,7 +37,7 @@ Design note: two departures from ``publish_model_to_hf.py``. That script package
 output* directory (it already has a manifest + live feature data); this one re-wraps an
 *existing release*, so it synthesizes the metadata dict and copies weights out of the combined repo.
 The neighbour bank a channel ``predict`` needs is not in the release and needs the ``agg_full``
-feature table to rebuild -- see ``--features``; ``figure2`` does not need it.
+feature table to rebuild -- see ``--features``; ``channel_interpolation`` does not need it.
 """
 
 # %%
@@ -193,8 +193,8 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
 
     Copies the weights, confidence model and context volumes to the directory root (where the
     wrappers expect bare filenames), reconstructs the metadata dict from the release config, and
-    finalizes. The neighbour bank is *not* built here (it needs feature data); ``figure2`` does
-    not require it, and ``predict``-based figures build it separately.
+    finalizes. The neighbour bank is *not* built here (it needs feature data);
+    ``channel_interpolation`` does not require it, and ``predict``-based figures build it separately.
 
     Returns:
         Path: The staged directory.

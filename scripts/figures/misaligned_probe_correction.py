@@ -1,3 +1,15 @@
+"""The misaligned-probe correction figure: the histology-based auto-alignment of one insertion whose
+human alignment is wrong.
+
+a. The registered red-channel histology along the insertion's histology trace.
+b. The histology trace (the IBL histology track through the insertion's picks).
+c. The channels of the human alignment and of the planned trajectory.
+d. The channels as the auto-alignment places them.
+e. Recorded and predicted features along the whole trace, three per feature group.
+
+The alignment is ibleatools' (``ephysatlas.alignment.align_histology``, as in the auto-alignment
+figure and the alignment GUI), on the channel-level release of ``_release.py``.
+"""
 from pathlib import Path
 from typing import Optional
 
@@ -29,7 +41,7 @@ from _release import (
     reconstructed_track,
 )
 from _panel_labels import panel_label, place_panel_labels
-from figure5 import (
+from auto_alignment import (
     debug_from_result,
     nearest_fill_internal_nans_2d,
     plot_scalar_stripe,
@@ -38,11 +50,8 @@ from figure5 import (
 
 TARGET_PID = "5a4740a3-8e93-495d-b6cf-83dccba01d7a"
 
-# =============================================================================
-# Supplementary Figure 5: misaligned-probe correction example
-# =============================================================================
-
-SUPP5_FEATURE_GROUPS = {
+# Panel e: three features of each group.
+PANEL_E_FEATURE_GROUPS = {
     "LFP": [
         "rms_lf",
         "psd_alpha",
@@ -60,7 +69,7 @@ SUPP5_FEATURE_GROUPS = {
     ],
 }
 
-SUPP5_DISPLAY_NAMES = {
+PANEL_E_DISPLAY_NAMES = {
     "rms_lf": "RMS LF",
     "psd_alpha": "PSD alpha",
     "psd_gamma": "PSD gamma",
@@ -124,7 +133,7 @@ def registered_red_histology(*, pid: str, trace: np.ndarray, one: ONE, brain_atl
     subject = str(session["subject"])
     laboratory = _resolve_lab_name(session)
     print(
-        f"[supp fig 5] histology: subject={subject}, lab={laboratory}, "
+        f"[misaligned_probe_correction] histology: subject={subject}, lab={laboratory}, "
         f"probe={insertion.get('name', '')}; trace of {len(trace)} samples"
     )
 
@@ -172,7 +181,7 @@ def _draw_empty_coronal_slice(
     coord_um: int,
 ):
     """
-    Draw an empty Allen coronal slice exactly as in the Figure 6 reference:
+    Draw an empty Allen coronal slice exactly as in the auto-alignment figure:
     plot_points_on_slice is called with an empty point array and Greys cmap.
     Trajectory xyz coordinates are then drawn on top with ordinary matplotlib
     scatter calls.
@@ -377,7 +386,7 @@ def _plot_feature_pair(
     return ax_rec, ax_pred
 
 
-def plot_supp_figure_5(
+def plot_misaligned_probe_correction(
     *,
     red_histology,
     debug,
@@ -389,10 +398,10 @@ def plot_supp_figure_5(
     dpi: int = 600,
 ):
     """
-    Supplementary Figure 5: example correction of a misaligned probe.
+    The misaligned-probe correction figure: example correction of a misaligned probe.
 
       a. Registered red-channel histology image (grayscale; 2:1 display ratio).
-      b. Manually inferred histological trace as xyz scatter on CCF.
+      b. The histology trace (IBL histology track through the picks) as xyz scatter on CCF.
       c. Human-inferred channel trajectory and planned trajectory as xyz scatters.
       d. Ephys-Atlas model-inferred trajectory as xyz scatter.
       e. Recorded vs atlas-predicted electrophysiological signatures along
@@ -431,7 +440,7 @@ def plot_supp_figure_5(
     # Validate the nine requested features against the released feature order.
     selected = [
         feat
-        for group in SUPP5_FEATURE_GROUPS.values()
+        for group in PANEL_E_FEATURE_GROUPS.values()
         for feat in group
     ]
     feature_list = list(map(str, feature_list))
@@ -444,8 +453,8 @@ def plot_supp_figure_5(
 
     feature_to_idx = {name: i for i, name in enumerate(feature_list)}
 
-    print("[supp fig 5] panel-e feature indices:")
-    for group_name, feats in SUPP5_FEATURE_GROUPS.items():
+    print("[misaligned_probe_correction] panel-e feature indices:")
+    for group_name, feats in PANEL_E_FEATURE_GROUPS.items():
         print(f"  {group_name}:")
         for feat in feats:
             print(f"    {feature_to_idx[feat]:02d} -> {feat}")
@@ -594,14 +603,14 @@ def plot_supp_figure_5(
             gs_e[0, col],
             recorded_on_trace=rec,
             predicted_on_trace=pred,
-            title=SUPP5_DISPLAY_NAMES.get(feat, feat),
+            title=PANEL_E_DISPLAY_NAMES.get(feat, feat),
         )
         col_axes.append(ax_rec)
         if first_e_ax is None:
             first_e_ax = ax_rec
 
     # Group labels above groups of three pairs.
-    for group_i, (group_name, feats) in enumerate(SUPP5_FEATURE_GROUPS.items()):
+    for group_i, (group_name, feats) in enumerate(PANEL_E_FEATURE_GROUPS.items()):
         first_col = group_i * 3
         last_col = first_col + 2
 
@@ -633,7 +642,7 @@ def plot_supp_figure_5(
         bbox_inches="tight",
         pad_inches=0.02,
     )
-    print(f"[supp fig 5] saved {save_path.resolve()}")
+    print(f"[misaligned_probe_correction] saved {save_path.resolve()}")
     return fig
 
 
@@ -655,7 +664,7 @@ def main():
     trace = reconstructed_track(TARGET_PID, brain_atlas)
     result = align_histology(model, probe["features"], trace, pid=TARGET_PID)
 
-    plot_supp_figure_5(
+    plot_misaligned_probe_correction(
         red_histology=registered_red_histology(
             pid=TARGET_PID,
             trace=trace,
@@ -667,7 +676,7 @@ def main():
         model=model,
         feature_list=model.features,
         brain_atlas=brain_atlas,
-        save_path=FIGURES_DIR / "supp_fig5_misaligned_probe_correction.pdf",
+        save_path=FIGURES_DIR / "misaligned_probe_correction.pdf",
     )
     print("all done")
 

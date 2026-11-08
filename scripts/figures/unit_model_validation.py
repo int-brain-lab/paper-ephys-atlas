@@ -1,4 +1,4 @@
-"""Supplementary Figure 3 (this script's name is historical): validation of the unit-level model.
+"""The unit-model validation figure: validation of the unit-level model.
 
 (a) Held-out reconstructions of the autoencoders; (b) expected waveform features in a sagittal
 slice, observed and predicted by each method; (c) held-out voxel-conditional NLL of the waveform
@@ -7,7 +7,7 @@ region and a spatial KDE (latent baselines, decoded by the autoencoder), and the
 the hierarchical mixture with its sub-type weights at the position and the members readout.
 A location-agnostic reference (TRAIN units drawn at random) is scored but not plotted.
 
-Usage: python scripts/figures/supp_fig2.py
+Usage: python scripts/figures/unit_model_validation.py
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class FigureConfig:
     revision: str = UNIT_MODEL_REVISION
     # One prepared-data directory per release, as in _release.unit_release.
     prepared_data_dir: Path = data_dir / "unit_level_model_data" / f"prepared_data_{UNIT_MODEL_REVISION}"
-    save_path: Path = figures_dir / "supp_figure2_unit_model_validation.pdf"
+    save_path: Path = figures_dir / "unit_model_validation.pdf"
     dpi: int = 600
     seed: int = 0
     reconstruction_examples_per_modality: int = 2
@@ -121,7 +121,7 @@ def panel_feature_indices(data) -> np.ndarray:
     missing = [f.feature for f in PANEL_FEATURES if f.feature not in names]
     if missing:
         raise KeyError(
-            f"Supplementary Fig. 2 shows {missing}, which the unit data does not describe; "
+            f"The unit-model validation figure shows {missing}, which the unit data does not describe; "
             f"its waveform features are {names}"
         )
     return np.asarray([names.index(f.feature) for f in PANEL_FEATURES], dtype=int)
@@ -205,7 +205,7 @@ def _choose_good_reconstruction_examples(bundle, fig_cfg):
     q = float(np.clip(fig_cfg.panel_a_quality_quantile, 0.02, 1.0))
 
     examples = {}
-    print("[Supp Fig. 2 panel a] diverse, well-reconstructed TEST units:")
+    print("[unit_model_validation panel a] diverse, well-reconstructed TEST units:")
     for key, title in PANEL_A_MODALITIES:
         original, reconstruction = _displayed(key, cand[key], cand[f"{key}_reconstruction"])
         nmse = _nmse(original, reconstruction) + _nmse(
@@ -349,7 +349,7 @@ def _observed_test_feature_data(data, cfg, feature_indices, coord_um, voxel_um, 
     pids = np.asarray(data.pids)[use][np.isin(inv, np.flatnonzero(in_slice))]
     n_probes = len(np.unique(pids))
     print(
-        f"[Supp Fig. 2 panel b] observed TEST {voxel_um:.0f} um voxels with >= {min_units} units: "
+        f"[unit_model_validation panel b] observed TEST {voxel_um:.0f} um voxels with >= {min_units} units: "
         f"{int(keep.sum())} (colour scale), {int(in_slice.sum())} on the slice "
         f"({n_probes} probes)"
     )
@@ -576,7 +576,7 @@ def _voxel_nll_summary(voxel_nll, feature_names, reference=None):
         mean[name], se[name] = probe_clustered_mean_se(values, pids)
     best = METHOD_ORDER[-1]
     print()
-    print(f"[Supp Fig. 2 panel c] held-out NLL in the unit's voxel (mean +- probe-clustered SE; "
+    print(f"[unit_model_validation panel c] held-out NLL in the unit's voxel (mean +- probe-clustered SE; "
           f"{len(voxel_nll['units'])} TEST units, {len(np.unique(pids))} probes)")
     for name in list(METHOD_ORDER) + ([reference] if reference else []):
         diff_mean, diff_se = probe_clustered_mean_se(
@@ -589,7 +589,7 @@ def _voxel_nll_summary(voxel_nll, feature_names, reference=None):
     return mean, se
 
 
-def make_supp_figure2(fig_cfg=FigureConfig()):
+def make_figure(fig_cfg=FigureConfig()):
     figure_style()
     bundle = unit_release(
         fig_cfg.repo_id,
@@ -671,4 +671,4 @@ def make_supp_figure2(fig_cfg=FigureConfig()):
 
 
 if __name__ == "__main__":
-    make_supp_figure2()
+    make_figure()

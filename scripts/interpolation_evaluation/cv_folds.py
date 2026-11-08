@@ -1,4 +1,5 @@
-"""Five-fold cross-validation of the channel-level model and the Figure 2d baselines, by session.
+"""Five-fold cross-validation of the channel-level model and the baselines of the channel
+interpolation figure, by session.
 
 Every insertion that passes the QC (the 956 of the release) is a test insertion in exactly
 one fold; the folds group insertions by session, as the release split does. In each fold, 10% of
@@ -7,7 +8,7 @@ set, and every statistic (clipping, standardisation, neighbour bank) is refitted
 are trained with the release's architecture and settings (run_channel_model.TrainConfig, seed 0,
 standard mirrored context), and predict as the release does (interpolated context, mean over four
 neighbour draws). The cellular-only and molecular-only variants hide the other context, as in
-supp_fig1.
+interpolation_ablation.py.
 
 Order: all folds of the full model first, then the two ablations, so the main comparison is ready
 first; checkpoints and predictions are cached, so the script resumes where it stopped.
@@ -31,12 +32,12 @@ from common import (
     GridSmoother,
     channel_arrays,
     predict_network,
-    s1,
+    ablation,
     session_of,
     standardise_context,
 )
 
-sys.path.insert(0, str(Path(s1.__file__).parents[1]))
+sys.path.insert(0, str(Path(ablation.__file__).parents[1]))
 from run_channel_model import TrainConfig  # noqa: E402
 
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid  # noqa: E402
@@ -83,8 +84,8 @@ def fold_manifests(pid_names):
 def main():
     OUT.mkdir(exist_ok=True)
     tc = TrainConfig()
-    cfg = s1.Config()
-    release, _, _, _, _ = s1._resolve_verified_release(cfg)
+    cfg = ablation.Config()
+    release, _, _, _, _ = ablation._resolve_verified_release(cfg)
     device = cfg.device
     ctx_manager = ContextAtlasManager(
         AtlasPCAConfig(n_cell_pcs=tc.n_cell_pcs, n_gene_pcs=tc.n_gene_pcs),
@@ -93,7 +94,7 @@ def main():
     )
     pid_names, ephys, positions, _ = LoadInsertionData(
         project=tc.project, agg=tc.agg, VINTAGE=cfg.vintage, path_data=cfg.data_dir,
-        exclude_pids=s1.release_excluded_pids(),
+        exclude_pids=ablation.release_excluded_pids(),
     )
     pid_names = [str(p) for p in pid_names]
     print(f"[data] {len(pid_names)} insertions", flush=True)
@@ -132,7 +133,7 @@ def main():
                 ctx_std=ctx_std_t, d_model=tc.d_model, nhead=tc.nhead, depth=tc.depth, drop=tc.drop,
                 use_positions=tc.use_positions,
             ).to(device)
-            model = base if variant == "molecular + cellular" else s1.ContextMaskedModel(base, keep).to(device)
+            model = base if variant == "molecular + cellular" else ablation.ContextMaskedModel(base, keep).to(device)
             if ckpt.exists():
                 model.load_state_dict(torch.load(ckpt, map_location=device, weights_only=False)["model_state"])
             else:
@@ -160,8 +161,8 @@ def main():
             if "pred::Region mean baseline" not in done:
                 train_xyz, train_y, train_ctx, _ = channel_arrays(conf_train_loader, e_mean, e_std, ctx_manager, pid_names)
                 val_xyz, val_y, _, _ = channel_arrays(val_loader, e_mean, e_std, ctx_manager, pid_names)
-                done["pred::Region mean baseline"] = s1.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
-                done["pred::Ridge regression"] = s1.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
+                done["pred::Region mean baseline"] = ablation.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
+                done["pred::Ridge regression"] = ablation.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
                 smoother = GridSmoother(train_xyz, train_y)
                 val_kde = {"y": val_y}
                 for sigma in SIGMAS_UM:
@@ -169,7 +170,7 @@ def main():
                     val_kde[f"pred::{sigma}"] = smoother.predict(val_xyz, sigma)
                 np.savez_compressed(OUT / f"fold{k}_val_kde.npz", **val_kde)
             np.savez_compressed(test_npz, **done)
-            r2 = s1.r2_per_feature(test_y, pred)
+            r2 = ablation.r2_per_feature(test_y, pred)
             print(f"[fold {k} {variant}] test R2 {np.nanmean(r2):.4f} on {len(np.unique(test_pid))} insertions "
                   f"({time.time() - start:.0f} s)", flush=True)
             del model, base, train_loader, val_loader, test_loader, conf_train_loader
@@ -180,7 +181,7 @@ def main():
         d = dict(np.load(OUT / f"fold{k}_test.npz", allow_pickle=True))
         for key, pred in d.items():
             if key.startswith("pred::"):
-                r2 = s1.r2_per_feature(d["y"], pred)
+                r2 = ablation.r2_per_feature(d["y"], pred)
                 rows += [{"fold": k, "method": key[6:], "feature": f, "r2": float(v)} for f, v in zip(FEATURE_LIST, r2)]
     pd.DataFrame(rows).to_csv(OUT / "scores.csv", index=False)
     print(pd.DataFrame(rows).groupby(["method", "fold"]).r2.mean().unstack().round(4).to_string())

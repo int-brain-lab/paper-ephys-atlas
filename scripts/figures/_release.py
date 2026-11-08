@@ -100,7 +100,7 @@ data_dir = DATA_DIR
 figures_dir = RESULTS_DIR.joinpath("figures")
 figures_dir.mkdir(parents=True, exist_ok=True)
 # Outputs of scripts/interpolation_evaluation (held-out scores with intervals, smoothing widths,
-# ceiling, sampling density, five-fold cross-validation), read by figure2.py and the Figure S3 script.
+# ceiling, sampling density, five-fold cross-validation), read by channel_interpolation.py and interpolation_accuracy.py.
 interpolation_evaluation_dir = RESULTS_DIR.joinpath("interpolation_evaluation", CHANNEL_MODEL_TAG)
 
 

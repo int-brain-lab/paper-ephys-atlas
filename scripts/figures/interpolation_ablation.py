@@ -1,10 +1,10 @@
-"""Supplementary Figure 2 (this script's name is historical) and held-out interpolation ablation scores.
+"""The interpolation ablation figure and held-out interpolation ablation scores.
 
 Outputs (under the figures directory, outside the repository; see _release.py)
 -------
 interpolation_model_ablation_scores.csv
-supplementary_figure1_interpolation_ablation_coronal.pdf
-supplementary_figure1_interpolation_ablation_sagittal.pdf
+interpolation_ablation_coronal.pdf
+interpolation_ablation_sagittal.pdf
 <results-dir>/ablation_checkpoints/<vintage>/<release content hash>/
     SE_model_merfish_only_bilateral.pt
     SE_model_agea_only_bilateral.pt
@@ -49,7 +49,7 @@ from _release import (
     data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
 )
-from figure2 import _safe_percentile_limits, _to_um
+from channel_interpolation import _safe_percentile_limits, _to_um
 from _panel_labels import panel_label, place_panel_labels
 
 METHODS = [
@@ -187,13 +187,13 @@ class Config:
     train_merfish_only_model: bool = True
     train_agea_only_model: bool = True
 
-    # Read by figure2.py.
+    # Read by channel_interpolation.py.
     scores_csv: Path = FIGURES_DIR / "interpolation_model_ablation_scores.csv"
     coronal_figure_path: Path = (
-        FIGURES_DIR / "supplementary_figure1_interpolation_ablation_coronal.pdf"
+        FIGURES_DIR / "interpolation_ablation_coronal.pdf"
     )
     sagittal_figure_path: Path = (
-        FIGURES_DIR / "supplementary_figure1_interpolation_ablation_sagittal.pdf"
+        FIGURES_DIR / "interpolation_ablation_sagittal.pdf"
     )
 
 
@@ -626,7 +626,7 @@ def train_or_load_ablation_model(
 
 def save_scores(path, score_map):
     # UTF-8 explicitly: the method names carry "µ", and the platform default (cp1252 on Windows)
-    # would make the file unreadable as UTF-8 by figure2.py and pandas.
+    # would make the file unreadable as UTF-8 by channel_interpolation.py and pandas.
     with Path(path).open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["method", "feature", "feature_index", "r2"])
         w.writeheader()

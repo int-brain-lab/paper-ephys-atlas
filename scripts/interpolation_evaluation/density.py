@@ -32,7 +32,7 @@ from common import (
     group_scores,
     neighbour_pools,
     predict_network,
-    s1,
+    ablation,
     subject_of,
 )
 
@@ -117,8 +117,8 @@ def main():
     sigma = SMOOTHING_UM or int(smoothing.loc[smoothing.all_val.idxmax(), "sigma_um"])
     print(f"[smoothing] width chosen on validation: {sigma} µm", flush=True)
 
-    cfg = s1.Config()
-    release, *_ = s1._resolve_verified_release(cfg)
+    cfg = ablation.Config()
+    release, *_ = ablation._resolve_verified_release(cfg)
     wrapper, device = release.wrapper, cfg.device
     b = wrapper._neighbor_bank()
     bank = Bank(b["xyz"], b["feat"], b["pid"])
@@ -154,7 +154,7 @@ def main():
         for method in METHODS:
             err = np.nanmean((test_y[m] - preds[method][m]) ** 2, axis=0)
             rows.append({"from": lo, "to": hi, "channels": int(m.sum()), "insertions": len(np.unique(test_pid[m])),
-                         "method": method, **{f"r2_{k}": v for k, v in group_scores(s1.r2_per_feature(test_y[m], preds[method][m])).items()},
+                         "method": method, **{f"r2_{k}": v for k, v in group_scores(ablation.r2_per_feature(test_y[m], preds[method][m])).items()},
                          **{f"skill_{k}": v for k, v in group_scores(1 - err / var_all).items()}})
     obs = pd.DataFrame(rows)
     if len(obs):
@@ -199,19 +199,19 @@ def main():
                 for s, sm in smoothers.items():
                     got[f"Gaussian KDE {s} µm"] = sm.predict(q_xyz, kept)
                 for method, p in got.items():
-                    r2 = s1.r2_per_feature(q_y, p)
-                    r2_has = s1.r2_per_feature(q_y[has], p[has])
+                    r2 = ablation.r2_per_feature(q_y, p)
+                    r2_has = ablation.r2_per_feature(q_y[has], p[has])
                     rows.append({"seed": seed, "k": k, "method": method, "channels": len(sel),
                                  **{f"r2_{g}": v for g, v in group_scores(r2).items()},
                                  **{f"r2_ceilingset_{g}": v for g, v in group_scores(r2_has).items()}})
-                print(f"[controlled] seed {seed} k {k}: model {np.mean(s1.r2_per_feature(q_y, got['Interpolation: molecular + cellular'])):.3f} "
-                      f"smoothing {sigma} µm {np.mean(s1.r2_per_feature(q_y, got[f'Gaussian KDE {sigma} µm'])):.3f}", flush=True)
+                print(f"[controlled] seed {seed} k {k}: model {np.mean(ablation.r2_per_feature(q_y, got['Interpolation: molecular + cellular'])):.3f} "
+                      f"smoothing {sigma} µm {np.mean(ablation.r2_per_feature(q_y, got[f'Gaussian KDE {sigma} µm'])):.3f}", flush=True)
                 torch.cuda.empty_cache()
         for method in ("Region mean baseline", "Ridge regression", "Interpolation: molecular + cellular"):
             p = preds[method][sel]
             rows.append({"seed": -1, "k": -1, "method": f"{method} (all neighbours)", "channels": len(sel),
-                         **{f"r2_{g}": v for g, v in group_scores(s1.r2_per_feature(q_y, p)).items()},
-                         **{f"r2_ceilingset_{g}": v for g, v in group_scores(s1.r2_per_feature(q_y[has], p[has])).items()}})
+                         **{f"r2_{g}": v for g, v in group_scores(ablation.r2_per_feature(q_y, p)).items()},
+                         **{f"r2_ceilingset_{g}": v for g, v in group_scores(ablation.r2_per_feature(q_y[has], p[has])).items()}})
         rows.append({"seed": -1, "k": -1, "method": "Ceiling (other mice within 50 µm)", "channels": int(has.sum()),
                      **{f"r2_ceilingset_{g}": v for g, v in group_scores(ceiling).items()}})
         for r in rows:

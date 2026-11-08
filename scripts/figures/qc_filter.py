@@ -1,4 +1,4 @@
-"""Supplementary Figure 1: the automatic quality control (QC) of the insertions.
+"""The QC filter figure: the automatic quality control (QC) of the insertions.
 
 a. Schematic of the QC. Each insertion's recording is compared with what the other insertions record
    in the same brain regions (is it unusual there, or more typical elsewhere?), and its channels are
@@ -22,7 +22,6 @@ ibleatools ``scripts/build_pid_qc_filter.py`` (``RESULTS_DIR/qc/<vintage>``) and
 import json
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.gridspec import GridSpecFromSubplotSpec
@@ -51,7 +50,7 @@ LEVEL_LIMITS = {  # (band tests, position tests, track rank)
 }
 LEVELS = tuple(LEVEL_LIMITS)
 N_BOOT, SEED = 10_000, 0  # bootstrap over the insertions of the planted problems
-SAVE_PATH = FIGURES_DIR / "supp_fig_qc_filter.pdf"
+SAVE_PATH = FIGURES_DIR / "qc_filter.pdf"
 
 # Categorical colors (fixed order; validated adjacent-pair palette). PLUM, for the planted problems,
 # stays apart from the three group colors (CVD Delta E >= 9, normal vision >= 18; OKLab x100).
@@ -325,7 +324,7 @@ def make_figure(save_path: Path = SAVE_PATH):
     planted = pd.read_parquet(PLANTED_TABLE)
     split = json.loads(SPLIT_ALL.read_text())  # the automatic split, before the QC exclusion
     groups = failed_groups(q, LEVEL)
-    print(f"[supp_fig_qc] {len(q)} insertions; {LEVEL}: {len(groups)} bad; failing a test of each group:",
+    print(f"[qc_filter] {len(q)} insertions; {LEVEL}: {len(groups)} bad; failing a test of each group:",
           groups.sum().to_dict())
 
     fig = double_column_fig()

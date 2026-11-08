@@ -1,3 +1,13 @@
+"""The DTW cost-matrix schematic: how the alignment compares recorded channels with the prediction.
+
+a. The RMS LF the channel-level model predicts along an insertion's histology trace, and the
+   recorded one.
+b. The squared distance of the recorded channels to one window of the prediction.
+c. The recorded channels shifted along the prediction.
+d. The cost matrix those shifts build.
+
+No longer in the paper; export_arxiv_figures.py still copies it.
+"""
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.gridspec import GridSpecFromSubplotSpec
@@ -20,10 +30,10 @@ from _release import (
     reconstructed_track,
 )
 from _panel_labels import panel_label, place_panel_labels
-from figure5 import safe_limits
+from auto_alignment import safe_limits
 
 TARGET_PID = "2c7b7191-cb21-4f4e-ac8f-3345803337f7"
-SAVE_PATH = FIGURES_DIR / "supp_figure4_cost_matrix_construction.pdf"
+SAVE_PATH = FIGURES_DIR / "dtw_cost_matrix.pdf"
 
 
 def _sample_cartoon_vectors(pred_vec, rec_vec, step=20):
@@ -47,7 +57,7 @@ def _sample_cartoon_vectors(pred_vec, rec_vec, step=20):
     return pred_vec[pred_idx], rec_vec[rec_idx]
 
 
-def _draw_supp_panel_a(ax, *, pred_vec, rec_vec):
+def _draw_panel_a(ax, *, pred_vec, rec_vec):
     """Two vertical feature vectors shown side by side."""
     pred_s, rec_s = _sample_cartoon_vectors(pred_vec, rec_vec)
     vmin, vmax = safe_limits(np.r_[pred_s, rec_s])
@@ -106,7 +116,7 @@ def _draw_supp_panel_a(ax, *, pred_vec, rec_vec):
     ax.set_ylim(0, 1)
 
 
-def _draw_supp_panel_b(ax, *, pred_vec, rec_vec):
+def _draw_panel_b(ax, *, pred_vec, rec_vec):
     """Elementwise L2 computation for one candidate alignment."""
     pred_s, rec_s = _sample_cartoon_vectors(pred_vec, rec_vec)
     n = min(len(rec_s), len(pred_s))
@@ -191,7 +201,7 @@ def _draw_supp_panel_b(ax, *, pred_vec, rec_vec):
     ax.set_ylim(0, 1)
 
 
-def _draw_supp_panel_c(ax, *, pred_vec, rec_vec, step=20):
+def _draw_panel_c(ax, *, pred_vec, rec_vec, step=20):
     """
     Predicted trace and vertically shifted recorded windows.
 
@@ -275,7 +285,7 @@ def _draw_supp_panel_c(ax, *, pred_vec, rec_vec, step=20):
     ax.set_ylim(0, 1)
 
 
-def _draw_supp_panel_d(ax, *, pred_vec, rec_vec, step=20):
+def _draw_panel_d(ax, *, pred_vec, rec_vec, step=20):
     """
     Cost-matrix construction with columns corresponding to shifts.
 
@@ -339,7 +349,7 @@ def _draw_supp_panel_d(ax, *, pred_vec, rec_vec, step=20):
     return im
 
 
-def plot_auto_alignment_supplementary_figure(pred_rms_lf, rec_rms_lf, save_path, dpi=600):
+def plot_dtw_cost_matrix(pred_rms_lf, rec_rms_lf, save_path, dpi=600):
     """The panels from the RMS LF predicted along the histology trace and the recorded one."""
     figure_style()
 
@@ -364,12 +374,12 @@ def plot_auto_alignment_supplementary_figure(pred_rms_lf, rec_rms_lf, save_path,
     ax_a = fig.add_subplot(gs_top[0, 0])
     ax_b = fig.add_subplot(gs_top[0, 1])
 
-    _draw_supp_panel_a(
+    _draw_panel_a(
         ax_a,
         pred_vec=pred_rms_lf,
         rec_vec=rec_rms_lf,
     )
-    _draw_supp_panel_b(
+    _draw_panel_b(
         ax_b,
         pred_vec=pred_rms_lf,
         rec_vec=rec_rms_lf,
@@ -388,12 +398,12 @@ def plot_auto_alignment_supplementary_figure(pred_rms_lf, rec_rms_lf, save_path,
     ax_c = fig.add_subplot(gs_bottom[0, 0])
     ax_d = fig.add_subplot(gs_bottom[0, 1])
 
-    _draw_supp_panel_c(
+    _draw_panel_c(
         ax_c,
         pred_vec=pred_rms_lf,
         rec_vec=rec_rms_lf,
     )
-    im = _draw_supp_panel_d(
+    im = _draw_panel_d(
         ax_d,
         pred_vec=pred_rms_lf,
         rec_vec=rec_rms_lf,
@@ -433,7 +443,7 @@ def main():
     trace = reconstructed_track(TARGET_PID, AllenAtlas())
     predicted = model.unstandardize(model.encoder.predict_xyz(trace, standardized=True))
     recorded = load_probe(TARGET_PID, VINTAGE)["features"]
-    plot_auto_alignment_supplementary_figure(predicted[:, rms_lf], recorded[:, rms_lf], SAVE_PATH)
+    plot_dtw_cost_matrix(predicted[:, rms_lf], recorded[:, rms_lf], SAVE_PATH)
     print("all done")
 
 

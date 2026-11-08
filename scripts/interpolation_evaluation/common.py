@@ -1,5 +1,6 @@
-"""Shared pieces of the evaluation of the channel-level model (Figure 2d, Figure S3, Table S2): data,
-neighbour draws as the release predicts, spatial smoothers, R2 and the bootstrap over insertions.
+"""Shared pieces of the evaluation of the channel-level model (panel d of the channel interpolation
+figure, the interpolation accuracy figure, Table S2): data, neighbour draws as the release predicts,
+spatial smoothers, R2 and the bootstrap over insertions.
 
 The scripts of this folder answer how good the interpolation is: against spatial smoothing at every
 kernel width (heldout.py), against the replicability of the recordings (heldout.py, the ceiling),
@@ -7,7 +8,7 @@ as a function of the sampling density around a channel (density.py), and over ot
 splits (cv_folds.py, cv_summary.py). Outputs go to RESULTS_DIR/interpolation_evaluation/<release>.
 
 Run them with ibleatools at or after the W45 release (``SpatialEncoder.prediction_options``) on the
-path; this module adds scripts/figures (supp_fig1, _release) itself.
+path; this module adds scripts/figures (interpolation_ablation, _release) itself.
 """
 import json
 import sys
@@ -18,7 +19,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures"))
 
-import supp_fig1 as s1  # noqa: E402
+import interpolation_ablation as ablation  # noqa: E402
 from _release import CHANNEL_MODEL_TAG, interpolation_evaluation_dir  # noqa: E402
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR  # noqa: E402
 from ephysatlas.models.encoder_inpainting import NEIGHBOUR_DRAW_SEED  # noqa: E402
@@ -34,7 +35,7 @@ EVAL_DIR = interpolation_evaluation_dir
 GROUPS = ("lf", "ap", "waveform")
 GROUP_INDEX = {g: np.array([FEATURE_LIST.index(f) for f in FEATURE_GROUPS[g]]) for g in GROUPS}
 # Subject of every insertion (the QC's table) and session of every insertion.
-MICE = RESULTS_DIR / "qc" / s1.VINTAGE / "mice.csv"
+MICE = RESULTS_DIR / "qc" / ablation.VINTAGE / "mice.csv"
 SESSIONS = DATA_DIR / "alignment" / "insertion_sessions.pqt"
 SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}.json"
 RADIUS_UM = 500
@@ -157,10 +158,11 @@ def predict_network(model, ctx_std, xyz_m, bank, e_mean, e_std, device, pool=Non
 
 
 # -------------------------------------------------------------------------------------------------
-# Spatial smoothing (Nadaraya-Watson with a Gaussian kernel, the Figure 2d baseline), on a grid so
+# Spatial smoothing (Nadaraya-Watson with a Gaussian kernel, the baseline of the channel
+# interpolation figure), on a grid so
 # that wide kernels stay fast: the training channels and the queries are binned at a quarter of the
 # kernel width (25 to 250 um) and the kernel is the Gaussian truncated to a 3-sigma ball, as in
-# supp_fig1.GaussianKDEPredictor; a query with no training channel in its ball takes the nearest
+# interpolation_ablation.GaussianKDEPredictor; a query with no training channel in its ball takes the nearest
 # channel, as there. Against that exact version, on 4,000 test channels: R2 0.3318 vs 0.3317 at
 # 200 um, 0.3492 vs 0.3496 at 500 um.
 # -------------------------------------------------------------------------------------------------
@@ -231,7 +233,7 @@ def adaptive_smoothing(train_xyz, val_xyz, val_y, val_kde: dict, test_xyz, test_
         return stack[idx, np.arange(len(idx))], idx
 
     c_val, c_test = counts(val_xyz), counts(test_xyz)
-    score = {m: np.mean(s1.r2_per_feature(val_y, pick(val_kde, c_val, m)[0])) for m in MIN_CHANNELS}
+    score = {m: np.mean(ablation.r2_per_feature(val_y, pick(val_kde, c_val, m)[0])) for m in MIN_CHANNELS}
     best = max(score, key=score.get)
     pred, idx = pick(test_kde, c_test, best)
     share = {sigmas[i]: float(np.mean(idx == i)) for i in range(len(sigmas))}
@@ -242,7 +244,7 @@ def adaptive_smoothing(train_xyz, val_xyz, val_y, val_kde: dict, test_xyz, test_
 # Scores
 # -------------------------------------------------------------------------------------------------
 def r2_per_feature(y, pred):
-    return s1.r2_per_feature(y, pred)
+    return ablation.r2_per_feature(y, pred)
 
 
 def group_scores(r2) -> dict:

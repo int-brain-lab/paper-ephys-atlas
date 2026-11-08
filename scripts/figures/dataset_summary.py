@@ -66,8 +66,8 @@ def load_channel_interpolation_model_from_registry(
     release_features = release.features
     release_config = release.config
 
-    print(f"[figure 1] loaded channel model vintage={vintage}")
-    print(f"[figure 1] release directory: {release_dir}")
+    print(f"[dataset_summary] loaded channel model vintage={vintage}")
+    print(f"[dataset_summary] release directory: {release_dir}")
 
     return model, release_dir, release_features, release_config
 
@@ -97,7 +97,7 @@ def _first_existing_column(
     return None
 
 
-def prepare_figure1_unit_metadata(
+def prepare_unit_metadata(
     *,
     root_path: Path,
     cache_dir: Path,
@@ -107,13 +107,13 @@ def prepare_figure1_unit_metadata(
     overwrite_cache: bool = False,
 ) -> tuple[Path, Path, Path]:
     """
-    Download the cell aggregate metadata needed by the Figure 1 neuron panels and create
+    Download the cell aggregate metadata needed by the neuron panels of this figure and create
     local ``cosmos.npy``, ``pids.npy`` and ``xyz.npy`` arrays using the same filtering logic
     as the unit-level encoder preparation code.
 
     Only the small cell metadata are needed here. We intentionally do NOT
     download the large multichannel waveform files or the 3D ACG aggregate,
-    because Figure 1 only needs one Cosmos region ID, one PID and one position
+    because this figure only needs one Cosmos region ID, one PID and one position
     (IBL xyz, m, of the unit's peak channel) per retained unit.
 
     Filtering matches the unit encoder preparation:
@@ -147,12 +147,12 @@ def prepare_figure1_unit_metadata(
         xyz = np.load(xyz_path, allow_pickle=False)
         if not len(cosmos) == len(pids) == len(xyz):
             raise ValueError(
-                "Existing Figure 1 unit cache is inconsistent: "
+                "Existing unit cache of the dataset summary figure is inconsistent: "
                 f"cosmos.npy has {len(cosmos)} rows, pids.npy {len(pids)} and xyz.npy {len(xyz)}. "
                 "Delete the cache or set overwrite_unit_cache=True."
             )
         print(
-            f"[figure 1] using cached unit metadata: {cache_dir} "
+            f"[dataset_summary] using cached unit metadata: {cache_dir} "
             f"({len(cosmos):,} units)"
         )
         return cosmos_path, pids_path, xyz_path
@@ -167,7 +167,7 @@ def prepare_figure1_unit_metadata(
         from one.api import ONE
 
         print(
-            "[figure 1] unit metadata not found locally; downloading "
+            "[dataset_summary] unit metadata not found locally; downloading "
             f"cell aggregates for project={project}"
         )
         one = ONE(base_url=one_base_url)
@@ -180,7 +180,7 @@ def prepare_figure1_unit_metadata(
 
     if not clusters_table_path.exists():
         raise FileNotFoundError(
-            "Could not find the unit metadata required for the Figure 1 neuron panels:\n"
+            "Could not find the unit metadata required for the neuron panels of the dataset summary figure:\n"
             f"  {clusters_table_path}\n\n"
             "Either set download_unit_data=True or point unit_data_root to a "
             "directory containing the downloaded Ephys Atlas cell aggregates."
@@ -197,7 +197,7 @@ def prepare_figure1_unit_metadata(
 
     if "bitwise_fail" not in df_clusters.columns:
         raise KeyError(
-            "Expected df_clusters['bitwise_fail'] so Figure 1 uses the same "
+            "Expected df_clusters['bitwise_fail'] so this figure uses the same "
             "good-unit selection as the unit encoder."
         )
 
@@ -218,7 +218,7 @@ def prepare_figure1_unit_metadata(
     keep = ~df_good[pid_col].astype(str).isin(excluded).to_numpy()
     n_removed = int((~keep).sum())
     df_good = df_good.iloc[np.flatnonzero(keep)].copy()
-    print(f"[figure 1] removed {n_removed:,} good units of insertions the release left out")
+    print(f"[dataset_summary] removed {n_removed:,} good units of insertions the release left out")
 
     br = BrainRegions()
 
@@ -265,13 +265,13 @@ def prepare_figure1_unit_metadata(
     np.save(xyz_path, xyz, allow_pickle=False)
 
     print(
-        f"[figure 1] prepared unit metadata: {len(cosmos_ids):,} units, "
+        f"[dataset_summary] prepared unit metadata: {len(cosmos_ids):,} units, "
         f"{len(np.unique(pids)):,} PIDs, "
         f"{len(np.unique(cosmos_ids))} Cosmos regions"
     )
-    print(f"[figure 1] saved {cosmos_path}")
-    print(f"[figure 1] saved {pids_path}")
-    print(f"[figure 1] saved {xyz_path}")
+    print(f"[dataset_summary] saved {cosmos_path}")
+    print(f"[dataset_summary] saved {pids_path}")
+    print(f"[dataset_summary] saved {xyz_path}")
 
     return cosmos_path, pids_path, xyz_path
 
@@ -322,7 +322,7 @@ TITLE_Y_ROW3 = 1.21
 def _root_region_ids(
     brain_atlas: AllenAtlas,
 ) -> set[int]:
-    """Every atlas ID whose acronym is 'root' (excluded from every Figure 1 panel)."""
+    """Every atlas ID whose acronym is 'root' (excluded from every panel of this figure)."""
     acronyms = np.asarray(
         brain_atlas.regions.acronym,
         dtype=str,
@@ -447,7 +447,7 @@ def _region_color(brain_atlas: AllenAtlas, rid: int):
     Return the color of a region ID: the paper's Cosmos colors, which _release sets on every
     BrainRegions, else the canonical Allen color.
 
-    Used identically by every Figure 1 panel.
+    Used identically by every panel of this figure.
     """
     idx = _atlas_region_index(brain_atlas, rid)
     if idx is None:
@@ -1455,7 +1455,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     dpi: int = 600,
 ):
     """
-    Figure 1:
+    The dataset summary figure:
       a. 3D render of every neuron in the brain.
       b. The neurons in sagittal, coronal and horizontal projections.
       c. Recording-channel sampling density by brain region.
@@ -1657,21 +1657,21 @@ class RunConfig:
 
     # Unit-level metadata used for panels a, b and d.
     #
-    # Figure 1 now downloads/reads the same cell aggregates used by the
+    # This figure downloads/reads the same cell aggregates used by the
     # unit-level encoder preparation code and builds its own cosmos.npy/pids.npy/xyz.npy
     # cache. Large waveform/ACG files are not needed for this figure.
     unit_data_root: Path = DATA_DIR
     unit_project: str = UNIT_PROJECT_DEFAULT
     # Per release: the cached unit arrays depend on which insertions the QC filter leaves out.
-    unit_cache_dir: Path = FIGURES_DIR / f"figure1_unit_metadata_{CHANNEL_MODEL_TAG}"
+    unit_cache_dir: Path = FIGURES_DIR / f"dataset_summary_unit_metadata_{CHANNEL_MODEL_TAG}"
     download_unit_data: bool = True
     overwrite_unit_cache: bool = False
     one_base_url: str = "https://alyx.internationalbrainlab.org"
 
     # The brain surface of panel a depends only on the atlas, so one cache serves every release.
-    surface_cache_path: Path = FIGURES_DIR / f"figure1_brain_surface_v{_neuron_map.SURFACE_VERSION}.vtp"
+    surface_cache_path: Path = FIGURES_DIR / f"dataset_summary_brain_surface_v{_neuron_map.SURFACE_VERSION}.vtp"
 
-    output_path: Path = FIGURES_DIR / "figure1_dataset_summary_cosmos_features_ibl_style.pdf"
+    output_path: Path = FIGURES_DIR / "dataset_summary.pdf"
 
     device: torch.device = get_device()
     seed: int = 0
@@ -1699,7 +1699,7 @@ def main():
         )
     )
 
-    # Keep this variable alive intentionally: Figure 1 does not currently
+    # Keep this variable alive intentionally: this figure does not currently
     # perform interpolation, but loading the released model makes the figure
     # explicitly tied to the same versioned model/data release.
     _ = base_model
@@ -1731,7 +1731,7 @@ def main():
     # This mirrors the good-unit / misaligned-PID / Cosmos-remapping logic
     # used by the unit encoder preparation script.
     # ------------------------------------------------------------------
-    unit_cosmos_path, unit_pids_path, unit_xyz_path = prepare_figure1_unit_metadata(
+    unit_cosmos_path, unit_pids_path, unit_xyz_path = prepare_unit_metadata(
         root_path=cfg.unit_data_root,
         cache_dir=cfg.unit_cache_dir,
         project=cfg.unit_project,
@@ -1756,7 +1756,7 @@ def main():
         max_regions=cfg.max_regions,
     )
 
-    print(f"[figure 1] saved {cfg.output_path}")
+    print(f"[dataset_summary] saved {cfg.output_path}")
 
 
 if __name__ == "__main__":

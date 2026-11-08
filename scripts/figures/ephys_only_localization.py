@@ -1,4 +1,4 @@
-"""Figure 7 of the paper (historical script name figure6.py): electrophysiology-only probe localization.
+"""The ephys-only localization figure: electrophysiology-only probe localization.
 
 a. An example held-out insertion through the isocortex, the hippocampal formation and the thalamus:
    its recording on the manual alignment, averaged in 100 µm depth bins, and the likelihood of one
@@ -59,7 +59,7 @@ BOUNDARY_ALPHA = 0.45  # region boundaries drawn over the likelihood maps
 MAP_SMOOTH_UM = 75.0  # Gaussian sigma of the display smoothing of the likelihood maps
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 DISTANCE_MAX_UM = 2000.0  # larger distances are drawn at this value
-SAVE_PATH = FIGURES_DIR / "figure6_ephys_only_localization.pdf"
+SAVE_PATH = FIGURES_DIR / "ephys_only_localization.pdf"
 
 
 # %% Data ----------------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ def pick_example(df: pd.DataFrame, brain_atlas=None, regions=EXAMPLE_REGIONS) ->
             acr = brain_atlas.regions.id2acronym(brain_atlas.get_labels(xyz, mapping="Cosmos"), mapping="Cosmos")
             if all((acr == r).sum() >= EXAMPLE_MIN_CHANNELS for r in regions):
                 keep.append(pid)
-        print(f"[figure6] {len(keep)} held-out insertions through {regions}")
+        print(f"[ephys_only_localization] {len(keep)} held-out insertions through {regions}")
         return str(gap_all[keep].idxmin())
     return str(gap_all.idxmin())
 
@@ -297,7 +297,7 @@ def make_figure(save_path: Path = SAVE_PATH, brain_atlas=None, df: pd.DataFrame 
     print(stats.round(4).to_string())
     pid = EXAMPLE_PID or pick_example(df, brain_atlas)
     scores = df[(df.method == "ephys_only") & (df.pid == pid)].iloc[0]
-    print(f"[figure6] example insertion {pid}: Cosmos {scores['cosmos_acc']:.3f}, "
+    print(f"[ephys_only_localization] example insertion {pid}: Cosmos {scores['cosmos_acc']:.3f}, "
           f"{scores[DISTANCE]:.0f} um")
 
     # The example's depth bins, as in its held-out localization.
