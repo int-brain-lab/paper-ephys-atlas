@@ -560,7 +560,7 @@ def publish_model(
 
     A new repository is created private; an existing one keeps its visibility. ``main`` is made to
     mirror the release exactly -- files of a previous release that this one does not ship are
-    deleted in the same commit -- so the vintage tag holds this release and nothing else.
+    deleted in the same commit -- so the version tag holds this release and nothing else.
 
     Refuses to upload a directory that does not verify locally: a corrupt publish is far more
     expensive to withdraw than to prevent, since a pushed tag is meant to be immutable.
@@ -568,7 +568,7 @@ def publish_model(
     Args:
         path_model (Path): A directory packaged by :func:`package_model`.
         repo_id (str): Target repository, ``owner/name``.
-        revision (str, optional): Vintage tag to create on the pushed commit.
+        revision (str, optional): Version tag (e.g. ``0.0.1``) to create on the pushed commit.
         token (str, optional): Write-scoped token; defaults to ``HF_TOKEN`` or the cached login.
         message (str, optional): Commit message.
     """

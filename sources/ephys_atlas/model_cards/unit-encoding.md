@@ -9,12 +9,13 @@ tags:
   - international-brain-lab
 ---
 
-# Ephys Atlas unit-level interpolation model ({vintage})
+# ELECTRA unit-level model {revision}
 
 Predicts **which kinds of neurons you expect to record at a brain position**, and their expected
 waveform phenotype. Trained by the
 [International Brain Laboratory](https://www.internationalbrainlab.com/) on spike-sorted units of
-the Ephys Atlas release `{data_vintage}` ({training_units} training units).
+the IBL data release `{data_vintage}` ({training_units} training units), for ELECTRA, the IBL
+Electrophysiological Reference Atlas.
 
 The model has four stages:
 
@@ -83,5 +84,5 @@ output (no IBL account needed).
 
 ## Citation
 
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`, vintage
-`{vintage}`.
+Please cite ELECTRA, the IBL Electrophysiological Reference Atlas. Model `{repo_id}`, version
+`{revision}`, data release `{data_vintage}`.

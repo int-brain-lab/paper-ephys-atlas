@@ -9,13 +9,13 @@ tags:
   - international-brain-lab
 ---
 
-# Ephys Atlas spatial encoder ({vintage})
+# ELECTRA channel-level model {revision}
 
 Predicts the **electrophysiological feature vector expected at a channel's position** -- from
 the anatomical context at that position and the recorded features of nearby channels on other
 insertions (the position selects both; the network itself is not given coordinates). Trained by the
-[International Brain Laboratory](https://www.internationalbrainlab.com/) on the Ephys Atlas
-feature release `{vintage}`.
+[International Brain Laboratory](https://www.internationalbrainlab.com/) on the feature release
+`{vintage}` of ELECTRA, the IBL Electrophysiological Reference Atlas.
 
 > **The input is a position, not features.** This is the inverse of the region classifier: that
 > model takes features and returns a region; this one takes a channel's `x, y, z` (Allen frame,
@@ -102,8 +102,8 @@ input return identical predictions.
 ## Reproducibility
 
 **Pin the revision.** `revision="{revision}"` is an immutable tag. Omitting `revision` resolves to
-`main`, which tracks whichever model is currently recommended and *will* change when a new feature
-vintage is published -- fine for a first look, not for anything you publish or re-run.
+`main`, which tracks whichever model is currently recommended and *will* change when a new model
+is published -- fine for a first look, not for anything you publish or re-run.
 
 `ephysatlas_model.json` records the training-time `environment` and `random_seed`. Verify your
 install reproduces the shipped output:
@@ -114,5 +114,5 @@ model.selftest()
 
 ## Citation
 
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`,
-feature vintage `{vintage}`.
+Please cite ELECTRA, the IBL Electrophysiological Reference Atlas. Model `{repo_id}`, version
+`{revision}`, feature release `{vintage}`.
