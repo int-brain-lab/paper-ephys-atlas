@@ -1,16 +1,20 @@
 """Score the per-level retrainings (train_levels.py) on the test insertions of the automatic split.
 
 - R2: predictions at the recorded channel positions (the insertion's own channels are never
-  neighbours) against the recorded features, clipped to the 2026_W42 release's training percentiles
+  neighbours) against the recorded features, clipped to the released model's training percentiles
   for every model alike. Per model and test insertion the sums n, sum y, sum y^2 and
   sum (y - yhat)^2 are kept (``sums/<model>.npz``), so R2 can be computed on any subset and
   bootstrapped over insertions (paired between models).
 - Histology auto-alignment of every test insertion with every model (``ephysatlas.alignment``
   runner), scored against the recorded positions.
 
+- The variability of the mean R2 between trainings, from SEED_MODELS retrained with SEEDS
+  (``python train_levels.py --models none L3 --seed 1``, then 2 and 3).
+
 Reports (in this folder): r2_levels.csv (mean R2 per model on: the test insertions that pass
 every level, the test insertions that pass the model's level, all 210), r2_posthoc.csv (the
-unfiltered model on test insertions that pass vs fail each level), alignment_levels.csv.
+unfiltered model on test insertions that pass vs fail each level), seed_sd.json,
+alignment_levels.csv.
 """
 
 import json
@@ -19,16 +23,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from train_levels import HERE, QC_TABLE, manifests  # noqa: E402
+from ephys_atlas.paths import RESULTS_DIR
+from train_levels import HERE, MODEL_TAG, QC_TABLE, manifests  # noqa: E402
 
 VINTAGE = "2026_W42"
-# The clipping percentiles of the targets, the same for every model.
-PUBLISHED = Path.home() / "ephys-atlas/results/releases/ea-encoder-channel/2026_W42_encoder"
+# The clipping percentiles of the targets, the same for every model: those of the released model.
+PUBLISHED = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"
 REL = Path("releases") / "ea-encoder-channel" / f"{VINTAGE}_encoder"
 LEVELS = ("L1", "L2", "L3", "L4", "L5")
 MODELS = {m: HERE / f"{m}_s0" / REL for m in ("none",) + LEVELS}
 N_BOOT = 2000
-SEED_SD = 0.0025  # SD of the mean R2 between trainings (eight repeated trainings, QC v4 report)
+SEED_MODELS, SEEDS = ("none", "L3"), (0, 1, 2, 3)  # repeated trainings, for the between-training SD
 
 
 def r2_sums(name, path, ds, index, test, lo, hi):
@@ -62,9 +67,9 @@ def mean_r2(s, mask):
     return float(np.mean(1 - res / (s2 - s1**2 / n)))
 
 
-def boot_delta(a, b, mask, rng):
+def boot_delta(a, b, mask, rng, seed_sd):
     """Mean R2 of a minus b on ``mask``, with a 95% interval: paired bootstrap over insertions
-    combined with the training-to-training variability of both models."""
+    combined with the training-to-training variability (SD ``seed_sd``) of both models."""
     idx = np.flatnonzero(mask)
     d0 = mean_r2(a, mask) - mean_r2(b, mask)
     boots = []
@@ -75,7 +80,7 @@ def boot_delta(a, b, mask, rng):
         sa = {k: (a[k] * w[:, None] if a[k].ndim > 1 else a[k] * w) for k in ("n", "s1", "s2", "res")}
         sb = {k: (b[k] * w[:, None] if b[k].ndim > 1 else b[k] * w) for k in ("n", "s1", "s2", "res")}
         m[:] = w > 0
-        boots.append(mean_r2(sa, m) - mean_r2(sb, m) + rng.normal(0, SEED_SD * np.sqrt(2)))
+        boots.append(mean_r2(sa, m) - mean_r2(sb, m) + rng.normal(0, seed_sd * np.sqrt(2)))
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return d0, float(lo), float(hi)
 
@@ -108,6 +113,16 @@ def main():
 
     rng = np.random.default_rng(0)
     common = ~lab[[f"{L}_bad" for L in LEVELS]].any(axis=1).to_numpy()
+    # SD of the mean R2 between trainings: variance over SEEDS, pooled over SEED_MODELS
+    var = []
+    for m in SEED_MODELS:
+        names = {sd: m if sd == 0 else f"{m}_s{sd}" for sd in SEEDS}
+        seeds = {n: HERE / f"{m}_s{sd}" / REL for sd, n in names.items()}
+        r2 = [mean_r2(r2_sums(n, p, ds, index, test, lo, hi), common) for n, p in seeds.items()]
+        var.append(np.var(r2, ddof=1))
+    seed_sd = float(np.sqrt(np.mean(var)))
+    (HERE / "seed_sd.json").write_text(json.dumps(dict(seed_sd_mean_r2=seed_sd, models=SEED_MODELS, seeds=SEEDS)))
+    print(f"between-training SD of the mean R2: {seed_sd:.4f}", flush=True)
     rows = []
     for name, s in sums.items():
         own = np.ones(len(test), bool) if name == "none" else ~lab[f"{name}_bad"].to_numpy()
@@ -116,7 +131,7 @@ def main():
                    r2_own=mean_r2(s, own), n_own=int(own.sum()), r2_all=mean_r2(s, np.ones(len(test), bool)))
         if name != "none" and "none" in sums:
             for subset, mask in (("common", common), ("own", own)):
-                d, a, b = boot_delta(s, sums["none"], mask, rng)
+                d, a, b = boot_delta(s, sums["none"], mask, rng, seed_sd)
                 row.update({f"delta_{subset}": d, f"lo_{subset}": a, f"hi_{subset}": b})
         rows.append(row)
     man = json.loads((HERE / "manifests.json").read_text())
