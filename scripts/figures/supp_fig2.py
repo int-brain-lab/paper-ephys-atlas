@@ -149,11 +149,6 @@ def _centred_norm(values, quantiles) -> TwoSlopeNorm:
     return TwoSlopeNorm(vcenter=center, vmin=min(lo, center - eps), vmax=max(hi, center + eps))
 
 
-def _panel_label_figure(fig, ax, label, **_ignored):
-    """Register the label of the panel whose top-left axes is ``ax`` (placed by place_panel_labels)."""
-    panel_label(ax, label)
-
-
 # Panel a: (key in reconstruction_examples_all_modalities, column title).
 PANEL_A_MODALITIES = (
     ("waveform", "Waveform"),
@@ -271,7 +266,7 @@ def draw_panel_a(fig, spec, examples):
                     ax.set_title(f"{title} {ex + 1}", fontsize=7, pad=2)
                 if col == 0:
                     ax.set_ylabel("Original" if row == 0 else "Recon.", fontsize=7)
-    _panel_label_figure(fig, first, "a")
+    panel_label(first, "a")
 
 
 def _build_methods(bundle):
@@ -503,7 +498,7 @@ def draw_panel_b(fig, spec, bundle, methods, feature_indices, fig_cfg):
         ha="left",
         va="bottom",
     )
-    _panel_label_figure(fig, first, "b", dy=0.025)
+    panel_label(first, "b")
     return predictions, markers
 
 
@@ -567,7 +562,7 @@ def draw_panel_c(fig, ax, nll_mean, nll_se, feature_names, voxel_um):
     )
 
     ax.spines[["top", "right"]].set_visible(False)
-    _panel_label_figure(fig, ax, "c", dy=0.025)
+    panel_label(ax, "c")
 
 
 def _voxel_nll_summary(voxel_nll, feature_names, reference=None):

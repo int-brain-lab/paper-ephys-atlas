@@ -18,7 +18,6 @@ computed only on held-out test probes.
 
 from dataclasses import dataclass
 from pathlib import Path
-import copy
 import csv
 import hashlib
 import numpy as np
@@ -26,7 +25,6 @@ import torch
 import matplotlib.pyplot as plt
 from sklearn.linear_model import Ridge
 from sklearn.neighbors import KDTree
-from one.api import ONE
 from iblatlas.atlas import AllenAtlas
 from iblatlas.plots import plot_points_on_slice
 from ibl_style.style import figure_style
@@ -51,8 +49,8 @@ from _release import (
     data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
 )
-from figure2 import _safe_percentile_limits, _to_um, _panel_label
-from _panel_labels import place_panel_labels
+from figure2 import _safe_percentile_limits, _to_um
+from _panel_labels import panel_label, place_panel_labels
 
 METHODS = [
     "Region mean baseline",
@@ -1009,7 +1007,7 @@ def plot_supplementary_view(
                 )
                 if row == 0:
                     # The two views form one supplementary figure: coronal a, sagittal b.
-                    _panel_label(ax, "a" if view == "coronal" else "b")
+                    panel_label(ax, "a" if view == "coronal" else "b")
 
         ax_obs = fig.add_subplot(gs[row, len(METHODS)])
         last = _draw_slice_heatmap_view(
@@ -1050,7 +1048,6 @@ def main():
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
 
-    one = ONE()
     brain_atlas = AllenAtlas()
 
     # ================================================================

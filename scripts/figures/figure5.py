@@ -1,32 +1,21 @@
-from one.api import ONE
 from pathlib import Path
-from dataclasses import dataclass
-import torch
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
-from matplotlib.patches import Rectangle
-from matplotlib.lines import Line2D
 import numpy.ma as ma
 import pandas as pd
 
-from typing import Optional
 from iblatlas.atlas import AllenAtlas
 from iblatlas.plots import plot_points_on_slice
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
-from ephysatlas.spatial_encoder.utils import (
-    AtlasPCAConfig,
-    ContextAtlasManager,
-    LoadInsertionData,
-    build_channels_plus_emptyvoxels_with_neighbors,
-    FEATURE_LIST,
-    get_device,
-    region_ids_from_xyz,
-)
-
-# Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
+from ephysatlas.alignment.data import load_probe
+from ephysatlas.alignment.geometry import valid_xyz_mask
+from ephysatlas.alignment.models import ChannelModel
+from ephysatlas.alignment.result import AlignmentResult
+from ephysatlas.spatial_encoder.utils import FEATURE_LIST
 from ephys_atlas.paths import RESULTS_DIR
 
 from _release import (
@@ -34,14 +23,8 @@ from _release import (
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
-    channel_release,
-    check_features,
-    data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
-    reconstructed_track,
 )
-
-from torch.utils.data import DataLoader, ConcatDataset, Dataset
 
 from _panel_labels import panel_label, place_panel_labels
 
@@ -60,630 +43,8 @@ PANEL_C_DISTANCE_MAX_UM = 1000.0
 # The channel distance of an insertion: the median distance of its channels (ephysatlas.alignment.metrics).
 DISTANCE = "median_distance_um"
 
-def _concat_context(cell_pc: np.ndarray, gene_pc: np.ndarray) -> np.ndarray:
-    return np.concatenate([cell_pc, gene_pc], axis=1).astype(np.float32)
-
-@torch.no_grad()
-def _sample_and_standardize_ctx_for_xyz(
-    ctx_manager,
-    xyz_m: np.ndarray,
-    ctx_mean: torch.Tensor,
-    ctx_std: torch.Tensor,
-    *,
-    chunk: int = 8192,
-) -> torch.Tensor:
-    assert xyz_m.ndim == 2 and xyz_m.shape[1] == 3
-
-    ctx_list = []
-    for s in range(0, xyz_m.shape[0], chunk):
-        xyz_chunk = xyz_m[s : s + chunk].astype(np.float32, copy=False)
-        pack = ctx_manager.sample_context_numpy_m(xyz_chunk, mode='clip')
-        ctx_chunk = _concat_context(pack['cell_pc'], pack['gene_pc'])
-        ctx_list.append(ctx_chunk)
-
-    ctx = np.concatenate(ctx_list, axis=0).astype(np.float32)
-    ctx_t = torch.from_numpy(ctx).float()
-
-    ctx_mean = ctx_mean.detach().cpu()
-    ctx_std = ctx_std.detach().cpu()
-
-    has_ctx = ctx_t.abs().sum(dim=1) != 0
-    ctx_t[has_ctx] = (ctx_t[has_ctx] - ctx_mean) / (ctx_std + 1e-8)
-
-    return ctx_t
-
-class GridDS(Dataset):
-    """Grid-only voxels: (context, xyz_m, empty ephys, pid=0, has_ephys=False)."""
-
-    def __init__(self, ctx, xyz_m, f_e):
-        self.ctx, self.xyz = ctx, xyz_m
-        self._empty = torch.zeros(f_e, dtype=torch.float32)
-        self._empty_pid = torch.tensor(0.0, dtype=torch.float32)  # scalar, not [1]
-        self.has = torch.zeros(len(self.ctx), dtype=torch.bool)
-
-    def __len__(self):
-        return self.ctx.shape[0]
-
-    def __getitem__(self, i):
-        return (self.ctx[i], self.xyz[i], self._empty, self._empty_pid, self.has[i])
-
-class NeighborCollate:
-    """
-    Takes per-sample (idx, ctx, allen, xyz_m, ephys, has_ephys) and adds:
-      - e_n [B,M,F_e], p_n [B,M,3], mask [B,M]
-      - y_e [B,F_e] from dataset
-    Uses a TRAIN-ONLY neighbor bank and excludes same-probe neighbors for recorded voxels.
-    Assumes inputs are already standardized.
-    """
-
-    def __init__(
-        self,
-        ctx_manager,
-        bank_xyz_m,
-        bank_feat_stdzd,
-        bank_pid,
-        kdtree_bank,
-        e_feat_dim: int,
-        M_max=64,
-        radius_um=600.0,
-        allow_same_probe=False,
-    ):
-        self.ctx_manager = ctx_manager
-        self.bank_xyz = bank_xyz_m
-        self.bank_feat = bank_feat_stdzd
-        self.bank_pid = bank_pid
-        self.nn = kdtree_bank
-        self.F_e = int(e_feat_dim)
-        self.M = int(M_max)
-        self.r_m = float(radius_um) * 1e-6
-        self.allow_same_probe = allow_same_probe
-
-    def __call__(self, batch_items):
-        # unpack
-        (ctxs, xyzs, ephys, pids, has) = zip(*batch_items)
-
-        B = len(ctxs)
-        ctx_q = torch.stack(ctxs, dim=0)  # [B,F_ctx] (already standardized)
-        p_q = torch.stack(xyzs, dim=0)  # [B,3] m
-        y_e = torch.stack(
-            [
-                t if t.numel() else torch.zeros(self.F_e, dtype=torch.float32)
-                for t in ephys
-            ],
-            dim=0,
-        )  # [B,F_e]
-        has_ephys = torch.stack(has, dim=0).bool()  # [B]
-
-        # placeholders
-        e_n = torch.zeros(B, self.M, self.F_e, dtype=torch.float32)
-        p_n = torch.zeros(B, self.M, 3, dtype=torch.float32)
-        mask = torch.zeros(B, self.M, dtype=torch.bool)
-
-        # voxel keys for exclusion / target lookup
-        xi, zi, yi = downsample_keys_from_xyz(self.ctx_manager, p_q.numpy())
-
-        # neighbor candidates from train bank
-        neigh_lists = self.nn.query_radius(p_q.numpy(), r_m=self.r_m, k_cap=8 * self.M)
-
-        for b in range(B):
-            _ = (xi[b], zi[b], yi[b])
-
-            # Exclude same-probe neighbors for recorded voxels
-            exclude_pids = set()
-            if has_ephys[b] and not self.allow_same_probe:
-                exclude_pids = {pids[b].item()}
-
-            # build neighbor set
-            cand = [
-                ci
-                for ci in neigh_lists[b]
-                if int(self.bank_pid[ci]) not in exclude_pids
-            ]
-            L = len(cand)
-
-            if L > self.M:
-                # random subset, not just first-M
-                sel = np.random.choice(cand, size=self.M, replace=False)
-                cand = sel.tolist()
-
-            L = len(cand)
-
-            if L > 0:
-                e_n[b, :L] = torch.from_numpy(self.bank_feat[cand])
-                p_n[b, :L] = torch.from_numpy(self.bank_xyz[cand])
-                mask[b, :L] = True
-
-        batch = (ctx_q, p_q, e_n, p_n, mask, has_ephys, y_e, pids)
-        return batch
-
-def mirror_xyz_to_left(xyz_m: np.ndarray) -> np.ndarray:
-    """Return a copy where x is reflected to the left hemisphere (x<=0 in world coords)."""
-    out = xyz_m.copy()
-    mirror_ind = np.where(out[..., 0] > 0)[0]
-    out[..., 0][mirror_ind] = -np.abs(out[..., 0][mirror_ind])
-    return out
-
-
-def mirror_x_indices_to_left(xi: np.ndarray, Xh: int) -> np.ndarray:
-    """Mirror an atlas x-index array into the left half (index space)."""
-    xi = xi.copy()
-    right = xi >= (Xh // 2)
-    xi[right] = Xh - xi[right] - 1
-    return xi
-
-def downsample_keys_from_xyz(ctx_manager, xyz_m, ds_rate=8):
-    Xh, Zh, Yh = ctx_manager.cell_pca.shape[1:]
-    xyz_m = mirror_xyz_to_left(xyz_m)  # <<< add
-    ijk = ctx_manager.bc.xyz2i(xyz_m, mode="clip")
-    xi = np.clip(np.round(ijk[:, 0] / ds_rate).astype(int), 0, Xh - 1)
-    yi = np.clip(np.round(ijk[:, 1] / ds_rate).astype(int), 0, Yh - 1)
-    zi = np.clip(np.round(ijk[:, 2] / ds_rate).astype(int), 0, Zh - 1)
-    # ensure xi is mirrored in index space too (defensive, though mirror_xyz already did it)
-    xi = mirror_x_indices_to_left(xi, Xh)
-    return xi, zi, yi
-
-@torch.no_grad()
-def predict_features_at_xyz(
-    model,
-    ctx_manager,
-    handles: dict,
-    xyz_m: np.ndarray,
-    *,
-    batch_size: int = 512,
-    radius_um: float,
-    M_max: int,
-    device: torch.device,
-) -> torch.Tensor:
-    model.eval()
-
-    xyz_m = np.asarray(xyz_m, dtype=np.float32)
-    xyz_t = torch.from_numpy(xyz_m).float()
-
-    ctx_q = _sample_and_standardize_ctx_for_xyz(
-        ctx_manager,
-        xyz_m,
-        model.ctx_mean,
-        model.ctx_std,
-        chunk=8192,
-    )
-
-    F_e = int(model.e_mean.numel())
-    qds = GridDS(ctx_q, xyz_t, F_e)
-
-    collate = NeighborCollate(
-        ctx_manager,
-        handles['bank_xyz'],
-        handles['bank_feat'],
-        handles['bank_pid'],
-        handles['nn_bank'],
-        e_feat_dim=F_e,
-        M_max=M_max,
-        radius_um=radius_um,
-    )
-
-    dl = DataLoader(
-        qds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=0,
-        pin_memory=False,
-        drop_last=False,
-        collate_fn=collate,
-    )
-
-    mu_all = []
-    device_type = device.type
-    use_autocast = device_type == 'cuda'
-
-    for batch in dl:
-        ctx_b, p_b, e_n, p_n, mask, *_ = [x.to(device) if torch.is_tensor(x) else x for x in batch]
-
-        with torch.amp.autocast(device_type=device_type, enabled=use_autocast):
-            _, mu = model(ctx_b, p_b, e_n, p_n, mask)
-
-        mu_all.append(mu.detach().cpu())
-
-    return torch.cat(mu_all, dim=0)
-
-def build_cost_matrix(A, B):
-    A = np.asarray(A, dtype=np.float64)
-    B = np.asarray(B, dtype=np.float64)
-
-    AA = np.sum(A * A, axis=1, keepdims=True)
-    BB = np.sum(B * B, axis=1, keepdims=True).T
-    AB = A @ B.T
-
-    return (AA + BB - 2.0 * AB).clip(min=0.0)
-
-def dynamic_time_warping_debug(C, lam_d=0.0, lam_u=0.1, lam_l=0.1, band=None, open_begin=True):
-    C = np.asarray(C, dtype=np.float64)
-    C = np.where(np.isfinite(C), C, np.inf)
-
-    N, M = C.shape
-    D = np.full((N, M), np.inf, dtype=np.float64)
-    P = np.full((N, M), -1, dtype=np.int8)
-
-    if band is None:
-        band = np.ones((N, M), dtype=bool)
-    else:
-        band = np.asarray(band, dtype=bool)
-
-    if band[0, 0]:
-        D[0, 0] = C[0, 0]
-
-    for j in range(1, M):
-        if not band[0, j]:
-            continue
-        if open_begin:
-            D[0, j] = C[0, j]
-            P[0, j] = -1
-        else:
-            D[0, j] = C[0, j] + D[0, j - 1] + lam_l
-            P[0, j] = 2
-
-    for i in range(1, N):
-        if not band[i, 0]:
-            continue
-        D[i, 0] = C[i, 0] + D[i - 1, 0] + lam_u
-        P[i, 0] = 1
-
-    for i in range(1, N):
-        for j in range(1, M):
-            if not band[i, j]:
-                continue
-
-            candidates = [
-                D[i - 1, j - 1] + lam_d,
-                D[i - 1, j] + lam_u,
-                D[i, j - 1] + lam_l,
-            ]
-
-            k = int(np.argmin(candidates))
-            D[i, j] = C[i, j] + candidates[k]
-            P[i, j] = k
-
-    j_end = int(np.nanargmin(D[N - 1]))
-    total = float(D[N - 1, j_end])
-
-    i, j = N - 1, j_end
-    path = [(i, j)]
-
-    while i > 0 or (not open_begin and j > 0):
-        k = P[i, j]
-
-        if k == 0:
-            i, j = i - 1, j - 1
-        elif k == 1:
-            i, j = i - 1, j
-        elif k == 2:
-            i, j = i, j - 1
-        else:
-            break
-
-        path.append((i, j))
-
-    path.reverse()
-    j_start = path[0][1]
-
-    return j_start, j_end, path, total, D, P
-
-def rigid_assignment(A, B):
-    best_k, best_mse = 0, np.inf
-    Nr = A.shape[0]
-
-    for k in range(0, B.shape[0] - Nr + 1):
-        m = ((B[k : k + Nr] - A) ** 2).mean()
-        if m < best_mse:
-            best_mse, best_k = m, k
-
-    j_start = best_k
-    j_end = best_k + Nr - 1
-    path = [(i, best_k + i) for i in range(Nr)]
-
-    return j_start, j_end, path
-
-def _scatter_recorded_onto_trace(
-    recorded_full: np.ndarray,
-    j_map_all_i: np.ndarray,
-    trace_len: int,
-    *,
-    kp_mask: Optional[np.ndarray] = None,
-):
-    recorded_full = np.asarray(recorded_full)
-    j_map_all_i = np.asarray(j_map_all_i, dtype=int)
-
-    C_rec, F = recorded_full.shape
-    L = int(trace_len)
-
-    if kp_mask is None:
-        kp_mask = np.ones((C_rec,), dtype=bool)
-    else:
-        kp_mask = np.asarray(kp_mask, dtype=bool)
-
-    sums = np.zeros((L, F), dtype=np.float64)
-    counts = np.zeros((L,), dtype=np.int64)
-
-    for c in range(C_rec):
-        if not kp_mask[c]:
-            continue
-        j = int(j_map_all_i[c])
-        if 0 <= j < L:
-            sums[j] += recorded_full[c]
-            counts[j] += 1
-
-    recorded_on_trace_raw = np.full((L, F), np.nan, dtype=np.float64)
-    recorded_on_trace_filled = np.zeros((L, F), dtype=np.float64)
-
-    hit = counts > 0
-    recorded_on_trace_raw[hit] = sums[hit] / counts[hit, None]
-    recorded_on_trace_filled[hit] = sums[hit] / counts[hit, None]
-
-    return recorded_on_trace_raw, recorded_on_trace_filled, counts
-
-@torch.no_grad()
-def predict_probe_confidence_classes(
-    *,
-    conf_model,
-    rec_std: torch.Tensor,  # [C,F_e]
-    pred_std: torch.Tensor,  # [C,F_e]
-    ctx_std: torch.Tensor,  # [C,F_ctx]
-    valid_mask: torch.Tensor,  # [C] bool
-    device: torch.device,
-):
-    """
-    Returns
-    -------
-    logits : [C,2]
-    probs  : [C,2]
-    conf_scalar : [C]
-        scalar confidence = p(good)
-    """
-    conf_model.eval()
-
-    rec = rec_std[None].to(device)
-    pred = pred_std[None].to(device)
-    ctx = ctx_std[None].to(device)
-    valid = valid_mask[None].to(device)
-
-    logits = conf_model(rec=rec, pred=pred, ctx=ctx, valid=valid)[0]
-    probs = torch.softmax(logits, dim=-1)
-    conf_scalar = probs[:, 0]
-
-    return logits.detach().cpu(), probs.detach().cpu(), conf_scalar.detach().cpu()
-
-@torch.no_grad()
-def classify_aligned_probe_channels(
-    *,
-    conf_model,
-    model,
-    ctx_manager,
-    recorded_full: np.ndarray,
-    est_xyz: np.ndarray,
-    mu_std_est: np.ndarray | torch.Tensor,
-    device: torch.device,
-):
-    conf_model.eval()
-
-    rec_raw = np.asarray(recorded_full, dtype=np.float32)
-    xyz_np = np.asarray(est_xyz, dtype=np.float32)
-
-    C, F_e = rec_raw.shape
-
-    if torch.is_tensor(mu_std_est):
-        pred_std_np = mu_std_est.detach().cpu().numpy().astype(np.float32)
-    else:
-        pred_std_np = np.asarray(mu_std_est, dtype=np.float32)
-
-    rec_is_finite = np.isfinite(rec_raw).all(axis=1)
-    rec_has_signal = ~np.all(np.nan_to_num(rec_raw, nan=0.0) == 0.0, axis=1)
-    xyz_is_finite = np.isfinite(xyz_np).all(axis=1)
-    pred_is_finite = np.isfinite(pred_std_np).all(axis=1)
-
-    valid_mask = rec_is_finite & rec_has_signal & xyz_is_finite & pred_is_finite
-    valid_t = torch.from_numpy(valid_mask).bool()
-
-    e_mean = model.e_mean.detach().cpu().numpy().astype(np.float32)
-    e_std = model.e_std.detach().cpu().numpy().astype(np.float32)
-
-    rec_raw_safe = np.nan_to_num(rec_raw, nan=0.0, posinf=0.0, neginf=0.0)
-    rec_std = (rec_raw_safe - e_mean) / (e_std + 1e-8)
-    rec_std[~valid_mask] = 0.0
-
-    pred_std_np = np.nan_to_num(pred_std_np, nan=0.0, posinf=0.0, neginf=0.0)
-    pred_std_np[~valid_mask] = 0.0
-
-    ctx_std_t = _sample_and_standardize_ctx_for_xyz(
-        ctx_manager,
-        xyz_np,
-        model.ctx_mean,
-        model.ctx_std,
-        chunk=8192,
-    ).float()
-    ctx_std_t[~valid_t] = 0.0
-
-    logits, probs, _ = predict_probe_confidence_classes(
-        conf_model=conf_model,
-        rec_std=torch.from_numpy(rec_std).float(),
-        pred_std=torch.from_numpy(pred_std_np).float(),
-        ctx_std=ctx_std_t,
-        valid_mask=valid_t,
-        device=device,
-    )
-
-    probs_cpu = probs.detach().cpu().float()
-    pred_cls = probs_cpu.argmax(dim=1).numpy().astype(np.int64)
-    pred_cls[~valid_mask] = -1
-
-    probs_np = probs_cpu.numpy().astype(np.float32)
-    probs_np[~valid_mask] = np.nan
-
-    return pred_cls, probs_np
-
-@torch.no_grad()
-def align(
-    model,
-    ctx_manager,
-    xyz_samples_ext,
-    recorded_full,
-    handles,
-    optimization_features,
-    RADIUS_UM,
-    M_MAX,
-    device,
-    conf_model=None,
-    return_debug: bool = True,
-    brain_atlas=None,
-):
-    C_full = recorded_full.shape[0]
-    L_trace = xyz_samples_ext.shape[0]
-
-    kp_mask = ~np.all(recorded_full == 0.0, axis=1)
-    if kp_mask.sum() < 2:
-        print(
-            'Need at least 2 recorded (non-zero) channels with non-zero features for spatial encoding.'
-        )
-        return None
-
-    recorded_std = (
-        (
-            (torch.from_numpy(recorded_full.copy()) - model.e_mean.cpu())
-            / (model.e_std.cpu() + 1e-8)
-        )
-        .numpy()
-        .astype(np.float64)
-    )
-    recorded_opt = recorded_std[kp_mask][:, optimization_features]
-
-    # full-trace prediction
-    pred_std_full = predict_features_at_xyz(
-        model,
-        ctx_manager,
-        handles,
-        xyz_samples_ext,
-        batch_size=512,
-        radius_um=RADIUS_UM,
-        M_max=M_MAX,
-        device=device,
-    )
-    pred_std_full_np = pred_std_full.detach().cpu().numpy().astype(np.float64)
-    pred_std_opt = pred_std_full_np[:, optimization_features]
-
-    ephys_cost_matrix = build_cost_matrix(recorded_opt, pred_std_opt)
-
-    cost_matrix = ephys_cost_matrix
-
-    finite_cost = cost_matrix[np.isfinite(cost_matrix)]
-    max_cost = float(np.median(np.nan_to_num(finite_cost)))
-
-    lam_u = 0.5 * max_cost
-    lam_l = 0.1 * max_cost
-
-    j_start, j_end, path, total_cost, D, P = dynamic_time_warping_debug(
-        cost_matrix,
-        lam_d=0.0,
-        lam_u=lam_u,
-        lam_l=lam_l,
-        open_begin=True,
-    )
-
-    min_overlap_channels = int(0.9 * int(kp_mask.sum()))
-    if (j_end - j_start + 1) < min_overlap_channels:
-        print(f'Trace too short - resorting to rigid optimization')
-        j_start, j_end, path = rigid_assignment(recorded_opt, pred_std_opt)
-
-    i_seq, j_seq = np.array(path, dtype=int).T
-    j_for_i = np.full(recorded_opt.shape[0], np.nan)
-    j_for_i[i_seq] = j_seq
-    j_for_i = (
-        pd.Series(j_for_i)
-        .ffill()
-        .bfill()
-        .astype(int)
-        .clip(0, pred_std_opt.shape[0] - 1)
-        .to_numpy()
-    )
-
-    # map from ALL recorded channels -> full trace indices
-    j_map = np.interp(np.arange(C_full), np.where(kp_mask)[0], j_for_i.astype(float))
-    j_map_i = np.clip(np.round(j_map).astype(int), 0, pred_std_opt.shape[0] - 1)
-
-    est_xyz = xyz_samples_ext[j_map_i]
-
-    if not return_debug:
-        return est_xyz
-
-    # aligned-window prediction as before
-    mu_std_est = pred_std_full_np[j_map_i]
-
-    # create full-trace recorded array with NaNs outside aligned channels
-    recorded_on_trace_raw, recorded_on_trace_filled, recorded_on_trace_counts = (
-        _scatter_recorded_onto_trace(
-            recorded_full=recorded_full,
-            j_map_all_i=j_map_i,
-            trace_len=L_trace,
-            kp_mask=kp_mask,
-        )
-    )
-
-    pred_cls_est = None
-    cls_probs_est = None
-    pred_cls_trace = None
-    cls_probs_trace = None
-
-    if conf_model is not None:
-        # per-channel class/confidence on aligned estimated probe (same as before)
-        pred_cls_est, cls_probs_est = classify_aligned_probe_channels(
-            conf_model=conf_model,
-            model=model,
-            ctx_manager=ctx_manager,
-            recorded_full=recorded_full,
-            est_xyz=est_xyz,
-            mu_std_est=mu_std_est,
-            device=device,
-        )
-
-        # full-trace class/confidence
-        # Use the NaN-padded trace for plotting and the zero-filled trace for inference.
-        pred_cls_trace, cls_probs_trace = classify_aligned_probe_channels(
-            conf_model=conf_model,
-            model=model,
-            ctx_manager=ctx_manager,
-            recorded_full=recorded_on_trace_raw,  # not recorded_on_trace_filled
-            est_xyz=xyz_samples_ext,
-            mu_std_est=pred_std_full_np,
-            device=device,
-        )
-
-    return dict(
-        est_xyz=est_xyz,
-        kp_mask=kp_mask,
-        j_map_all_i=j_map_i,
-        cost_matrix=cost_matrix,
-        path=np.array(path, dtype=int),
-        total_cost=float(total_cost),
-        j_start=int(j_start),
-        j_end=int(j_end),
-        pred_cls_est=pred_cls_est,
-        cls_probs_est=cls_probs_est,
-        mu_std_est=mu_std_est,
-        # full-trace outputs
-        xyz_samples_ext=xyz_samples_ext,
-        mu_std_trace=pred_std_full_np,
-        pred_cls_trace=pred_cls_trace,
-        cls_probs_trace=cls_probs_trace,
-        recorded_on_trace_raw=recorded_on_trace_raw,
-        recorded_on_trace_counts=recorded_on_trace_counts,
-        ephys_cost_matrix=ephys_cost_matrix,
-    )
-
-def _to_um(x):
-    x = np.asarray(x, dtype=float)
-    if np.nanmax(np.abs(x)) < 50:
-        x = x * 1e6
-    return x
-
-
-def _safe_limits(vals, q=(1, 99)):
+def safe_limits(vals, q=(1, 99)):
+    """Colour limits: the ``q`` percentiles of the finite values (their range if those coincide)."""
     vals = np.asarray(vals, float)
     vals = vals[np.isfinite(vals)]
     if vals.size == 0:
@@ -696,23 +57,13 @@ def _safe_limits(vals, q=(1, 99)):
     return float(vmin), float(vmax)
 
 
-def _feature_idx(feature_list, name):
-    return list(feature_list).index(name)
-
-
-def _unstandardize(mu_std, model):
-    e_mean = model.e_mean.detach().cpu().numpy()
-    e_std = model.e_std.detach().cpu().numpy()
-    return np.asarray(mu_std) * (e_std + 1e-8) + e_mean
-
-
 def _stripe(vals, width=14):
     vals = np.asarray(vals, float).reshape(-1)
     img = np.repeat(vals[:, None], width, axis=1)
     return ma.masked_invalid(img)
 
 
-def _plot_scalar_stripe(
+def plot_scalar_stripe(
     ax,
     vals,
     title,
@@ -748,146 +99,7 @@ def _plot_scalar_stripe(
     return im
 
 
-def extend_xyz_samples_to_brain(
-    xyz_samples: np.ndarray,
-    *,
-    n_edge: int = 100,
-    max_extra: int = 4096,
-    brain_atlas: AllenAtlas,
-    region_mapping_for_boundary: str = "Allen",
-) -> np.ndarray:
-    """Linearly extend a valid histology trace in both directions until leaving the brain."""
-    xyz = np.asarray(xyz_samples, dtype=np.float64)
-    valid = np.ones(xyz.shape[0])
-    if valid.sum() < 2:
-        return xyz.astype(np.float32)
-
-    idx = np.where(valid)[0]
-    xyzv = xyz[int(idx[0]): int(idx[-1]) + 1]
-    if xyzv.shape[0] < 2:
-        return xyz.astype(np.float32)
-
-    n_edge = int(min(n_edge, xyzv.shape[0]))
-
-    def first_zero_region(xarr: np.ndarray) -> bool:
-        rids = region_ids_from_xyz(
-            brain_atlas,
-            np.atleast_2d(xarr),
-            mapping=region_mapping_for_boundary,
-            mode="clip",
-        )
-        return bool(np.any(rids == 0))
-
-    def estimate_step(edge_xyz: np.ndarray) -> np.ndarray:
-        d = edge_xyz[1:] - edge_xyz[:-1]
-        mag = np.linalg.norm(d, axis=1)
-        nz = mag > 0
-        if np.any(nz):
-            return d[nz].mean(axis=0)
-        return (edge_xyz[-1] - edge_xyz[0]) / max(1, edge_xyz.shape[0] - 1)
-
-    step_top = estimate_step(xyzv[:n_edge])
-    step_bot = estimate_step(xyzv[-n_edge:])
-    if np.linalg.norm(step_top) < 1e-12:
-        step_top = step_bot.copy()
-    if np.linalg.norm(step_bot) < 1e-12:
-        step_bot = step_top.copy()
-    if np.linalg.norm(step_top) < 1e-12 and np.linalg.norm(step_bot) < 1e-12:
-        return xyzv.astype(np.float32)
-
-    pre = []
-    cur = xyzv[0].copy()
-    for _ in range(max_extra):
-        cur = cur - step_top
-        if first_zero_region(cur):
-            break
-        pre.append(cur.copy())
-
-    post = []
-    cur = xyzv[-1].copy()
-    for _ in range(max_extra):
-        cur = cur + step_bot
-        if first_zero_region(cur):
-            break
-        post.append(cur.copy())
-
-    pre_arr = np.asarray(pre[::-1], dtype=np.float64).reshape(-1, 3)
-    post_arr = np.asarray(post, dtype=np.float64).reshape(-1, 3)
-    return np.concatenate([pre_arr, xyzv, post_arr], axis=0).astype(np.float32)
-
-
-def prepare_auto_alignment_debug_for_pid(
-    *,
-    pid,
-    pid_names,
-    ephys,
-    probe_positions,
-    model,
-    ctx_manager,
-    handles,
-    optimization_features,
-    radius_um,
-    m_max,
-    device,
-    brain_atlas=None,
-    conf_model=None,
-):
-    if brain_atlas is None:
-        brain_atlas = AllenAtlas()
-
-    pid_names = np.asarray(pid_names).astype(str)
-    idx = np.where(pid_names == str(pid))[0]
-    if len(idx) == 0:
-        raise ValueError(f"PID not found: {pid}")
-    pidx = int(idx[0])
-
-    recorded_full = np.asarray(ephys[pidx], dtype=np.float32)
-    # The manually aligned channel positions: the reference the alignment is scored against.
-    xyz_histology = np.asarray(probe_positions[pidx], dtype=np.float32)
-
-    # The alignment searches along the reconstructed histology track (xyz_picks), not along the
-    # manual positions, which would already encode the alignment being evaluated.
-    xyz_traj_ext = reconstructed_track(pid, brain_atlas)
-
-    out = align(
-        model,
-        ctx_manager,
-        xyz_traj_ext,
-        recorded_full,
-        handles,
-        optimization_features,
-        radius_um,
-        m_max,
-        device,
-        conf_model=conf_model,
-        return_debug=True,
-        brain_atlas=brain_atlas,
-    )
-
-    if out is None:
-        raise RuntimeError(f"Alignment failed for pid={pid}")
-
-    return {
-        "pid": str(pid),
-        "probe_index": pidx,
-        "recorded_full": recorded_full,
-        "xyz_histology": xyz_histology,
-        "xyz_traj_ext": xyz_traj_ext,
-        "alignment_out": out,
-    }
-
-def _panel_label_row(fig, subplot_spec, label):
-    bbox = subplot_spec.get_position(fig)
-    fig.text(
-        bbox.x0 - 0.015,
-        bbox.y1 + 0.005,
-        label,
-        fontweight="bold",
-        ha="right",
-        va="bottom",
-    )
-
-def _nearest_fill_internal_nans_only(x):
+def nearest_fill_internal_nans(x):
     """
     Fill only NaNs between the first and last valid sample.
     Leave leading/trailing NaNs untouched.
@@ -927,10 +139,10 @@ def _nearest_fill_internal_nans_only(x):
     return x
 
 
-def _nearest_fill_internal_nans_2d(X):
+def nearest_fill_internal_nans_2d(X):
     X = np.asarray(X, dtype=float).copy()
     for j in range(X.shape[1]):
-        X[:, j] = _nearest_fill_internal_nans_only(X[:, j])
+        X[:, j] = nearest_fill_internal_nans(X[:, j])
     return X
 
 
@@ -975,11 +187,11 @@ def _true_region_ids_on_trace(
 
     trace = np.asarray(out["xyz_samples_ext"], dtype=np.float64)
     xyz = np.asarray(xyz_manual, dtype=np.float64)
-    ok = np.isfinite(xyz).all(axis=1) & ~np.all(xyz == 0.0, axis=1)
+    ok = valid_xyz_mask(xyz)
     rids = _region_indices_for_xyz(xyz[ok], brain_atlas=brain_atlas, mapping=mapping)
     true_on_trace = np.full(len(trace), np.nan, dtype=float)
     true_on_trace[cKDTree(trace).query(xyz[ok])[1]] = rids
-    return _nearest_fill_internal_nans_only(true_on_trace)
+    return nearest_fill_internal_nans(true_on_trace)
 
 
 def _predicted_region_ids_on_probe_only(
@@ -1017,9 +229,8 @@ def _predicted_region_ids_on_probe_only(
 
     # Fill gaps only BETWEEN the first and last predicted probe positions.
     # Leading/trailing histological-trace positions intentionally stay NaN.
-    pred_on_trace = _nearest_fill_internal_nans_only(pred_on_trace)
+    pred_on_trace = nearest_fill_internal_nans(pred_on_trace)
     return pred_on_trace
-
 
 
 def plot_auto_alignment_figure(
@@ -1027,8 +238,8 @@ def plot_auto_alignment_figure(
     debug,
     model,
     feature_list,
-    brain_atlas=None,
-    save_path=None,
+    brain_atlas,
+    save_path,
     dpi=600,
     cosmos_accuracy=None,
     alignment_distance_um=None,
@@ -1047,25 +258,21 @@ def plot_auto_alignment_figure(
     """
     figure_style()
 
-    if brain_atlas is None:
-        brain_atlas = AllenAtlas()
-
-    pid = debug["pid"]
     out = debug["alignment_out"]
     xyz_trace = np.asarray(out["xyz_samples_ext"])
     recorded_full = np.asarray(debug["recorded_full"])
     recorded_on_trace = np.asarray(out["recorded_on_trace_raw"])
 
-    pred_raw = _unstandardize(out["mu_std_trace"], model)
+    pred_raw = model.unstandardize(out["mu_std_trace"])
 
-    rms_lf_idx = _feature_idx(feature_list, "rms_lf")
-    rms_ap_idx = _feature_idx(feature_list, "rms_ap")
+    rms_lf_idx = feature_list.index("rms_lf")
+    rms_ap_idx = feature_list.index("rms_ap")
 
     pred_rms_lf = pred_raw[:, rms_lf_idx]
     rec_rms_lf = recorded_full[:, rms_lf_idx]
 
     pred_rms_ap = pred_raw[:, rms_ap_idx]
-    recorded_on_trace_internal_filled = _nearest_fill_internal_nans_2d(
+    recorded_on_trace_internal_filled = nearest_fill_internal_nans_2d(
         recorded_on_trace
     )
     rec_rms_ap_trace = recorded_on_trace_internal_filled[:, rms_ap_idx]
@@ -1101,19 +308,19 @@ def plot_auto_alignment_figure(
 
     _plot_histology_trace(ax_trace, xyz_trace, brain_atlas)
 
-    lf_vmin, lf_vmax = _safe_limits(np.r_[pred_rms_lf, rec_rms_lf])
+    lf_vmin, lf_vmax = safe_limits(np.r_[pred_rms_lf, rec_rms_lf])
 
     rec_rms_lf_top_aligned = np.full(len(pred_rms_lf), np.nan, dtype=float)
     rec_rms_lf_top_aligned[: len(rec_rms_lf)] = rec_rms_lf
 
-    _plot_scalar_stripe(
+    plot_scalar_stripe(
         ax_pred,
         pred_rms_lf,
         "Predicted RMS LF",
         vmin=lf_vmin,
         vmax=lf_vmax,
     )
-    im_lf = _plot_scalar_stripe(
+    im_lf = plot_scalar_stripe(
         ax_rec,
         rec_rms_lf_top_aligned,
         "Recorded RMS LF",
@@ -1179,7 +386,7 @@ def plot_auto_alignment_figure(
         fontsize=6,
     )
 
-    _panel_label(ax_trace, "a")
+    panel_label(ax_trace, "a")
 
     # ==============================================================
     # Panel b: alignment result / feature stripes
@@ -1193,11 +400,11 @@ def plot_auto_alignment_figure(
     )
 
     ax_cost = fig.add_subplot(gs_b[0, 0])
-    im_cost = _plot_cost_matrix(ax_cost, out["cost_matrix"], out.get("path"))
+    im_cost = _plot_cost_matrix(ax_cost, out["cost_matrix"], out["path"])
     cbar_cost = fig.colorbar(im_cost, cax=fig.add_subplot(gs_b[0, 1]))
     cbar_cost.set_label("Cost (squared distance of the\nstandardized features)", fontsize=5.5)
     cbar_cost.ax.tick_params(labelsize=5, length=2, pad=1)
-    _panel_label(ax_cost, "b")
+    panel_label(ax_cost, "b")
 
     gs_stripes = GridSpecFromSubplotSpec(
         1,
@@ -1243,13 +450,9 @@ def plot_auto_alignment_figure(
     # Confidence: the probability that each channel is well aligned (the confidence model's
     # "good" class); channels with p >= 0.5 are the high-confidence channels of panel c.
     ax_conf = fig.add_subplot(gs_stripes[0, 2])
-    if out.get("cls_probs_trace") is not None:
-        probs = np.asarray(out["cls_probs_trace"], dtype=float)
-        p_good = _nearest_fill_internal_nans_only(probs[:, 0])
-    else:
-        p_good = np.full(len(xyz_trace), np.nan)
+    p_good = nearest_fill_internal_nans(out["p_good_on_trace"])
 
-    im_conf = _plot_scalar_stripe(
+    im_conf = plot_scalar_stripe(
         ax_conf,
         p_good,
         "Confidence",
@@ -1296,7 +499,7 @@ def plot_auto_alignment_figure(
     ax_c1 = fig.add_subplot(gs_c[0, 0])
     ax_c2 = fig.add_subplot(gs_c[0, 1])
 
-    _plot_panel_e_histograms(
+    _plot_heldout_histograms(
         ax_c1,
         ax_c2,
         cosmos_accuracy=cosmos_accuracy,
@@ -1304,20 +507,17 @@ def plot_auto_alignment_figure(
         acc_good=acc_good,
         acc_suspicious=acc_suspicious,
     )
-    _panel_label(ax_c1, "c")
+    panel_label(ax_c1, "c")
 
     fig.subplots_adjust(left=0.05, right=0.985, top=0.965, bottom=0.06)
     place_panel_labels(fig)
 
-    if save_path is not None:
-        fig.savefig(save_path, dpi=dpi, bbox_inches="tight", pad_inches=0.02)
-        plt.close(fig)
-        return save_path
+    fig.savefig(save_path, dpi=dpi, bbox_inches="tight", pad_inches=0.02)
+    plt.close(fig)
 
-    return fig
 
 def _plot_histology_trace(ax, xyz_trace_m, brain_atlas):
-    xyz_um = _to_um(xyz_trace_m)
+    xyz_um = np.asarray(xyz_trace_m, dtype=float) * 1e6
     coord_um = int(np.nanmean(xyz_um[:, 1]))
 
     empty = np.zeros((0, 3))
@@ -1350,240 +550,10 @@ def _plot_histology_trace(ax, xyz_trace_m, brain_atlas):
     ax.set_aspect("equal", adjustable="box")
 
 
-def _draw_panel_b_first_window(ax, *, pred_vec, rec_vec, step=20):
-    ax.axis("off")
-
-    pred_vec = np.asarray(pred_vec, float)
-    rec_vec = np.asarray(rec_vec, float)
-
-    n_pred = 12
-    n_rec = 7
-
-    pred_idx = np.linspace(0, min(len(pred_vec) - 1, step * (n_pred - 1)), n_pred).astype(int)
-    rec_idx = np.linspace(0, min(len(rec_vec) - 1, step * (n_rec - 1)), n_rec).astype(int)
-
-    pred_s = pred_vec[pred_idx]
-    rec_s = rec_vec[rec_idx]
-
-    vmin, vmax = _safe_limits(np.r_[pred_s, rec_s])
-    norm = plt.Normalize(vmin, vmax)
-    cmap = plt.get_cmap("viridis")
-
-    dist = (pred_s[:n_rec] - rec_s) ** 2
-    dmin, dmax = _safe_limits(dist)
-    dnorm = plt.Normalize(dmin, dmax)
-    dcmap = plt.get_cmap("inferno")
-
-    # compressed vertical range
-    x0 = 0.03
-    y_long = 0.60
-    y_short = 0.45
-    w = 0.030
-    h = 0.050
-    gap = 0.004
-
-    ax.text(x0, y_long + 0.085, "Predicted feature values (N)", ha="left", va="center")
-    ax.text(x0, y_short + 0.085, "Recorded feature values (M)", ha="left", va="center")
-
-    for i, val in enumerate(pred_s):
-        ax.add_patch(Rectangle(
-            (x0 + i * (w + gap), y_long), w, h,
-            facecolor=cmap(norm(val)), edgecolor="black", lw=0.35,
-        ))
-
-    for i, val in enumerate(rec_s):
-        ax.add_patch(Rectangle(
-            (x0 + i * (w + gap), y_short), w, h,
-            facecolor=cmap(norm(val)), edgecolor="black", lw=0.35,
-        ))
-
-    ax.plot(
-        [0.55, 0.55],
-        [0.0, 1.05],
-        transform=ax.transAxes,
-        color="0.45",
-        lw=0.8,
-        ls="--",
-    )
-
-    x_cmp = 0.56
-    x_dist = 0.86
-    y0 = 0.63
-    dy = 0.065
-
-    ax.text(x_cmp + 0.0175, 0.73, "pred", ha="center", va="center")
-    ax.text(x_cmp + 0.0975, 0.73, "true", ha="center", va="center")
-    ax.text(x_dist + 0.0275, 0.73, "$L_2$ \n distance", ha="center", va="center")
-
-    for i in range(n_rec):
-        y = y0 - i * dy
-
-        ax.add_patch(Rectangle(
-            (x_cmp, y), 0.035, 0.040,
-            facecolor=cmap(norm(pred_s[i])), edgecolor="black", lw=0.35,
-        ))
-        ax.text(x_cmp + 0.055, y + 0.020, "│", ha="center", va="center")
-        ax.add_patch(Rectangle(
-            (x_cmp + 0.08, y), 0.035, 0.040,
-            facecolor=cmap(norm(rec_s[i])), edgecolor="black", lw=0.35,
-        ))
-
-        ax.add_patch(Rectangle(
-            (x_dist, y), 0.055, 0.040,
-            facecolor=dcmap(dnorm(dist[i])), edgecolor="black", lw=0.35,
-        ))
-
-    ax.annotate(
-        "",
-        xy=(x_dist - 0.018, 0.50),
-        xytext=(x_cmp + 0.150, 0.50),
-        xycoords="axes fraction",
-        arrowprops=dict(
-            arrowstyle="->",
-            lw=0.75,
-            shrinkA=4,
-            shrinkB=4,
-            color="black",
-        ),
-    )
-
-
-def _draw_panel_c_shift_schematic(ax, *, pred_vec, rec_vec, step=20):
-    ax.axis("off")
-
-    pred_vec = np.asarray(pred_vec, float)
-    rec_vec = np.asarray(rec_vec, float)
-
-    n_pred = 12
-    n_rec = 7
-    n_shifts = 4
-
-    pred_idx = np.linspace(0, min(len(pred_vec) - 1, step * (n_pred - 1)), n_pred).astype(int)
-    rec_idx = np.linspace(0, min(len(rec_vec) - 1, step * (n_rec - 1)), n_rec).astype(int)
-
-    pred_s = pred_vec[pred_idx]
-    rec_s = rec_vec[rec_idx]
-
-    vmin, vmax = _safe_limits(np.r_[pred_s, rec_s])
-    norm = plt.Normalize(vmin, vmax)
-    cmap = plt.get_cmap("viridis")
-
-    shift_colors = ["tab:blue", "tab:orange", "tab:green", "tab:purple", "tab:brown"]
-
-    x0 = 0.035
-    y_long = 0.74
-    w = 0.030
-    h = 0.052
-    gap = 0.004
-
-    ax.text(x0, y_long + 0.105, "Predicted trace", ha="left", va="center")
-    for i, val in enumerate(pred_s):
-        ax.add_patch(Rectangle(
-            (x0 + i * (w + gap), y_long), w, h,
-            facecolor=cmap(norm(val)), edgecolor="black", lw=0.3,
-        ))
-
-    ax.text(x0, 0.59, "Recorded trace shifted along predicted trace", ha="left", va="center")
-
-    for s, color in enumerate(shift_colors[:4]):
-        y = 0.48 - s * 0.095
-        dx = s * (w + gap)
-        for i, val in enumerate(rec_s):
-            ax.add_patch(Rectangle(
-                (x0 + dx + i * (w + gap), y), w, h,
-                facecolor=cmap(norm(val)), edgecolor=color, lw=1.0,
-            ))
-
-    ax.text(0.28, 0.12, "…", fontsize=12, ha="center", va="center")
-
-    mat_x, mat_y = 0.64, 0.30
-    mat_w, mat_h = 0.30, 0.43
-
-    n_rows = n_rec
-    n_cols = 8
-    cell_w = mat_w / n_cols
-    cell_h = mat_h / n_rows
-
-    ax.text(
-        mat_x + mat_w / 2,
-        mat_y + mat_h + 0.075,
-        "Cost matrix computation",
-        ha="center",
-        va="center",
-        fontweight="bold",
-    )
-
-    for c in range(n_cols):
-        for r in range(n_rows):
-            ax.add_patch(Rectangle(
-                (mat_x + c * cell_w, mat_y + (n_rows - 1 - r) * cell_h),
-                cell_w,
-                cell_h,
-                facecolor="white",
-                edgecolor="0.75",
-                lw=0.35,
-            ))
-
-    all_d = []
-    for c in range(n_shifts):
-        vals = (pred_s[c:c + n_rec] - rec_s[:min(n_rec, len(pred_s[c:c + n_rec]))]) ** 2
-        all_d.extend(vals.tolist())
-
-    dmin, dmax = _safe_limits(np.asarray(all_d))
-    dnorm = plt.Normalize(dmin, dmax)
-    dcmap = plt.get_cmap("inferno")
-
-    for c, color in enumerate(shift_colors[:n_shifts]):
-        vals = (pred_s[c:c + n_rec] - rec_s[:min(n_rec, len(pred_s[c:c + n_rec]))]) ** 2
-
-        for r in range(n_rows):
-            x = mat_x + c * cell_w
-            y = mat_y + (n_rows - 1 - r) * cell_h
-
-            fc = "white"
-            if r < len(vals):
-                fc = dcmap(dnorm(vals[r]))
-
-            ax.add_patch(Rectangle(
-                (x, y),
-                cell_w,
-                cell_h,
-                facecolor=fc,
-                edgecolor=color,
-                lw=1.0,
-            ))
-
-    ax.text(
-        mat_x + (n_shifts + 1.2) * cell_w,
-        mat_y + mat_h / 2,
-        "…",
-        fontsize=14,
-        ha="center",
-        va="center",
-    )
-
-    for c in range(n_shifts):
-        ax.text(
-            mat_x + (c + 0.5) * cell_w,
-            mat_y - 0.070,
-            str(c),
-            ha="center",
-            va="center",
-        )
-
-    ax.text(
-        mat_x + (n_shifts / 2) * cell_w,
-        mat_y - 0.155,
-        "shift [#channels]",
-        ha="center",
-        va="center",
-    )
-
-
 def _plot_cost_matrix(ax, cost_matrix, path=None):
     C = np.asarray(cost_matrix, float)
     vals = C[np.isfinite(C)]
-    vmin, vmax = _safe_limits(vals)
+    vmin, vmax = safe_limits(vals)
 
     im = ax.imshow(
         C,
@@ -1646,7 +616,7 @@ def _label_region_runs(ax, rids, brain_atlas, min_rows=40):
                 color="black", transform=ax.get_yaxis_transform())
 
 
-def _plot_panel_e_histograms(
+def _plot_heldout_histograms(
     ax_acc,
     ax_dist,
     *,
@@ -1723,591 +693,34 @@ def _plot_panel_e_histograms(
         ax.spines["right"].set_visible(False)
 
 
-def _panel_label(ax, label):
-    panel_label(ax, label)
-
-
-def compute_single_alignment_metrics(
-    *,
-    debug,
-    brain_atlas,
-    confidence_threshold: float = 0.5,
-    mapping: str = "Cosmos",
-):
-    """
-    Compute Figure 5 evaluation quantities directly from the alignment that was
-    just performed for TARGET_PID.
-
-    No CSV or precomputed alignment result is read.
-
-    Returns
-    -------
-    dict with:
-        region_acc_cosmos:
-            one-element array containing channel-wise Cosmos accuracy
-        mean_abs_channel_error_um:
-            one-element array containing mean Euclidean channel localization error
-        acc_good:
-            one-element array containing Cosmos accuracy among channels classified
-            as high-confidence by the confidence model, when available
-        acc_suspicious:
-            one-element array containing Cosmos accuracy among low-confidence
-            channels, when available
-    """
-    out = debug["alignment_out"]
-
-    true_xyz = np.asarray(debug["xyz_histology"], dtype=np.float32)
-    pred_xyz = np.asarray(out["est_xyz"], dtype=np.float32)
-
-    if true_xyz.shape != pred_xyz.shape:
-        raise ValueError(
-            f"True/predicted channel xyz shape mismatch: "
-            f"{true_xyz.shape} vs {pred_xyz.shape}"
-        )
-
-    valid_true = np.isfinite(true_xyz).all(axis=1)
-    valid_true &= ~np.all(true_xyz == 0.0, axis=1)
-
-    valid_pred = np.isfinite(pred_xyz).all(axis=1)
-    # Only channels that recorded a signal are scored, as in ephysatlas.alignment.metrics (the
-    # offline runs and Figures 6 / S6).
-    from ephysatlas.alignment.histology import valid_channels
-
-    valid = valid_true & valid_pred & valid_channels(debug["recorded_full"])
-
-    if valid.sum() == 0:
-        raise RuntimeError(
-            "No valid channels are available for evaluating the target PID alignment."
-        )
-
-    # --------------------------------------------------------------
-    # Channel localization error.
-    # --------------------------------------------------------------
-    channel_error_um = (
-        np.linalg.norm(pred_xyz[valid] - true_xyz[valid], axis=1) * 1e6
-    )
-    mean_channel_error_um = float(np.nanmean(channel_error_um))
-
-    # --------------------------------------------------------------
-    # Cosmos-region accuracy.
-    #
-    # Use region_ids_from_xyz here rather than the plotting helper because
-    # this function returns anatomical IDs suitable for direct comparison.
-    # --------------------------------------------------------------
-    true_cosmos = np.asarray(
-        region_ids_from_xyz(
-            brain_atlas,
-            true_xyz,
-            mapping=mapping,
-            mode="clip",
-        )
-    ).reshape(-1)
-
-    pred_cosmos = np.asarray(
-        region_ids_from_xyz(
-            brain_atlas,
-            pred_xyz,
-            mapping=mapping,
-            mode="clip",
-        )
-    ).reshape(-1)
-
-    # Channels whose manual position is in the brain; an estimate outside the
-    # brain counts as an error.
-    valid_region = valid.copy()
-    valid_region &= np.isfinite(true_cosmos)
-    valid_region &= np.isfinite(pred_cosmos)
-    valid_region &= true_cosmos != 0
-
-    if valid_region.any():
-        region_correct = pred_cosmos == true_cosmos
-        cosmos_acc = float(np.mean(region_correct[valid_region]))
-    else:
-        region_correct = np.zeros(len(true_xyz), dtype=bool)
-        cosmos_acc = np.nan
-
-    # --------------------------------------------------------------
-    # Confidence-stratified accuracy for this same probe.
-    #
-    # The confidence transformer uses class 0 as "good"; therefore p(good)
-    # is cls_probs_est[:, 0]. Channels at/above confidence_threshold are
-    # treated as high-confidence.
-    # --------------------------------------------------------------
-    acc_good = np.nan
-    acc_suspicious = np.nan
-
-    probs_est = out.get("cls_probs_est")
-    if probs_est is not None:
-        probs_est = np.asarray(probs_est, dtype=float)
-
-        if probs_est.ndim != 2 or probs_est.shape[0] != len(true_xyz):
-            raise ValueError(
-                "cls_probs_est has unexpected shape: "
-                f"{probs_est.shape}; expected [n_channels, n_classes]."
-            )
-
-        p_good = probs_est[:, 0]
-        valid_conf = valid_region & np.isfinite(p_good)
-
-        high = valid_conf & (p_good >= float(confidence_threshold))
-        low = valid_conf & (p_good < float(confidence_threshold))
-
-        if high.any():
-            acc_good = float(np.mean(region_correct[high]))
-        if low.any():
-            acc_suspicious = float(np.mean(region_correct[low]))
-
-    print("\n[Figure 5 single-alignment evaluation]")
-    print(f"PID: {debug['pid']}")
-    print(f"Valid channels: {int(valid.sum())}/{len(valid)}")
-    print(f"Cosmos accuracy: {cosmos_acc:.3f}")
-    print(f"Mean channel error: {mean_channel_error_um:.1f} um")
-    if np.isfinite(acc_good):
-        print(
-            f"High-confidence Cosmos accuracy "
-            f"(p_good >= {confidence_threshold:.2f}): {acc_good:.3f}"
-        )
-    if np.isfinite(acc_suspicious):
-        print(
-            f"Low-confidence Cosmos accuracy "
-            f"(p_good < {confidence_threshold:.2f}): {acc_suspicious:.3f}"
-        )
-
-    return {
-        "region_acc_cosmos": np.asarray([cosmos_acc], dtype=float),
-        "mean_abs_channel_error_um": np.asarray(
-            [mean_channel_error_um], dtype=float
-        ),
-        "acc_good": (
-            np.asarray([acc_good], dtype=float)
-            if np.isfinite(acc_good)
-            else np.asarray([], dtype=float)
-        ),
-        "acc_suspicious": (
-            np.asarray([acc_suspicious], dtype=float)
-            if np.isfinite(acc_suspicious)
-            else np.asarray([], dtype=float)
-        ),
-        # Useful raw values if you later want a different panel-c summary.
-        "channel_error_um": channel_error_um,
-        "true_cosmos": true_cosmos,
-        "pred_cosmos": pred_cosmos,
-        "valid_region_mask": valid_region,
-    }
-
-
-
-def _extract_test_pids_from_split_manifest(
-    split_manifest: dict,
-    *,
-    all_pid_names: Optional[list[str]] = None,
-) -> list[str]:
-    """
-    Extract held-out test PIDs from the split manifest stored with the release.
-
-    ``split_manifest_to_builder_format`` has changed slightly across versions,
-    so this helper accepts the common layouts rather than hard-coding one
-    schema. The release manifest remains the source of truth.
-
-    Supported examples include:
-        {"test_pids": [...]}
-        {"test": [...]}
-        {"pids_test": [...]}
-        {"splits": {"test": [...]}}
-        {"test": {"pids": [...]}}
-        {"pid_to_split": {pid: "train"/"val"/"test"}}
-    """
-    if split_manifest is None:
-        raise RuntimeError("Release does not contain a split manifest.")
-
-    def _as_pid_list(value):
-        if value is None:
-            return None
-
-        if isinstance(value, dict):
-            for key in ("pids", "pid", "ids"):
-                if key in value:
-                    return _as_pid_list(value[key])
-            return None
-
-        if isinstance(value, np.ndarray):
-            value = value.tolist()
-
-        if isinstance(value, (list, tuple, set)):
-            return [str(x) for x in value]
-
-        return None
-
-    # Direct/common keys.
-    for key in (
-        "test_pids",
-        "pids_test",
-        "test",
-        "heldout_pids",
-        "held_out_pids",
-    ):
-        if key in split_manifest:
-            pids = _as_pid_list(split_manifest[key])
-            if pids is not None:
-                return sorted(set(pids))
-
-    # Nested split dictionary.
-    splits = split_manifest.get("splits")
-    if isinstance(splits, dict):
-        for key in ("test", "heldout", "held_out"):
-            if key in splits:
-                pids = _as_pid_list(splits[key])
-                if pids is not None:
-                    return sorted(set(pids))
-
-    # PID -> split label mapping.
-    for key in ("pid_to_split", "split_by_pid", "pid_split"):
-        mapping = split_manifest.get(key)
-        if isinstance(mapping, dict):
-            pids = [
-                str(pid)
-                for pid, split_name in mapping.items()
-                if str(split_name).lower() in ("test", "heldout", "held_out")
-            ]
-            if pids:
-                return sorted(set(pids))
-
-    # Some builder-format manifests store index arrays. Convert them only if
-    # all_pid_names was supplied.
-    if all_pid_names is not None:
-        for key in ("test_indices", "test_idx", "idx_test"):
-            if key in split_manifest:
-                idx = np.asarray(split_manifest[key], dtype=int).reshape(-1)
-                all_pid_names = np.asarray(all_pid_names).astype(str)
-                if np.any(idx < 0) or np.any(idx >= len(all_pid_names)):
-                    raise RuntimeError(
-                        f"{key} contains indices outside the PID array."
-                    )
-                return sorted(set(all_pid_names[idx].tolist()))
-
-    raise RuntimeError(
-        "Could not identify held-out test PIDs from the released split manifest. "
-        f"Top-level keys are: {sorted(split_manifest.keys())}"
-    )
-
-
-def evaluate_heldout_test_set_alignments(
-    *,
-    test_pids,
-    pid_names,
-    ephys,
-    probe_positions,
-    model,
-    ctx_manager,
-    handles,
-    optimization_features,
-    radius_um,
-    m_max,
-    device,
-    brain_atlas,
-    conf_model,
-    confidence_threshold: float = 0.5,
-    mapping: str = "Cosmos",
-    fail_fast: bool = False,
-):
-    """
-    Run the complete automatic alignment independently for every held-out test
-    probe and aggregate the per-probe metrics used in Figure 5 panel c.
-
-    Importantly, this does NOT reuse any previously saved alignment results.
-    Every PID is aligned from its recorded electrophysiological features against
-    the atlas prediction using the same ``align`` function used for panel b.
-
-    Returns
-    -------
-    metrics : dict
-        Arrays with one value per successfully evaluated test probe:
-            region_acc_cosmos
-            mean_abs_channel_error_um
-            acc_good
-            acc_suspicious
-        plus ``per_probe`` and ``failed`` diagnostic lists.
-    """
-    pid_names_arr = np.asarray(pid_names).astype(str)
-    available = set(pid_names_arr.tolist())
-
-    test_pids = [str(pid) for pid in test_pids]
-    missing = [pid for pid in test_pids if pid not in available]
-    if missing:
-        raise RuntimeError(
-            f"{len(missing)} test PIDs from the released split are absent from "
-            f"the loaded dataset. Examples: {missing[:5]}"
-        )
-
-    region_acc = []
-    mean_errors = []
-    acc_good = []
-    acc_suspicious = []
-    per_probe = []
-    failed = []
-
-    n_total = len(test_pids)
-    print(f"\n[Figure 5] aligning {n_total} held-out test probes...")
-
-    for i, pid in enumerate(test_pids, start=1):
-        print(f"[Figure 5 test alignment] {i}/{n_total} PID={pid}")
-
-        try:
-            debug = prepare_auto_alignment_debug_for_pid(
-                pid=pid,
-                pid_names=pid_names_arr,
-                ephys=ephys,
-                probe_positions=probe_positions,
-                model=model,
-                ctx_manager=ctx_manager,
-                handles=handles,
-                optimization_features=optimization_features,
-                radius_um=radius_um,
-                m_max=m_max,
-                device=device,
-                brain_atlas=brain_atlas,
-                conf_model=conf_model,
-            )
-
-            one = compute_single_alignment_metrics(
-                debug=debug,
-                brain_atlas=brain_atlas,
-                confidence_threshold=confidence_threshold,
-                mapping=mapping,
-            )
-
-            cosmos_acc = (
-                float(one["region_acc_cosmos"][0])
-                if len(one["region_acc_cosmos"])
-                else np.nan
-            )
-            mean_err = (
-                float(one["mean_abs_channel_error_um"][0])
-                if len(one["mean_abs_channel_error_um"])
-                else np.nan
-            )
-            good_acc = (
-                float(one["acc_good"][0])
-                if len(one["acc_good"])
-                else np.nan
-            )
-            suspicious_acc = (
-                float(one["acc_suspicious"][0])
-                if len(one["acc_suspicious"])
-                else np.nan
-            )
-
-            region_acc.append(cosmos_acc)
-            mean_errors.append(mean_err)
-
-            if np.isfinite(good_acc):
-                acc_good.append(good_acc)
-            if np.isfinite(suspicious_acc):
-                acc_suspicious.append(suspicious_acc)
-
-            per_probe.append(
-                {
-                    "pid": pid,
-                    "region_acc_cosmos": cosmos_acc,
-                    "mean_abs_channel_error_um": mean_err,
-                    "acc_good": good_acc,
-                    "acc_suspicious": suspicious_acc,
-                }
-            )
-
-        except Exception as exc:
-            failed.append({"pid": pid, "error": repr(exc)})
-            print(f"[Figure 5] WARNING: alignment failed for PID={pid}: {exc}")
-            if fail_fast:
-                raise
-
-    if len(per_probe) == 0:
-        raise RuntimeError(
-            "Alignment failed for every held-out test PID; panel c cannot be generated."
-        )
-
-    region_acc = np.asarray(region_acc, dtype=float)
-    mean_errors = np.asarray(mean_errors, dtype=float)
-    acc_good = np.asarray(acc_good, dtype=float)
-    acc_suspicious = np.asarray(acc_suspicious, dtype=float)
-
-    print("\n[Figure 5 held-out alignment summary]")
-    print(f"Requested test probes: {n_total}")
-    print(f"Successful alignments: {len(per_probe)}")
-    print(f"Failed alignments: {len(failed)}")
-    for name, values, unit in (
-        ("Cosmos accuracy", region_acc, ""),
-        ("probe-wise channel error", mean_errors, " um"),
-        ("high-confidence Cosmos accuracy", acc_good, ""),
-        ("low-confidence Cosmos accuracy", acc_suspicious, ""),
-    ):
-        if np.isfinite(values).any():
-            print(
-                f"{name}: median {np.nanmedian(values):.4f}{unit}, "
-                f"mean {np.nanmean(values):.4f}{unit} (n={int(np.isfinite(values).sum())})"
-            )
-    if np.isfinite(mean_errors).any():
-        print(
-            f"probes with a channel error above {PANEL_C_DISTANCE_MAX_UM:.0f} um (not drawn): "
-            f"{int((mean_errors > PANEL_C_DISTANCE_MAX_UM).sum())}"
-        )
-
-    return {
-        "region_acc_cosmos": region_acc,
-        "mean_abs_channel_error_um": mean_errors,
-        "acc_good": acc_good,
-        "acc_suspicious": acc_suspicious,
-        "per_probe": per_probe,
-        "failed": failed,
-        "test_pids": test_pids,
-    }
-
-
-# =============================================================================
-# Released model loading (Hugging Face Hub)
-# =============================================================================
-
-def _apply_release_config_to_cfg(cfg, release_config: dict) -> None:
-    """
-    Make the released model authoritative for context, neighborhood, and data
-    identifiers. This prevents Figure 5 from silently using settings that differ
-    from the uploaded model.
-    """
-    data_cfg = release_config.get("data", {})
-    context_cfg = release_config.get("context", {})
-    channel_cfg = release_config.get("channel_level", {})
-    neighbors_cfg = channel_cfg.get("neighbors", {})
-
-    saved_vintage = str(data_cfg.get("vintage", cfg.vintage))
-    if saved_vintage != str(cfg.vintage):
-        raise RuntimeError(
-            f"Requested vintage={cfg.vintage!r}, but release config contains "
-            f"vintage={saved_vintage!r}."
-        )
-
-    cfg.project = str(data_cfg.get("project", cfg.project))
-    cfg.agg = str(data_cfg.get("agg", cfg.agg))
-    cfg.n_cell_pcs = int(context_cfg.get("n_cell_pcs", cfg.n_cell_pcs))
-    cfg.n_gene_pcs = int(context_cfg.get("n_gene_pcs", cfg.n_gene_pcs))
-    cfg.radius_um = int(neighbors_cfg.get("radius_um", cfg.radius_um))
-    cfg.m_max = int(neighbors_cfg.get("m_max", cfg.m_max))
-
-
-def resolve_alignment_release(
-    *,
-    cfg,
-    device: torch.device,
-):
-    """
-    Resolve Figure 5's released channel models from the Hugging Face Hub
-    (``hf_repo_id`` at revision/tag ``cfg.vintage``, or a local release directory).
-
-    Returns the release artifacts needed to reconstruct the exact preprocessing,
-    data split, context PCA volumes, interpolation model, and confidence model.
-    """
-    release = channel_release(cfg.hf_repo_id, CHANNEL_MODEL_TAG, device=device)
-    check_features(release.features, FEATURE_LIST)
-    if release.conf_model is None:
-        raise FileNotFoundError(f"{release.dir} publishes no confidence model")
-
-    _apply_release_config_to_cfg(cfg, release.config)
-
-    print(f"[figure 5] resolved release vintage={cfg.vintage}")
-    print(f"[figure 5] release directory: {release.dir}")
-
-    return {
-        "release_dir": release.dir,
-        "context_dir": release.context_dir,
-        "features": release.features,
-        "config": release.config,
-        "split_manifest": release.split,
-        "preprocessing_stats": release.stats,
-        "base_model": release.model,
-        "conf_model": release.conf_model,
-    }
-
-
-def construct_released_models(
-    *,
-    release,
-    device: torch.device,
-):
-    """
-    The two released channel-level models -- the interpolation model and the probe-confidence
-    model -- built from their checkpoints' architecture records, in eval mode.
-    """
-    return release["base_model"].to(device).eval(), release["conf_model"].to(device).eval()
-
-
-@dataclass
-class RunConfig:
-    # Raw/table data cache, outside the repository.
-    data_dir: Path = DATA_DIR
-
-    project: str = "ea_active"
-    agg: str = "agg_full"
-    vintage: str = VINTAGE
-
-    # Released model on the Hugging Face Hub (or a local release directory).
-    hf_repo_id: Optional[str] = CHANNEL_MODEL_REPO_ID
-    hf_token: Optional[str] = None
-
-    # Context / neighborhood defaults. For a released model these are replaced
-    # by the authoritative values saved in config.json.
-    n_cell_pcs: int = 50
-    n_gene_pcs: int = 50
-    radius_um: int = 500
-    m_max: int = 8
-
-    batch_size_train: int = 1024
-    batch_size_eval: int = 1024
-
-    # Confidence threshold used for the panel-c high/low-confidence split.
-    # The confidence transformer's class 0 is "good".
-    confidence_threshold: float = 0.5
-
-    # If False, a problematic held-out probe is reported and skipped. If True,
-    # the script stops immediately on the first alignment failure.
-    fail_fast_test_alignment: bool = False
-
-    device: torch.device = get_device()
-    seed: int = 0
-
-def build_neighbor_handles(train_loader) -> dict:
-    """Extract the train-neighbor bank from the DataLoader collate function."""
-    collate = train_loader.collate_fn
-    return {
-        "bank_xyz": collate.bank_xyz,
-        "bank_feat": collate.bank_feat,
-        "bank_pid": collate.bank_pid,
-        "nn_bank": collate.nn,
-    }
-
-def debug_from_runner(pid: str, alignment_dir: Path, human_xyz: np.ndarray) -> dict:
-    """Panels a-b inputs from a saved ibleatools alignment (``AlignmentResult`` of the runner):
-    the trace, the features predicted along it (standardized), the recorded features and the
-    channels' P(well aligned) placed at their aligned trace samples, the cost matrix and path."""
-    r = np.load(Path(alignment_dir) / "results" / "histology" / f"{pid}.npz", allow_pickle=True)
-    trace = np.asarray(r["trace_xyz"], dtype=float)
-    j = np.asarray(r["diag_channel_to_trace"], dtype=int)
-    ok = np.asarray(r["valid"], dtype=bool) & (j >= 0) & (j < len(trace))
-    recorded = np.asarray(r["recorded"], dtype=float)
+def histology_result(alignment_dir: Path, pid: str) -> AlignmentResult:
+    """The runner's histology-based alignment of one insertion."""
+    return AlignmentResult.load(Path(alignment_dir) / "results" / "histology" / f"{pid}.npz")
+
+
+def debug_from_result(result: AlignmentResult, human_xyz: np.ndarray) -> dict:
+    """Panels a-b inputs from an ibleatools alignment (:class:`AlignmentResult`): the trace, the
+    features predicted along it (standardized), the recorded features and the channels'
+    P(well aligned) placed at their aligned trace samples, the cost matrix and path."""
+    trace = np.asarray(result.trace_xyz, dtype=float)
+    j = np.asarray(result.diagnostics["channel_to_trace"], dtype=int)
+    ok = np.asarray(result.valid, dtype=bool) & (j >= 0) & (j < len(trace))
+    recorded = np.asarray(result.recorded, dtype=float)
     on_trace = np.full((len(trace), recorded.shape[1]), np.nan)
     on_trace[j[ok]] = recorded[ok]
-    probs = np.full((len(trace), 2), np.nan)
-    probs[j[ok], 0] = np.asarray(r["p_good"], dtype=float)[ok]
-    probs[j[ok], 1] = 1.0 - probs[j[ok], 0]
+    p_good = np.full(len(trace), np.nan)
+    p_good[j[ok]] = np.asarray(result.p_good, dtype=float)[ok]
     out = dict(
         xyz_samples_ext=trace,
         recorded_on_trace_raw=on_trace,
-        mu_std_trace=np.asarray(r["diag_predicted_trace_std"], dtype=float),
-        cost_matrix=np.asarray(r["cost_matrix"], dtype=float),
-        path=np.asarray(r["path"], dtype=int),
-        cls_probs_trace=probs,
+        mu_std_trace=np.asarray(result.diagnostics["predicted_trace_std"], dtype=float),
+        cost_matrix=np.asarray(result.cost_matrix, dtype=float),
+        path=np.asarray(result.path, dtype=int),
+        p_good_on_trace=p_good,
         j_map_all_i=j,
-        est_xyz=np.asarray(r["channel_xyz"], dtype=float),
+        est_xyz=np.asarray(result.channel_xyz, dtype=float),
     )
-    return dict(pid=str(pid), recorded_full=recorded, xyz_histology=np.asarray(human_xyz), alignment_out=out)
+    return dict(recorded_full=recorded, xyz_histology=np.asarray(human_xyz), alignment_out=out)
 
 
 def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) -> str:
@@ -2320,12 +733,11 @@ def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) ->
     ]
     best, best_r = None, -np.inf
     for pid in near["pid"].astype(str):
-        r = np.load(Path(alignment_dir) / "results" / "histology" / f"{pid}.npz", allow_pickle=True)
-        names = [str(f) for f in r["feature_names"]]
-        ok = np.asarray(r["valid"], dtype=bool)
+        r = histology_result(alignment_dir, pid)
         rs = []
         for f in ("rms_lf", "rms_ap"):
-            a, b = r["recorded_std"][ok, names.index(f)], r["predicted_std"][ok, names.index(f)]
+            k = r.feature_names.index(f)
+            a, b = r.recorded_std[r.valid, k], r.predicted_std[r.valid, k]
             g = np.isfinite(a) & np.isfinite(b)
             rs.append(np.corrcoef(a[g], b[g])[0, 1])
         if np.mean(rs) > best_r:
@@ -2336,11 +748,6 @@ def choose_example(metrics: pd.DataFrame, alignment_dir: Path, excluded: set) ->
 
 
 def main():
-    from types import SimpleNamespace
-
-    from ephysatlas.alignment.data import load_probe
-    from ephysatlas.alignment.models import ChannelModel
-
     metrics = pd.read_csv(ALIGNMENT_DIR / "alignment_metrics.csv")
     metrics = metrics[metrics["method"].eq("histology") & metrics["error"].isna()].reset_index(drop=True)
     pid = TARGET_PID or choose_example(metrics, ALIGNMENT_DIR, set(release_excluded_pids()))
@@ -2351,12 +758,10 @@ def main():
         f"{metrics[DISTANCE].median():.0f} um; example {pid}: Cosmos {row.cosmos_acc:.3f}, "
         f"Beryl {row.beryl_acc:.3f}, {row[DISTANCE]:.0f} um"
     )
-    cm = ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG)
-    model = SimpleNamespace(e_mean=torch.as_tensor(cm.e_mean), e_std=torch.as_tensor(cm.e_std))
-    debug = debug_from_runner(pid, ALIGNMENT_DIR, load_probe(pid, VINTAGE)["human_xyz"])
+    debug = debug_from_result(histology_result(ALIGNMENT_DIR, pid), load_probe(pid, VINTAGE)["human_xyz"])
     plot_auto_alignment_figure(
         debug=debug,
-        model=model,
+        model=ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG),
         feature_list=[str(f) for f in FEATURE_LIST],
         brain_atlas=AllenAtlas(),
         save_path=FIGURES_DIR / "figure5_auto_alignment.pdf",

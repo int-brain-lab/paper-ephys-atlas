@@ -316,8 +316,9 @@ def reconstructed_track(pid, brain_atlas):
     """The histology trace the auto-alignment figures search along, for one insertion.
 
     This is the reconstructed probe track as an experimenter has it before the manual alignment:
-    the insertion's registered track points (Alyx ``xyz_picks``) ordered dorsal to ventral,
-    resampled every 10 µm and extended linearly to the brain boundary
+    the IBL histology track through the insertion's registered track points (Alyx ``xyz_picks``),
+    as the alignment GUI has it (ibllib ``EphysAlignment.xyz_samples``: from the top of the atlas
+    to 200 µm below the brain, every 10 µm), top to bottom
     (``ephysatlas.alignment.data.HistologyTraces``; cached under ``data_dir``, ONE credentials for
     insertions not cached yet). The manually aligned channel positions are only the reference the
     alignment is scored against: a trace built from them would already encode the alignment.

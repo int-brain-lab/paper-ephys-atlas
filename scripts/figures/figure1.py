@@ -1420,10 +1420,6 @@ def _ax_at(fig, box):
     return fig.add_axes([x / W, 1 - (y + h) / H, w / W, h / H])
 
 
-def _add_panel_label(ax, label: str, y: float = 1.04):
-    panel_label(ax, label)
-
-
 def _plot_neuron_render(fig, *, xyz_um, colors, surface, n_neurons, n_insertions):
     """Panel a: every neuron as a sphere in a 3D render of the brain, with the counts."""
     img = _neuron_map.render_neurons_3d(xyz_um, colors, surface)
@@ -1621,15 +1617,15 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         mirror_fn=mirror_fn,
     )
 
-    _add_panel_label(ax_render, "a")
-    _add_panel_label(list(projection_axes.values()), "b")
-    _add_panel_label(ax_ch, "c")
-    _add_panel_label(ax_unit, "d")
-    _add_panel_label(signal_axes["lfp_rms"], "e")
-    _add_panel_label(signal_axes["lfp_psd"], "f")
-    _add_panel_label(signal_axes["alpha"], "g")
-    _add_panel_label(signal_axes["waveform"], "h")
-    _add_panel_label(panel_i_axes[0], "i")
+    panel_label(ax_render, "a")
+    panel_label(list(projection_axes.values()), "b")
+    panel_label(ax_ch, "c")
+    panel_label(ax_unit, "d")
+    panel_label(signal_axes["lfp_rms"], "e")
+    panel_label(signal_axes["lfp_psd"], "f")
+    panel_label(signal_axes["alpha"], "g")
+    panel_label(signal_axes["waveform"], "h")
+    panel_label(panel_i_axes[0], "i")
 
     fig.align_ylabels([ax_ch, ax_unit])
     place_panel_labels(fig, rows=["ab", "cef", "d", "gh", "i"])

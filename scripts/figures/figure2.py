@@ -450,7 +450,7 @@ def plot_ephys_atlas_interpolation_summary(
         vmax=rvmax,
     )
 
-    _panel_label(a_axes[0], "a")
+    panel_label(a_axes[0], "a")
 
     # ------------------------------------------------------------------
     # Panel b
@@ -584,7 +584,7 @@ def plot_ephys_atlas_interpolation_summary(
         "red",
     )
 
-    _panel_label(ax_slice, "b")
+    panel_label(ax_slice, "b")
 
     # ------------------------------------------------------------------
     # Panel c
@@ -662,7 +662,7 @@ def plot_ephys_atlas_interpolation_summary(
                 )
 
                 if i == 0:
-                    _panel_label(
+                    panel_label(
                         ax,
                         "c",
                     )
@@ -694,7 +694,7 @@ def plot_ephys_atlas_interpolation_summary(
     )
     d_axes = [fig.add_subplot(gs_d[0, i]) for i in range(3)]
     scores = _plot_panel_d(d_axes)
-    _panel_label(d_axes, "d")
+    panel_label(d_axes, "d")
     print("[Figure 2 panel d] held-out R² [95% interval] by method:")
     for method, rows in scores.groupby("method", sort=False):
         print("  " + method + ": " + ", ".join(
@@ -1156,10 +1156,6 @@ def _clean_slice_axis(ax):
     ax.set_xticks([])
     ax.set_yticks([])
     ax.axis("off")
-
-
-def _panel_label(ax, label):
-    panel_label(ax, label)
 
 
 def _beryl_ids(brain_atlas, xyz_um):
