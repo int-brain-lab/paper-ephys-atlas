@@ -1,5 +1,5 @@
-"""Retrain the channel-level model on the automatic split, once per QC level (the QC filter figure,
-panels e-g).
+"""Retrain the channel-level model on the automatic split, once per QC level (STAR Methods, Choice
+of the level).
 
 Models: ``none`` (no QC: every training and validation insertion of the split) and ``L1``..``L5``
 (the training and validation insertions that pass that level, ``qc_levels.pqt`` of ibleatools
@@ -27,7 +27,8 @@ from ephys_atlas.paths import RESULTS_DIR
 
 VINTAGE = "2026_W42"
 QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"  # ibleatools scripts/build_pid_qc_filter.py
-OUT_DIR = RESULTS_DIR / "qc" / VINTAGE / "retrain_levels"  # one release directory per model
+MODEL_TAG = "0.0.1"  # the code version of the released models (mirroring about the atlas midline)
+OUT_DIR = RESULTS_DIR / "qc" / VINTAGE / f"retrain_levels_{MODEL_TAG}"  # one release directory per model
 CONTEXT_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / "2026_W42_encoder"  # context volumes
 PAPER_SCRIPTS = Path(__file__).resolve().parents[1]
 MODELS = ("none", "L1", "L2", "L3", "L4", "L5")
