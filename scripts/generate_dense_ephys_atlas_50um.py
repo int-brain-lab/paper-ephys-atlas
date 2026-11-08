@@ -8,9 +8,10 @@ For every non-void voxel of the 50 µm Allen CCF grid, in both hemispheres:
   2. retrieve the nearest TRAINING-set electrophysiology channels,
   3. predict all channel-level ephys features, in the original feature units.
 
-The model was trained on positions mirrored to the left hemisphere (x -> -|x|), so every voxel is
-queried at its mirrored position and written at its own. The 50 µm grid is not symmetric about the
-midline (its x centres are offset by 11 µm), so right voxels cannot reuse left-voxel predictions.
+The model was trained on positions mirrored to the left hemisphere about the atlas midline
+(``ephysatlas.hemispheres``), so every voxel is queried at its mirrored position and written at its
+own. The 50 µm grid is not symmetric about the midline (its x centres are 5 µm off it), so right
+voxels cannot reuse left-voxel predictions.
 
 The output is a chunked/compressed HDF5 file so the full 50 µm atlas does not
 need to fit in RAM. It is written under RESULTS_DIR (outside the repository).
@@ -33,16 +34,13 @@ from tqdm import tqdm
 
 from ephys_atlas.paths import RESULTS_DIR
 from ephysatlas import load_pretrained
-from ephysatlas.spatial_encoder.utils import (
-    FEATURE_LIST,
-    get_device,
-    mirror_xyz_to_left,
-)
+from ephysatlas.hemispheres import MIDLINE_X, mirror_xyz_to_left
+from ephysatlas.spatial_encoder.utils import FEATURE_LIST, get_device
 
 # Grid queries belong to no insertion: an id absent from the neighbour bank excludes nothing.
 GRID_PID = "dense_atlas_voxel"
 
-VINTAGE = "2026_W45"  # Hub tag of the channel-level release (trained on the 2026_W42 features)
+VINTAGE = "0.0.1"  # Hub tag (version) of the channel-level release (trained on the 2026_W42 features)
 # The local release directory written by ``scripts/run_channel_model.py --mode train --no-upload``
 # is used when present (same files as the published release); otherwise the Hub release.
 LOCAL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"
@@ -92,7 +90,7 @@ def _predict_original_units(wrapper, xyz_m: np.ndarray, batch_size: int) -> np.n
     """
     Predict ephys at arbitrary xyz locations with the released model.
 
-    Each position is queried at its left-mirrored coordinates (x -> -|x|): the context, the
+    Each position is queried at its position mirrored to the left of the midline: the context, the
     training-channel neighbour bank and the model's positional input all live in the left
     hemisphere. Neighbours are the nearest ``m_max`` training channels within the radius, exactly
     as ``SpatialEncoder.predict``, so the atlas equals the published model's own predictions.
@@ -241,7 +239,8 @@ def main(cfg: Optional[ExportConfig] = None) -> Path:
         h5.attrs["neighbor_selection"] = str(dict(zip(("trilinear_context", "neighbour_draws"), wrapper.prediction_options())))
         h5.attrs["void_rule"] = "Allen region ID == 0 excluded"
         h5.attrs["mirror_rule"] = (
-            "every voxel predicted at its left-mirrored position (x -> -|x|), written at its own"
+            "every voxel predicted at its position mirrored left of the atlas midline "
+            "(x = -44 um), written at its own"
         )
         for key, value in provenance.items():
             h5.attrs[key] = value
@@ -293,8 +292,8 @@ def main(cfg: Optional[ExportConfig] = None) -> Path:
             # The right hemisphere's own annotation decides which voxels exist there.
             pred = _predict_original_units(wrapper, xyz_m, cfg.batch_size)
 
-            is_midline = np.isclose(xyz_m[:, 0], 0.0, atol=1e-12)
-            hemi = np.where(is_midline, 0, np.sign(xyz_m[:, 0])).astype(np.int8)
+            hemi = np.sign(np.round((xyz_m[:, 0] - MIDLINE_X) * 1e6)).astype(np.int8)
+            is_midline = hemi == 0
 
             _append(ds_idx, idx.astype(np.int16))
             _append(ds_xyz, xyz_m)

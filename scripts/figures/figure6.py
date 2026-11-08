@@ -30,6 +30,7 @@ from iblatlas.plots import plot_points_on_slice
 
 from ephysatlas.alignment.data import load_probe, split_pids
 from ephysatlas.alignment.ephys_only import EphysOnlyLocalizer, mirror_left
+from ephysatlas.hemispheres import MIDLINE_X
 from ephysatlas.alignment.geometry import valid_xyz_mask
 from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.alignment.runner import RunSettings, run_alignments
@@ -179,7 +180,7 @@ def smooth_coronal_map(brain_atlas, ap_um, grid_um, values):
     zz, xx = np.meshgrid(z_um, x_um, indexing="ij")
     query = np.c_[np.clip(zz.ravel(), zs[0], zs[-1]), np.clip(xx.ravel(), xs[0], xs[-1])]
     image = RegularGridInterpolator((zs, xs), lattice)(query).reshape(zz.shape)
-    outside = (labels == 0) | (xx > 0)
+    outside = (labels == 0) | (xx > MIDLINE_X * 1e6)
     # Light Gaussian smoothing inside the brain only (normalised convolution), for display.
     sigma = MAP_SMOOTH_UM / (x_um[1] - x_um[0])
     inside = (~outside).astype(float)

@@ -1,4 +1,4 @@
-"""Accuracy as a function of the sampling density around a test channel, release 2026_W45.
+"""Accuracy as a function of the sampling density around a test channel, for the release of _release.CHANNEL_MODEL_TAG.
 
 Density = the number of training insertions with at least one channel within 500 µm of the test
 channel (the neighbourhood the model reads).

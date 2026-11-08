@@ -27,6 +27,7 @@ from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.lines import Line2D
 
 from iblatlas.atlas import AllenAtlas
+from ephysatlas.hemispheres import MIDLINE_X
 from scipy.spatial import cKDTree
 from iblatlas.plots import plot_points_on_slice
 
@@ -1206,7 +1207,7 @@ def find_query_voxel(
     """
     tree = cKDTree(bank_xyz_um)
     bc = brain_atlas.bc
-    xs = np.arange(-voxel_size_um, bc.xlim.min() * 1e6, -voxel_size_um)  # left hemisphere
+    xs = np.arange(MIDLINE_X * 1e6 - voxel_size_um, bc.xlim.min() * 1e6, -voxel_size_um)  # left hemisphere
     zs = np.arange(bc.zlim.max() * 1e6, bc.zlim.min() * 1e6, -voxel_size_um)
     X, Z = np.meshgrid(xs, zs, indexing="ij")
     grid = np.column_stack([X.ravel(), np.full(X.size, float(y0_um)), Z.ravel()])

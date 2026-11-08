@@ -21,7 +21,7 @@ from ephys_atlas.paths import RESULTS_DIR
 
 # %% User settings --------------------------------------------------------------------------------
 VINTAGE = "2026_W42"  # feature release
-RELEASE_TAG = "2026_W45"  # models trained on this split
+RELEASE_TAG = "0.0.1"  # models trained on this split
 SEED = 2026
 FRACTIONS = {"test": 0.20, "validation": 0.10}  # the rest is training
 OUT_DIR = RESULTS_DIR / "releases" / "splits"

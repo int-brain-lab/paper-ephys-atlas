@@ -21,9 +21,10 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 from scipy.spatial import cKDTree
 
 # --- user-editable settings ---------------------------------------------------------------------
-VINTAGE = "2026_W41"
-CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"  # split.json
-UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / "prepared_data"  # pids, cluster ids, mirrored xyz
+RELEASE_TAG = "0.0.1"  # model version (Hub tag)
+VINTAGE = "2026_W41"  # data release of the unit table
+CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_TAG}_encoder"  # split.json
+UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # pids, cluster ids, mirrored xyz
 UNIT_TABLE = DATA_DIR / f"ibl_neuropixel_brainwide_01_{VINTAGE}" / "cells_aggregates" / "clusters.table.pqt"
 SESSIONS = DATA_DIR / "alignment" / "insertion_sessions.pqt"  # written by dataset_numbers.py
 SUPP_FIG2 = RESULTS_DIR / "figures" / "supp_figure2_unit_model_validation.npz"  # optional

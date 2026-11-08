@@ -53,10 +53,10 @@ _logger = logging.getLogger("run_channel_model")
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
 VINTAGE = "2026_W42"  # feature release to train on
-RELEASE_TAG = "2026_W45"  # Hub tag and release name of the model (None: VINTAGE)
+RELEASE_TAG = "0.0.1"  # Hub tag (model version, 0.0.1, ...) and release name of the model
 # The split to train on (train_pids, validation_pids, test_pids; insertions the QC marks bad are
 # left out by the data loader); None: a random split, or the --frozen-release's split.
-SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_2026_W45.json"
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}.json"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 
@@ -402,7 +402,7 @@ def train(
             clipping="per feature, thresholds from the training channels",
             standardisation="clipped training channels (features); all non-recorded atlas voxels (context)",
             stats_file=model_registry.ENCODER_STATS_FILE,
-            hemisphere="x mirrored to the left hemisphere (x = -|x|)",
+            hemisphere="x mirrored to the left hemisphere about the atlas midline (ephysatlas.hemispheres.MIDLINE_X, 44 um left of bregma)",
         ),
         PREDICTION=dict(trilinear_context=cfg.trilinear_context, neighbour_draws=cfg.neighbour_draws),
         CONFIDENCE=dict(architecture=conf_architecture, training=asdict(conf_cfg)),

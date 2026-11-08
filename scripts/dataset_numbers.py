@@ -21,7 +21,7 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 VINTAGE = "2026_W42"
 UNIT_DATA_VINTAGE = "2026_W41"  # units the unit-level release was trained on (same insertions and positions)
 PROJECT = "ea_active"
-RELEASE_TAG = "2026_W45"  # the channel- and unit-level releases the counts describe
+RELEASE_TAG = "0.0.1"  # the channel- and unit-level releases the counts describe
 CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_TAG}_encoder"  # for split.json
 UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"  # the unit-level split
 UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # prepared unit data
@@ -62,8 +62,7 @@ def sampled_voxels(xyz_m: np.ndarray) -> dict:
 
     ctx = ContextAtlasManager(AtlasPCAConfig(), regenerate_context=False, output_dir=CHANNEL_RELEASE)
     brain = np.any(ctx.cell_pca != 0, axis=0)  # [X, Z, Y]
-    ind = ctx.bc.xyz2i(xyz_m, mode="clip")
-    xi, yi, zi = (np.clip(np.round(ind[:, a] / 8).astype(int), 0, n - 1) for a, n in ((0, brain.shape[0]), (1, brain.shape[2]), (2, brain.shape[1])))
+    xi, yi, zi = ctx.voxel_indices(xyz_m, mirror=False)
     sampled = np.zeros_like(brain)
     sampled[xi, zi, yi] = True
     return {"brain_voxels_200um": int(brain.sum()), "sampled_brain_voxels_200um": int((sampled & brain).sum())}

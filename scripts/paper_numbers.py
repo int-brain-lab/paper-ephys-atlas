@@ -31,7 +31,7 @@ import pandas as pd
 from ephys_atlas.paths import RESULTS_DIR
 
 # %% User settings --------------------------------------------------------------------------------
-TAG = "2026_W45"  # channel- and unit-level releases
+TAG = "0.0.1"  # channel- and unit-level releases (model version)
 VINTAGE = "2026_W42"  # feature release
 QC_LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels

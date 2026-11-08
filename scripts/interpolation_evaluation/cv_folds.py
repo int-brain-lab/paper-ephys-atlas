@@ -1,6 +1,6 @@
 """Five-fold cross-validation of the channel-level model and the Figure 2d baselines, by session.
 
-Every insertion that passes the QC (the 956 of release 2026_W45) is a test insertion in exactly
+Every insertion that passes the QC (the 956 of the release) is a test insertion in exactly
 one fold; the folds group insertions by session, as the release split does. In each fold, 10% of
 the other sessions are the validation set (early stopping, kernel width), the rest the training
 set, and every statistic (clipping, standardisation, neighbour bank) is refitted on it. The networks

@@ -310,9 +310,6 @@ DISPLAY_FEATURE_NAMES = {
 }
 
 
-# Cosmos "root" is intentionally excluded from every Figure 1 panel.
-EXCLUDED_REGION_IDS = {1}
-
 # Panel d: distance along the probe of one channel row (Neuropixels 1.0: two channels every
 # 20 um), and the length of its scale bar.
 CHANNEL_ROW_UM = 10.0
@@ -325,7 +322,7 @@ TITLE_Y_ROW3 = 1.21
 def _root_region_ids(
     brain_atlas: AllenAtlas,
 ) -> set[int]:
-    """Return every atlas ID whose acronym is exactly 'root'."""
+    """Every atlas ID whose acronym is 'root' (excluded from every Figure 1 panel)."""
     acronyms = np.asarray(
         brain_atlas.regions.acronym,
         dtype=str,
@@ -340,7 +337,6 @@ def _root_region_ids(
             ids[np.char.lower(acronyms) == "root"],
         )
     )
-    root_ids.update(EXCLUDED_REGION_IDS)
     return root_ids
 
 
@@ -700,9 +696,7 @@ def _pick_random_probe_for_panel_c(
                 mode="clip",
             )
 
-        non_root = valid_xyz.copy()
-        for excluded in EXCLUDED_REGION_IDS:
-            non_root &= rids != int(excluded)
+        non_root = valid_xyz & ~np.isin(rids, list(_root_region_ids(brain_atlas)))
 
         finite_all = np.isfinite(
             values

@@ -65,7 +65,7 @@ _logger = logging.getLogger("run_unit_model")
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W41"  # data release: units, probe split and context volumes (channel model tag)
-RELEASE_TAG = "2026_W45"  # Hub tag of the unit-level release
+RELEASE_TAG = "0.0.1"  # Hub tag (model version) of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
 # Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
 # directory, and its tag), trained on the same data; None trains a new autoencoder.
@@ -154,7 +154,7 @@ def summary(bundle, test_metrics: dict, release_tag: str) -> dict:
             "The type and sub-type means and covariance matrices are global.",
             "Molecular context changes only the sub-type weights gamma_k(x) gamma_j|k(x).",
             "A unit's sub-type always lies inside its type (top-down assignment).",
-            "All spatial modeling uses the configured single-hemisphere mirroring convention.",
+            "Positions are folded onto one hemisphere about the atlas midline (ephysatlas.hemispheres.MIDLINE_X).",
         ],
     }
 

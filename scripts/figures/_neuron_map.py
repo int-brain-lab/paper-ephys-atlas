@@ -7,9 +7,10 @@ the paper, so the neurons are mirrored onto the left hemisphere and only the lef
 brain is drawn. The mirror is the annotation's own plane of symmetry, between ML voxels 227 and
 228 of 456 (ML = 5687.5 um; 99.5% of the brain mask agrees with its mirror image there), so a
 mirrored neuron lands where its anatomical counterpart is and keeps the color of the region it was
-recorded in. Bregma (ML = 5739 um, the plane of ``mirror_xyz_to_left``) is 51.5 um lateral of it
-in the right hemisphere: mirroring about bregma would move each right-hemisphere neuron 103 um
-medially of its counterpart, out of the region it is colored by for 6% of them.
+recorded in. iblatlas's midline (ML = 5695 um, ``ALLEN_CCF_MIDLINE_ML_UM``, the plane of
+``mirror_xyz_to_left`` and of the models) is 7.5 um lateral of it; bregma (ML = 5739 um) is
+51.5 um lateral: mirroring about bregma would move each right-hemisphere neuron 103 um medially of
+its counterpart, out of the region it is colored by for 6% of them.
 
 A neuron's position is that of its peak channel, so neurons of one channel coincide; each is moved
 by a fixed random offset of s.d. ``JITTER_UM`` in each axis, and reflected back if it crosses the

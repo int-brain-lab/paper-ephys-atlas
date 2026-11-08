@@ -36,6 +36,7 @@ from ephysatlas.spatial_encoder.utils import (
     build_channels_plus_emptyvoxels_with_neighbors, FEATURE_GROUPS, FEATURE_LIST, get_device,
     region_ids_from_xyz,
 )
+from ephysatlas.hemispheres import MIDLINE_X, mirror_xyz_to_hemisphere, mirror_xyz_to_left
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid
 from ephys_atlas.paths import RESULTS_DIR
 
@@ -199,7 +200,7 @@ class Config:
 
 
 class BilateralAverageContextManager:
-    """Average MERFISH and AGEA PCs across homologous hemispheres."""
+    """Average MERFISH and AGEA PCs across homologous hemispheres (mirrored about the midline)."""
 
     def __init__(self, base_manager):
         self.base = base_manager
@@ -207,70 +208,18 @@ class BilateralAverageContextManager:
     def __getattr__(self, name):
         return getattr(self.base, name)
 
-    def _sample_without_mirroring(self, xyz_m, mode="clip"):
-        xyz_m = np.asarray(xyz_m, dtype=np.float32)
-        indices = self.bc.xyz2i(xyz_m, mode=mode)
-        Yh, Xh, Zh = self.allen_idx.shape
-        xi = np.clip(np.round(indices[:, 0] / 8).astype(int), 0, Xh - 1)
-        yi = np.clip(np.round(indices[:, 1] / 8).astype(int), 0, Yh - 1)
-        zi = np.clip(np.round(indices[:, 2] / 8).astype(int), 0, Zh - 1)
-        return {
-            "cell_pc": self.cell_pca[:, xi, zi, yi].T.astype(np.float32),
-            "gene_pc": self.gene_pca[:, xi, zi, yi].T.astype(np.float32),
-            "allen_ix": self.allen_idx[yi, xi, zi].astype(np.int32),
-        }
+    @staticmethod
+    def _bilateral(sample, xyz_m, mode):
+        left = sample(mirror_xyz_to_hemisphere(xyz_m, -1.0), mode=mode, mirror=False)
+        right = sample(mirror_xyz_to_hemisphere(xyz_m, 1.0), mode=mode, mirror=False)
+        return {k: 0.5 * (left[k] + right[k]) for k in ("cell_pc", "gene_pc")}
 
     def sample_context_numpy_m(self, xyz_m, mode="clip"):
-        xyz_m = np.asarray(xyz_m, dtype=np.float32)
-        xyz_left = xyz_m.copy(); xyz_left[:, 0] = -np.abs(xyz_left[:, 0])
-        xyz_right = xyz_m.copy(); xyz_right[:, 0] = np.abs(xyz_right[:, 0])
-        left = self._sample_without_mirroring(xyz_left, mode=mode)
-        right = self._sample_without_mirroring(xyz_right, mode=mode)
-        return {
-            "cell_pc": 0.5 * (left["cell_pc"] + right["cell_pc"]),
-            "gene_pc": 0.5 * (left["gene_pc"] + right["gene_pc"]),
-            "allen_ix": left["allen_ix"],
-        }
+        return self._bilateral(self.base.sample_context_numpy_m, np.asarray(xyz_m, np.float32), mode)
 
     def sample_context_trilinear_m(self, xyz_m, mode="clip"):
         """The context interpolated between voxels, averaged over the two hemispheres."""
-        xyz_m = np.asarray(xyz_m, dtype=np.float64)
-        xyz_left = xyz_m.copy(); xyz_left[:, 0] = -np.abs(xyz_left[:, 0])
-        xyz_right = xyz_m.copy(); xyz_right[:, 0] = np.abs(xyz_right[:, 0])
-        left = self.base.sample_context_trilinear_m(xyz_left, mode=mode, mirror=False)
-        right = self.base.sample_context_trilinear_m(xyz_right, mode=mode, mirror=False)
-        return {
-            "cell_pc": 0.5 * (left["cell_pc"] + right["cell_pc"]),
-            "gene_pc": 0.5 * (left["gene_pc"] + right["gene_pc"]),
-        }
-
-    def sample_context_numpy_i(self, xyz_i, s_xyz=np.array([8, 8, 8])):
-        xyz_i = np.asarray(xyz_i, dtype=int)
-        Xh, Zh, Yh = self.cell_pca.shape[1:]
-        xi = np.clip(xyz_i[:, 0], 0, Xh - 1)
-        yi = np.clip(xyz_i[:, 1], 0, Yh - 1)
-        zi = np.clip(xyz_i[:, 2], 0, Zh - 1)
-        xi_pair = Xh - xi - 1
-        xi_left = np.minimum(xi, xi_pair)
-        xi_right = np.maximum(xi, xi_pair)
-        cell_left = self.cell_pca[:, xi_left, zi, yi].T.astype(np.float32)
-        cell_right = self.cell_pca[:, xi_right, zi, yi].T.astype(np.float32)
-        gene_left = self.gene_pca[:, xi_left, zi, yi].T.astype(np.float32)
-        gene_right = self.gene_pca[:, xi_right, zi, yi].T.astype(np.float32)
-        ix_hr = np.clip(xi_left * int(s_xyz[0]), 0, len(self.xscale) - 1)
-        iy_hr = np.clip(yi * int(s_xyz[1]), 0, len(self.yscale) - 1)
-        iz_hr = np.clip(zi * int(s_xyz[2]), 0, len(self.zscale) - 1)
-        return {
-            "cell_pc": 0.5 * (cell_left + cell_right),
-            "gene_pc": 0.5 * (gene_left + gene_right),
-            "allen_ix": self.allen_idx[iy_hr, ix_hr, iz_hr].astype(np.int32),
-        }
-
-
-def mirror_xyz_to_left(xyz_m):
-    out = np.asarray(xyz_m, dtype=np.float32).copy()
-    out[..., 0] = -np.abs(out[..., 0])
-    return out
+        return self._bilateral(self.base.sample_context_trilinear_m, np.asarray(xyz_m, np.float64), mode)
 
 
 class ContextMaskedModel(torch.nn.Module):
@@ -727,7 +676,7 @@ def _choose_slice_near_center(
     Select the qualifying slab closest to the anatomical center.
 
     Coronal candidates vary along AP (y). Sagittal candidates vary along ML
-    (x), but only the mirrored left hemisphere (x <= 0) is considered.
+    (x), but only the mirrored left hemisphere (left of the midline) is considered.
     """
     if view not in {"coronal", "sagittal"}:
         raise ValueError(f"Unsupported view: {view}")
@@ -1069,7 +1018,7 @@ def plot_supplementary_view(
             img=obs,
             grid=grid,
             voxel_size_um=cfg.voxel_size_um,
-            title="Held-out observations\nmirrored to x < 0",
+            title="Held-out observations\nmirrored to the left",
             cmap="inferno",
             vmin=vmin,
             vmax=vmax,
@@ -1267,15 +1216,15 @@ def main():
     )
 
     if (
-        np.nanmax(train_xyz[:, 0]) > 1e-10
-        or np.nanmax(test_xyz[:, 0]) > 1e-10
+        np.nanmax(train_xyz[:, 0]) > MIDLINE_X + 1e-10
+        or np.nanmax(test_xyz[:, 0]) > MIDLINE_X + 1e-10
     ):
         raise RuntimeError(
-            "Training/test coordinates were not fully mirrored to x <= 0."
+            "Training/test coordinates were not fully mirrored to the left of the midline."
         )
 
     print(
-        "[mirroring] all ephys coordinates use x <= 0; "
+        "[mirroring] all ephys coordinates are left of the midline; "
         "ablation/Ridge context PCs are bilateral averages"
     )
 

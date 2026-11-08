@@ -1,4 +1,4 @@
-"""Held-out analyses of release 2026_W45 on its own split (663 / 97 / 196 insertions).
+"""Held-out analyses of the channel-level release on its own split (663 / 97 / 196 insertions).
 
 1. Every Figure 2d method on the 196 test insertions, per channel, as supp_fig1 scores them.
 2. Gaussian spatial smoothing over a range of kernel widths, and the best spatial smoother that
