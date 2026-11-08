@@ -26,7 +26,7 @@ CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_T
 UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"  # the unit-level split
 UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # prepared unit data
 REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
-MIN_CHANNELS_PER_REGION = 100  # a region counts as covered with at least this many channels
+MIN_CHANNELS_PER_REGION = 1  # a region counts as covered with at least this many channels (the paper: 1)
 ALYX = "https://alyx.internationalbrainlab.org"
 # -------------------------------------------------------------------------------------------------
 
