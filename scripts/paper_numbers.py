@@ -12,7 +12,7 @@ Definitions (the same everywhere in the paper):
 - held-out R2: per feature over all test channels, in feature units, test values clipped to the
   training percentiles; averaged over the features of a group without weighting.
 Each method is scored on every test insertion it can align: the histology-based alignment on all
-180, the ephys-only localization and the planned trajectory on the 179 with a usable plan. Every
+196, the ephys-only localization and the planned trajectory on the 195 with a usable plan. Every
 alignment number comes from the ibleatools runner (scripts/run_alignment_heldout.py,
 run_alignment_dataset.py). Comparisons are differences of medians with 95% bootstrap confidence
 intervals (insertions resampled, jointly for the two methods of a paired comparison); no test
@@ -43,7 +43,7 @@ HELDOUT_UNIT = ALIGN / f"heldout_{TAG}_unit_{TAG}" / "alignment_metrics.csv"
 DATASET = ALIGN / f"dataset_{TAG}" / "alignment_metrics.csv"
 SINGLE_MODEL = ALIGN / f"single_model_{TAG}"
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
-RETRAIN = QC_DIR / "retrain_levels"
+RETRAIN = QC_DIR / f"retrain_levels_{TAG}"  # scripts/qc_retraining
 FIGURES = RESULTS_DIR / "figures"
 EVAL = RESULTS_DIR / "interpolation_evaluation" / TAG  # scripts/interpolation_evaluation
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
@@ -267,7 +267,7 @@ def main():
     if current(DATASET):
         m = scored(DATASET, "histology")
         bad = q[f"{QC_LEVEL}_bad"].reindex(m.index).fillna(False).astype(bool)
-        split = json.loads((QC_DIR / "v5" / "split_v5.json").read_text())
+        split = json.loads((RESULTS_DIR / "releases" / "splits" / f"split_{TAG}_all.json").read_text())
         test = m.index.isin(split["test_pids"])
         put("dataset-wide", "n pass / bad", f"{int((~bad).sum())} / {int(bad.sum())}", DATASET, "{}")
         for c in SCORES:

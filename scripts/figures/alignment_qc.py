@@ -12,7 +12,7 @@ g.   How much more typical of other insertions' recordings each recording is at 
 
 Inputs (outside the repository): the dataset-wide auto-alignment of ibleatools
 ``scripts/run_alignment_dataset.py`` (``RESULTS_DIR/alignment/dataset_<tag>``), the QC table
-(``RESULTS_DIR/qc/<vintage>``) and the automatic split (``RESULTS_DIR/qc/<vintage>/v5/split_v5.json``).
+(``RESULTS_DIR/qc/<vintage>``) and the automatic split before the QC (``split_<tag>_all.json`` of make_release_split.py).
 """
 
 import json
@@ -33,7 +33,7 @@ from _release import CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
 QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
-SPLIT_ALL = RESULTS_DIR / "qc" / VINTAGE / "v5" / "split_v5.json"  # the automatic split, before the QC
+SPLIT_ALL = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}_all.json"  # the automatic split, before the QC
 LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 MOVED_UM = 200.0  # panel g: insertions the auto-alignment moves by more than this

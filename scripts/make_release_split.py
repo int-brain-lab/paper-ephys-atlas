@@ -8,7 +8,8 @@ alignment, AP band or waveforms for the unit-level model) are then left out of e
 test insertions left out are kept in the file (``test_qc_bad_pids``) for the post-hoc analyses.
 
 Writes ``RESULTS_DIR/releases/splits/split_<RELEASE_TAG>.json`` (channel-level model) and
-``split_<RELEASE_TAG>_unit.json`` (unit-level model), both read by the training scripts.
+``split_<RELEASE_TAG>_unit.json`` (unit-level model), both read by the training scripts, and
+``split_<RELEASE_TAG>_all.json``, the split of every insertion before the QC (the QC figures).
 """
 
 import json
@@ -87,6 +88,7 @@ def main():
     split = session_split(pids, eid_of)
     qc = f"QC filter {pid_qc_filter.VINTAGE} level {pid_qc_filter.LEVEL}"
     outputs = {
+        f"split_{RELEASE_TAG}_all.json": filtered(split, set(), "before the QC"),
         f"split_{RELEASE_TAG}.json": filtered(
             split, set(pid_qc_filter.excluded_pids()), f"insertions bad on any component at {qc} left out"),
         f"split_{RELEASE_TAG}_unit.json": filtered(
