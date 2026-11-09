@@ -35,13 +35,21 @@ from ephysatlas.model_registry import (
     ENCODER_BANK_FILE,
     ENCODER_CONFIDENCE_FILE,
     ENCODER_CONTEXT_FILES,
+    ENCODER_STATS_FILE,
     ENCODER_WEIGHTS_FILE,
     MODEL_CHECKSUM_FILE,
     MODEL_MANIFEST_FILE,
     UNIT_AE_FILE,
-    UNIT_GMM_FILE,
+    UNIT_CONFIG_FILE,
+    UNIT_CONTEXT_TRANSFORM_FILE,
+    UNIT_MEMBERS_FILE,
     UNIT_SCALER_FILE,
-    UNIT_UNCOND_GMM_FILE,
+    UNIT_STATS_FILE,
+    UNIT_SUBTYPE_PARENT_FILE,
+    UNIT_SUBTYPE_WEIGHTS_FILE,
+    UNIT_SUBTYPES_FILE,
+    UNIT_TYPE_WEIGHTS_FILE,
+    UNIT_TYPES_FILE,
     class_acronyms,
     feature_order_sha256,
     read_manifest,
@@ -92,10 +100,11 @@ TASK_CHANNEL_TRANSFORMER = "region-classification-transformer"
 MODEL_CLASS_TASKS = {
     "xgboost.sklearn.XGBClassifier": TASK_REGION_CLASSIFICATION,
     "NeighborInpaintingModel": TASK_SPATIAL_ENCODING,
-    # The unit-level encoder is two torch classes (autoencoder + PT-GMM). One manifest carries one
-    # model_class, so the autoencoder -- the entry checkpoint -- is the dispatch key; UnitEncoder
-    # loads the PT-GMM and scaler beside it.
-    "MultimodalAutoencoder": TASK_UNIT_ENCODING,
+    # The unit-level model is several fitted stages (autoencoder, latent scaler, hierarchical
+    # mixture, context networks, members readout). One manifest carries one model_class, so the
+    # autoencoder -- the entry checkpoint -- is the dispatch key; UnitEncoder loads the other
+    # stages beside it.
+    "UnitAutoencoder": TASK_UNIT_ENCODING,
     # The channel transformer writes its own manifest in
     # sources/training/train_probe_transformer.py rather than going through write_manifest, so
     # this entry is for completeness and for anyone inferring the task from a model_class.
@@ -193,9 +202,14 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
     for role, name in (
         ("confidence", ENCODER_CONFIDENCE_FILE),
         ("neighbor_bank", ENCODER_BANK_FILE),
+        ("stats", ENCODER_STATS_FILE),
+        ("split", MODEL_SPLIT_FILE),
     ):
         if path_model.joinpath(name).exists():
             artifacts[role] = name
+    results = _result_files(path_model)
+    if results:
+        artifacts["results"] = results
 
     architecture = {
         "f_ctx": int(meta.get("F_CTX") or 0) or None,
@@ -206,6 +220,9 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
         "depth": int(meta.get("DEPTH", 2)),
         "drop": float(meta.get("DROP", 0.1)),
     }
+    if "USE_POSITIONS" in meta:
+        # Recorded for readers; the loader reads it off the weights.
+        architecture["use_positions"] = bool(meta["USE_POSITIONS"])
     return {
         "granularity": "channel",
         "artifacts": artifacts,
@@ -229,7 +246,8 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
                 "radius_um": float(meta.get("RADIUS_UM", 600.0)),
                 "m_max": int(meta.get("M_MAX", 64)),
                 # Deterministic nearest-M, not the training collate's random subset: a published
-                # predict() that returns different numbers each call is a defect.
+                # predict() that returns different numbers each call is a defect. A release can ask
+                # for averaged random sets from a fixed seed instead (``prediction``).
                 "selection": "nearest",
                 "allow_same_probe": bool(meta.get("ALLOW_SAME_PROBE", False)),
             },
@@ -237,64 +255,142 @@ def _blocks_spatial_encoding(meta: dict, path_model: Path) -> dict:
                 "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
                 "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
                 "voxel_um": 200,
+                # The atlas volumes the PCA was fitted on, when the trainer recorded them.
+                **({"sources": meta["CONTEXT_SOURCES"]} if meta.get("CONTEXT_SOURCES") else {}),
             },
+            **_optional_config(meta),
         },
     }
 
 
+def _result_files(path_model: Path) -> list:
+    """Evaluation summaries written under ``results/`` at training time, as model-relative paths."""
+    root = path_model.joinpath("results")
+    if not root.is_dir():
+        return []
+    return sorted(p.relative_to(path_model).as_posix() for p in root.rglob("*.json"))
+
+
+def _optional_config(meta: dict) -> dict:
+    """Config blocks only some producers record: preprocessing, confidence model, training data.
+
+    Recorded when present rather than invented, so a repackaged release that never had them does
+    not claim settings nobody wrote down.
+    """
+    out = {}
+    for key, block in (
+        ("PREPROCESSING", "preprocessing"),
+        ("PREDICTION", "prediction"),
+        ("CONFIDENCE", "confidence"),
+        ("DATA", "data"),
+        ("HYPERPARAMETERS", "hyperparameters"),
+    ):
+        if meta.get(key):
+            out[block] = meta[key]
+    return out
+
+
 def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
-    """Return the task-specific manifest blocks for the two-stage unit-level encoder.
+    """Return the task-specific manifest blocks for the unit-level model.
 
-    Two departures from the other families, both deliberate:
+    The model encodes a spike-sorted unit's waveform, 3D ACG and population coupling into a joint
+    latent, and models the latents by a hierarchical Gaussian mixture: putative cell types, each
+    split into sub-types, with top-down assignment. The sub-type weights at a position depend on
+    its molecular context (two context networks: types, and sub-types within a type), and each
+    sub-type is read out through its training members. ``predict`` takes positions and returns
+    the expected phenotype there, so -- like the spatial encoder -- the ordered feature list is the
+    *output*, and the input is ``x, y, z``.
 
-    - **The output is a latent, not named features.** ``outputs`` records ``kind: "latent"`` and a
-      ``latent_dim`` rather than a column list -- the phenotype is a point in a learned space, so
-      there is no ordered feature list to hash.
-    - **The recorded dataset is not an artifact.** It is fetched from S3 via ONE at load and
-      recorded under ``data_source``, so the published repo carries only weights. This is the one
-      family that requires an IBL account to run its atlas-wide operations.
+    The recorded unit dataset is not an artifact: it stays on IBL S3 (``data_source``). Only the
+    fitted stages, the training units' phenotype features and posteriors (the members readout)
+    and summary statistics are published.
 
     Args:
-        meta (dict): Training metadata -- ``VINTAGE``, ``LATENT_DIM``, ``GMM_COMPONENTS``, and the
-            S3 ``PROJECT``.
-        path_model (Path): Model directory, scanned for the checkpoints actually present.
+        meta (dict): Training metadata -- ``VINTAGE`` (the release tag), ``DATA_VINTAGE``,
+            ``FEATURES`` (the phenotype features), ``LATENT_DIM``, ``N_TYPES``, ``N_SUBTYPES``,
+            ``PROJECT`` and, when available, the ``CHANNEL_MODEL`` the context volumes and split
+            come from.
+        path_model (Path): Model directory, scanned for the artifacts actually present.
 
     Returns:
         dict: The ``granularity``, ``artifacts``, ``inputs``, ``outputs``, ``config`` and
         ``data_source`` entries.
     """
-    # Record only the checkpoints on disk; a missing role must not be invented.
+    features = [str(f) for f in meta["FEATURES"]]
+    # Record only what is on disk; a missing role must not be invented.
     artifacts = {}
     for role, name in (
         ("autoencoder", UNIT_AE_FILE),
-        ("pt_gmm", UNIT_GMM_FILE),
+        ("config", UNIT_CONFIG_FILE),
         ("scaler", UNIT_SCALER_FILE),
-        ("unconditional_gmm", UNIT_UNCOND_GMM_FILE),
+        ("types", UNIT_TYPES_FILE),
+        ("subtypes", UNIT_SUBTYPES_FILE),
+        ("subtype_parent", UNIT_SUBTYPE_PARENT_FILE),
+        ("context_transform", UNIT_CONTEXT_TRANSFORM_FILE),
+        ("type_weights", UNIT_TYPE_WEIGHTS_FILE),
+        ("subtype_weights", UNIT_SUBTYPE_WEIGHTS_FILE),
+        ("members", UNIT_MEMBERS_FILE),
+        ("stats", UNIT_STATS_FILE),
+        ("split", MODEL_SPLIT_FILE),
     ):
         if path_model.joinpath(name).exists():
             artifacts[role] = name
-    latent_dim = int(meta.get("LATENT_DIM") or meta.get("SHARED_LATENT_DIM", 32))
+    context = [n for n in ENCODER_CONTEXT_FILES if path_model.joinpath(n).exists()]
+    if context:
+        artifacts["context"] = context
+    results = _result_files(path_model)
+    if results:
+        artifacts["results"] = results
+
+    config = {
+        "architecture": {
+            "modalities": list(meta.get("MODALITIES") or ["waveform", "acg", "stpc"]),
+            "modality_latent_dim": meta.get("MODALITY_LATENT_DIM"),
+            "latent_dim": int(meta.get("LATENT_DIM", 60)),
+            "density": "hierarchical Gaussian mixture, full covariances, top-down assignment",
+            "n_types": meta.get("N_TYPES"),
+            "n_subtypes": meta.get("N_SUBTYPES"),
+            "max_subtypes_per_type": meta.get("MAX_SUBTYPES"),
+            "min_units_per_subtype": meta.get("MIN_UNITS_PER_SUBTYPE"),
+        },
+        "context": {
+            "n_cell_pcs": int(meta.get("N_CELL_PCS", 50)),
+            "n_gene_pcs": int(meta.get("N_GENE_PCS", 50)),
+            "conditions": (
+                "the sub-type weights gamma_k(x) gamma_j|k(x) only; the type and sub-type means "
+                "and covariances are global"
+            ),
+            "source_model": meta.get("CHANNEL_MODEL"),
+            "data_vintage": meta.get("DATA_VINTAGE"),
+        },
+        "readout": {
+            "method": "members",
+            "description": (
+                "each sub-type is represented by its training units, from anywhere in the brain, "
+                "weighted by their top-down posterior of the sub-type"
+            ),
+        },
+        **_optional_config(meta),
+    }
     return {
         "granularity": "unit",
         "artifacts": artifacts,
         "inputs": {
             "index": ["pid", "cluster"],
-            # Per-unit arrays, not a flat feature table.
-            "modalities": ["waveform", "acg"],
+            # predict(): a position per row, metres, IBL/Allen frame.
+            "columns": ["x", "y", "z"],
+            # encode(): per-unit arrays, not a flat feature table.
+            "modalities": list(meta.get("MODALITIES") or ["waveform", "acg", "stpc"]),
         },
         "outputs": {
-            # The one place the manifest leaves the feature-list contract: a latent phenotype.
-            "kind": "latent",
-            "latent_dim": latent_dim,
+            "kind": "continuous",
+            "columns": features,
+            "feature_order_sha256": feature_order_sha256(features),
+            "latent_dim": int(meta.get("LATENT_DIM", 60)),
         },
-        "config": {
-            "architecture": {
-                "shared_latent_dim": latent_dim,
-                "gmm_components": int(meta.get("GMM_COMPONENTS", 16)),
-            },
-        },
-        # The recorded dataset stays on S3 under IBL's access controls, fetched via ONE at load
-        # and never republished on the Hub.
+        "config": config,
+        # The recorded dataset stays on S3 under IBL's access controls and is never republished
+        # on the Hub; only atlas-wide diagnostics (and retraining) need it.
         "data_source": {
             "backend": "s3-ibl",
             "project": str(meta.get("PROJECT", "ibl_neuropixel_brainwide_01")),
@@ -339,7 +435,7 @@ def write_manifest(
             ``VINTAGE``, ``FEATURES`` ...) that the ``_blocks_*`` task builders read from.
         task (str, optional): Task discriminator. Inferred from ``MODEL_CLASS`` if omitted.
         method (str, optional): Semantic label for the approach -- ``"xgboost"``,
-            ``"transformer"``, ``"ridge"``, ``"regionmean"``, ``"gmm"``. Distinct from
+            ``"transformer"``, ``"ridge"``, ``"regionmean"``, ``"hierarchical_gmm"``. Distinct from
             ``model_class``, which is the fully-qualified implementation class used for
             loader dispatch: two methods can share one ``model_class`` (the channel and
             cluster inpainting encoders are both ``NeighborInpaintingModel``, separated by
@@ -723,6 +819,8 @@ def _environment() -> dict:
         "pandas": _v("pandas"),
         "torch": _v("torch"),
         "ephysatlas": _v("ibleatools"),
+        # Atlas coordinates, and the MERFISH / AGEA volumes the context volumes are built from.
+        "iblatlas": _v("iblatlas"),
     }
 
 
@@ -733,6 +831,7 @@ def upload_model(
     message: str = "",
     token: str = None,
     ignore_patterns=DEFAULT_UPLOAD_IGNORE,
+    replace: bool = False,
 ):
     """Upload a local model directory to the Hugging Face Hub, privately. Requires a write token.
 
@@ -753,6 +852,11 @@ def upload_model(
         token (str, optional): Write-scoped access token.
         ignore_patterns (Iterable[str], optional): Glob patterns kept out of the upload.
             Defaults to :data:`DEFAULT_UPLOAD_IGNORE`.
+        replace (bool, optional): Make ``main`` mirror ``path_model`` exactly, deleting in the same
+            commit every remote file the new release does not contain (the Hub never deletes
+            ``.gitattributes``). Without it, files of the previous release that the new one no
+            longer ships -- e.g. an old ``meta.yaml`` or training checkpoints -- stay on ``main``
+            and end up inside the new vintage tag.
 
     Returns:
         The value returned by ``HfApi.upload_folder``.
@@ -763,7 +867,12 @@ def upload_model(
     ignore_patterns = list(ignore_patterns or [])
 
     api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
-    logger.info(f"repository {repo_id} ready (private)")
+    # An existing repository keeps its visibility: say which one this upload lands in.
+    try:
+        visibility = "private" if api.repo_info(repo_id=repo_id).private else "PUBLIC"
+    except Exception:  # noqa: BLE001 - informational only
+        visibility = "visibility unknown"
+    logger.info(f"repository {repo_id} ready ({visibility})")
 
     if ignore_patterns:
         logger.info(f"not uploading: {ignore_patterns}")
@@ -772,6 +881,7 @@ def upload_model(
         folder_path=str(path_model),
         commit_message=message or f"Publish {path_model.name}",
         ignore_patterns=ignore_patterns,
+        delete_patterns="*" if replace else None,
     )
     logger.info(f"uploaded {path_model.name} to {repo_id}@main")
 

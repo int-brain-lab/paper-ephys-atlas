@@ -6,8 +6,8 @@ that can silently go wrong without touching the network:
 1. the pure metadata synthesis maps the release config onto the keys the manifest builder
    reads, and
 2. that synthesized metadata dict actually drives ``model_packaging.write_manifest`` to a
-   correct, per-family manifest (dummy artifact files stand in for the real weights, since the
-   builder only scans for their presence).
+   correct manifest (dummy artifact files stand in for the real weights, since the builder only
+   scans for their presence).
 """
 
 import importlib.util
@@ -41,7 +41,6 @@ CHANNEL_CONFIG = {
     "context": {"n_cell_pcs": 50, "n_gene_pcs": 50},
 }
 FEATURES = ["rms_lf", "psd_lfp", "spike_count"]
-UNIT_CONFIG = {"shared_latent_dim": 32, "gmm_components": 16, "seed": 0}
 
 
 # ---- pure synthesis -------------------------------------------------------------------------
@@ -57,16 +56,6 @@ def test_build_channel_meta_maps_release_config():
     assert meta["RADIUS_UM"] == pytest.approx(500.0) and meta["M_MAX"] == 8
     # Context dim = cell PCs + gene PCs.
     assert meta["F_CTX"] == 100
-
-
-def test_build_unit_meta_maps_release_config():
-    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
-    assert meta["MODEL_CLASS"] == "MultimodalAutoencoder"
-    assert model_packaging.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_packaging.TASK_UNIT_ENCODING
-    assert meta["VINTAGE"] == "2026_W26"
-    assert meta["LATENT_DIM"] == 32
-    assert meta["GMM_COMPONENTS"] == 16
-    assert meta["PROJECT"] == "ibl_neuropixel_brainwide_01"
 
 
 def test_channel_meta_defaults_are_sane_when_config_sparse():
@@ -111,28 +100,6 @@ def test_channel_meta_drives_write_manifest(tmp_path):
     assert "neighbor_bank" not in index["artifacts"]
     # The written manifest is what load_pretrained will read.
     assert tmp_path.joinpath(model_registry.MODEL_MANIFEST_FILE).exists()
-
-
-def test_unit_meta_drives_write_manifest(tmp_path):
-    for name in (
-        model_registry.UNIT_AE_FILE,
-        model_registry.UNIT_GMM_FILE,
-        model_registry.UNIT_SCALER_FILE,
-        model_registry.UNIT_UNCOND_GMM_FILE,
-        model_packaging.MODEL_SPLIT_FILE,
-    ):
-        _touch(tmp_path.joinpath(name))
-    meta = repackage.build_unit_meta(UNIT_CONFIG, "2026_W26", "ibl_neuropixel_brainwide_01")
-
-    index = model_packaging.write_manifest(tmp_path, meta, method="gmm")
-
-    assert index["task"] == model_packaging.TASK_UNIT_ENCODING
-    assert index["model_class"] == "MultimodalAutoencoder"
-    assert index["outputs"]["kind"] == "latent"
-    assert index["outputs"]["latent_dim"] == 32
-    assert index["artifacts"]["autoencoder"] == model_registry.UNIT_AE_FILE
-    assert index["artifacts"]["pt_gmm"] == model_registry.UNIT_GMM_FILE
-    assert index["data_source"]["requires_one"] is True
 
 
 # ---- context_dir: the wrapper property that keeps context volumes in one place -------------

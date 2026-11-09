@@ -8,7 +8,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
-from pathlib import Path
 
 from iblatlas.atlas import AllenAtlas
 
@@ -104,7 +103,12 @@ def main():
     fig.suptitle("MERFISH class volume — _get_merfish_volume('class')", fontsize=14)
     plt.tight_layout()
 
-    out_path = Path(__file__).parent / "viz_merfish_class.png"
+    # Written outside the repository (see ephys_atlas.paths).
+    from ephys_atlas.paths import RESULTS_DIR
+
+    results_dir = RESULTS_DIR.joinpath("spike_ephys")
+    results_dir.mkdir(parents=True, exist_ok=True)
+    out_path = results_dir / "viz_merfish_class.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     print(f"\nSaved to {out_path}")
     plt.close()

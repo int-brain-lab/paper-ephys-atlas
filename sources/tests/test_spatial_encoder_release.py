@@ -149,12 +149,12 @@ class TestSpatialReleaseLayout(unittest.TestCase):
         The trainer hands over the data loader's own ``split_info``, whose keys are
         ``p_tr_names``/``p_va_names``/``p_te_names`` plus integer probe indices local to that one
         run. Publishing that verbatim breaks both consumers of a split:
-        ``figures/_release._held_out_pids`` looks for ``test_pids`` and returns None without it,
-        so ``check_split_agreement`` silently degrades to warn-and-pass; and
-        ``split_probes_from_manifest`` reads the same three keys, so passing this file to
-        ``train_unit_encoder.py --split-json`` (the documented workflow) raises "contains no test
-        PIDs". ``ea-encoder-channel@2026_W26`` already publishes the normalised shape, so this is
-        the settled contract.
+        ``scripts/figures/_release._held_out_pids`` looks for ``test_pids`` and returns None without it,
+        so ``check_split_agreement`` silently degrades to warn-and-pass; and the unit-level model
+        reads the same three keys from the channel release's split (``build_split``), so a
+        loader-shaped split would leave it without validation/test insertions.
+        ``ea-encoder-channel@2026_W26`` already publishes the normalised shape, so this is the
+        settled contract.
         """
         split_info = dict(
             p_tr_ids=[0],
@@ -200,6 +200,45 @@ class TestSpatialReleaseLayout(unittest.TestCase):
         got = json.loads(self.path_model.joinpath("split.json").read_text())
         self.assertEqual(got["test_pids"], ["pidC"])
 
+
+    def test_release_ships_training_statistics_results_and_a_rebuildable_confidence_model(self):
+        import ephysatlas.model_registry as mr
+        from ephysatlas.models.encoder_inpainting import SpatialEncoder
+        from ephysatlas.spatial_encoder.model import ProbeSequenceConfidenceTransformer
+
+        conf_architecture = dict(f_ctx=100, f_e=len(FEATURES), d_model=16, nhead=2, depth=1, mlp_ratio=2.0, drop=0.0)
+        stats = {
+            "e_mean": self.model.e_mean.numpy(),
+            "e_std": self.model.e_std.numpy(),
+            "ctx_mean": self.model.ctx_mean.numpy(),
+            "ctx_std": self.model.ctx_std.numpy(),
+            "rec_ephys_low_pctl": np.full(len(FEATURES), -3.0, np.float32),
+            "rec_ephys_high_pctl": np.full(len(FEATURES), 3.0, np.float32),
+        }
+        index = write_spatial_release(
+            self.path_model,
+            self.model,
+            self.meta,
+            self.bank_xyz,
+            self.bank_feat,
+            self.bank_pid,
+            conf_model=ProbeSequenceConfidenceTransformer(**conf_architecture),
+            conf_architecture=conf_architecture,
+            split_info=dict(train_pids=["pidA"], validation_pids=["pidB"], test_pids=["pidC"], seed=0),
+            preprocessing_stats=stats,
+            results={"test_r2": {"mean_r2": 0.5, "per_feature": dict.fromkeys(FEATURES, 0.5)}},
+        )
+        self.assertEqual(index["artifacts"]["stats"], mr.ENCODER_STATS_FILE)
+        self.assertEqual(index["artifacts"]["split"], "split.json")
+        self.assertEqual(index["artifacts"]["results"], ["results/test_r2.json"])
+        self.assertTrue(model_packaging.validate_artifacts(self.path_model, index))
+
+        encoder = SpatialEncoder(self.path_model, index=index)
+        released = encoder.preprocessing_stats()
+        np.testing.assert_array_equal(released["rec_ephys_high_pctl"], stats["rec_ephys_high_pctl"])
+        self.assertEqual(list(released["features"]), FEATURES)
+        self.assertEqual(encoder.split()["seed"], 0)
+        self.assertIsInstance(encoder.load_confidence_model(), ProbeSequenceConfidenceTransformer)
 
 @unittest.skipUnless(
     _HAVE_DATA, f"needs {_W26} and the context volumes in {_SE_SOURCE}"

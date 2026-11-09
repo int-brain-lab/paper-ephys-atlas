@@ -10,9 +10,14 @@ from pathlib import Path
 from iblatlas.regions import BrainRegions
 from neuropixel import trace_header
 
+from ephys_atlas.paths import RESULTS_DIR
+
 DATA_DIR = Path("/projects/bdeu/hyu12/data/ephys-atlas/wvf_3dacg")
 CELL_AGG_DIR = Path("/projects/bdeu/hyu12/data/ephys-atlas/cell_aggregates")
-OUTPUT_DIR = Path(__file__).parent
+# Figures are written outside the repository (see ephys_atlas.paths).
+results_dir = RESULTS_DIR.joinpath("spike_ephys")
+OUTPUT_DIR = results_dir
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 NPZ_FILE = "2d2cdf86-4a0c-42d8-aed3-5b187f160013_wvf_3dacg.npz"
 N_CHANNELS_DISPLAY = 10
 N_EXAMPLES_PER_REGION = 3

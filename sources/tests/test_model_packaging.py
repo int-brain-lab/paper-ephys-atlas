@@ -261,7 +261,7 @@ class TestManifestContent(unittest.TestCase):
     def test_unit_class_maps_to_unit_task(self):
         # The manifest carries the bare class name; MODEL_CLASS_TASKS infers the task from it.
         self.assertEqual(
-            model_packaging.MODEL_CLASS_TASKS["MultimodalAutoencoder"],
+            model_packaging.MODEL_CLASS_TASKS["UnitAutoencoder"],
             model_packaging.TASK_UNIT_ENCODING,
         )
 
@@ -369,7 +369,7 @@ class TestChecksumsWrite(unittest.TestCase):
             self.assertNotIn(name, paths)
 
     def test_the_trainers_run_directory_is_not_hashed(self):
-        # train_spatial_encoder.py writes its rolling early-stopping checkpoints to run/ inside
+        # The spatial trainer used to write its rolling early-stopping checkpoints to run/ inside
         # the model dir. They are optimizer state, useless to a caller, and were being both
         # hashed and uploaded -- 14.3 MB against a 4.6 MB model in ea-encoder-channel@2026_W32.
         run = self.path_model.joinpath("run")
@@ -720,3 +720,27 @@ class TestValidateArtifactsSeedEnsemble(unittest.TestCase):
         self.path_model.joinpath("SEED01").write_text("not a directory")
         with self.assertRaises(FileNotFoundError):
             model_packaging.validate_artifacts(self.path_model)
+
+
+class TestUploadModel(unittest.TestCase):
+    """upload_model's Hub calls, against a mocked HfApi (no network, no token)."""
+
+    def _upload(self, **kwargs):
+        from unittest import mock
+
+        with mock.patch("huggingface_hub.HfApi") as api_class:
+            model_packaging.upload_model(
+                "org/repo", Path(tempfile.mkdtemp()), revision="2026_W39", **kwargs
+            )
+        return api_class.return_value
+
+    def test_replace_mirrors_the_release_on_main(self):
+        # A new release must not inherit files the previous one shipped and it does not.
+        api = self._upload(replace=True)
+        self.assertEqual(api.upload_folder.call_args.kwargs["delete_patterns"], "*")
+        api.create_tag.assert_called_once()
+
+    def test_default_upload_deletes_nothing(self):
+        api = self._upload()
+        self.assertIsNone(api.upload_folder.call_args.kwargs["delete_patterns"])
+
