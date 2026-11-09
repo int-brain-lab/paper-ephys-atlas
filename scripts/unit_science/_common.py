@@ -69,7 +69,7 @@ def merfish(level):
     vol, labels, _ = load_volume(level, label="processed", include_non_neuronal=True)
     # The taxonomy table that load_volume's is_non_neuronal reads, next to the volumes.
     table = pd.read_parquet(AllenAtlas._get_cache_dir() / "merfish" / f"{TAXONOMY[level][0]}.pqt")
-    return vol, table.loc[labels.astype(int), level].astype(str).to_numpy()
+    return vol, table.loc[labels.astype(int), level].to_numpy().astype(str)
 
 
 def composition_at(xyz, level):
