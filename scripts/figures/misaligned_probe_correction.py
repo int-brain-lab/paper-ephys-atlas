@@ -7,8 +7,9 @@ c. The channels of the human alignment and of the planned trajectory.
 d. The channels as the auto-alignment places them.
 e. Recorded and predicted features along the whole trace, three per feature group.
 
-The alignment is ibleatools' (``ephysatlas.alignment.align_histology``, as in the auto-alignment
-figure and the alignment GUI), on the channel-level release of ``_release.py``.
+The alignment is the one the ibleatools runner saved for this insertion in its dataset-wide run
+(``scripts/run_alignment_dataset.py``: ``ephysatlas.alignment.align_histology``, as in the
+auto-alignment figure and the alignment GUI), with the channel-level release of ``_release.py``.
 """
 from pathlib import Path
 from typing import Optional
@@ -25,9 +26,9 @@ from ibl_alignment_gui.loaders.histology_loader import (
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
+from ephys_atlas.paths import RESULTS_DIR
 from ephysatlas.alignment.data import load_probe
 from ephysatlas.alignment.geometry import valid_xyz_mask
-from ephysatlas.alignment.histology import align_histology
 from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.spatial_encoder.utils import FEATURE_LIST
 
@@ -38,17 +39,19 @@ from _release import (
     check_features,
     draw_atlas_slice,
     figures_dir as FIGURES_DIR,
-    reconstructed_track,
 )
 from _panel_labels import panel_label, place_panel_labels
 from auto_alignment import (
     debug_from_result,
+    histology_result,
     nearest_fill_internal_nans_2d,
     plot_scalar_stripe,
     safe_limits,
 )
 
 TARGET_PID = "5a4740a3-8e93-495d-b6cf-83dccba01d7a"
+# The runner's dataset-wide alignments (ibleatools scripts/run_alignment_dataset.py)
+DATASET_ALIGNMENTS = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
 
 # Panel e: three features of each group.
 PANEL_E_FEATURE_GROUPS = {
@@ -649,10 +652,10 @@ def main():
     if probe is None:
         raise RuntimeError(f"{TARGET_PID} is not in the {VINTAGE} feature release")
 
-    # The histology-based alignment of ibleatools (as the auto-alignment figure and the GUI), along
-    # the insertion's histology trace.
-    trace = reconstructed_track(TARGET_PID, brain_atlas)
-    result = align_histology(model, probe["features"], trace, pid=TARGET_PID)
+    # The runner's histology-based alignment of the insertion (as the auto-alignment figure and the
+    # GUI), along its histology trace.
+    result = histology_result(DATASET_ALIGNMENTS, TARGET_PID)
+    trace = np.asarray(result.trace_xyz, dtype=np.float32)
 
     plot_misaligned_probe_correction(
         red_histology=registered_red_histology(
