@@ -353,93 +353,23 @@ def _cosmos_region_volumes_mm3(
     mapping: str = "Cosmos",
 ) -> dict[int, float]:
     """
-    Compute the physical volume of each Cosmos region from the Allen atlas.
+    The volume (mm³) of each region of ``mapping`` in the Allen atlas, root excluded.
 
-    Region volume is the number of atlas voxels assigned to a Cosmos region
-    multiplied by the physical Allen-atlas voxel volume. The returned volumes
-    are bilateral because Cosmos region IDs are shared across hemispheres.
+    The volumes are bilateral because Cosmos region IDs are shared across hemispheres.
     """
-    labels = np.asarray(brain_atlas.label)
-
-    # `label` stores Allen region indices. The requested atlas mapping converts
-    # those to indices in brain_atlas.regions.
-    mapping_indices = np.asarray(
-        brain_atlas._get_mapping(mapping=mapping),
-        dtype=np.int64,
-    )
-    mapped_region_indices = mapping_indices[
-        labels.astype(np.int64)
-    ]
-
-    region_ids = np.asarray(
-        brain_atlas.regions.id,
-        dtype=np.int64,
-    )
-    mapped_region_ids = region_ids[
-        mapped_region_indices
-    ]
-
-    # BrainCoordinates.dxyz is expressed in metres.
-    if hasattr(brain_atlas.bc, "dxyz"):
-        dxyz_m = np.asarray(
-            brain_atlas.bc.dxyz,
-            dtype=float,
-        )
-        voxel_volume_mm3 = float(
-            np.prod(np.abs(dxyz_m)) * 1e9
-        )
-    else:
-        # Conservative fallback for standard AllenAtlas instances.
-        res_um = float(
-            getattr(brain_atlas, "res_um", 25.0)
-        )
-        voxel_volume_mm3 = (
-            res_um * 1e-3
-        ) ** 3
-
-    ids, counts = np.unique(
-        mapped_region_ids,
-        return_counts=True,
-    )
-
+    brain_atlas.compute_regions_volume()  # per row of brain_atlas.regions
+    regions = brain_atlas.regions
+    volumes = np.bincount(regions.mappings[mapping], weights=regions.volume, minlength=len(regions.id))
     return {
-        int(rid): float(count) * voxel_volume_mm3
-        for rid, count in zip(ids, counts)
-        if int(rid) > 0
-        and not _is_root_region(
-            brain_atlas,
-            int(rid),
-        )
+        int(regions.id[i]): float(v)
+        for i, v in enumerate(volumes)
+        if v > 0 and regions.id[i] > 0 and not _is_root_region(brain_atlas, int(regions.id[i]))
     }
-
-
-def _atlas_region_index(brain_atlas: AllenAtlas, rid: int) -> Optional[int]:
-    """
-    Convert an Allen/Cosmos region ID to an index in brain_atlas.regions.
-
-    Region IDs are NOT array indices. The previous figure code indexed
-    regions.rgb directly by rid, which can produce incorrect colors.
-    """
-    ids = np.asarray(brain_atlas.regions.id)
-    hits = np.flatnonzero(ids == int(rid))
-    if len(hits) == 0:
-        return None
-    return int(hits[0])
-
-
-def _region_label(brain_atlas: AllenAtlas, rid: int) -> str:
-    idx = _atlas_region_index(brain_atlas, rid)
-    if idx is None:
-        return str(int(rid))
-    return str(brain_atlas.regions.acronym[idx])
 
 
 def _region_name(brain_atlas: AllenAtlas, rid: int) -> str:
     """The Allen structure name of a region ID ("Hippocampal formation" for HPF)."""
-    idx = _atlas_region_index(brain_atlas, rid)
-    if idx is None:
-        return str(int(rid))
-    return str(brain_atlas.regions.name[idx])
+    return str(brain_atlas.regions.get(rid).name[0])
 
 
 def _region_color(brain_atlas: AllenAtlas, rid: int):
@@ -449,44 +379,7 @@ def _region_color(brain_atlas: AllenAtlas, rid: int):
 
     Used identically by every panel of this figure.
     """
-    idx = _atlas_region_index(brain_atlas, rid)
-    if idx is None:
-        return (0.5, 0.5, 0.5)
-
-    rgb = np.asarray(brain_atlas.regions.rgb[idx], dtype=float)
-    if np.nanmax(rgb) > 1:
-        rgb = rgb / 255.0
-    return tuple(rgb[:3])
-
-
-def _xyz_to_region_ids(
-    brain_atlas: AllenAtlas,
-    xyz_m: np.ndarray,
-    *,
-    mapping: str = "Cosmos",
-    mode: str = "clip",
-) -> np.ndarray:
-    """
-    Return actual region IDs at xyz positions for the requested mapping.
-
-    Important:
-    ``AllenAtlas._get_mapping()`` yields indices into ``brain_atlas.regions``,
-    not anatomical region IDs. Panel b stores actual Cosmos region IDs after
-    ``BrainRegions.remap``. Converting the mapped indices back through
-    ``brain_atlas.regions.id`` makes panels a and b use the same IDs, labels,
-    and canonical Allen colors.
-    """
-    xyz_i = brain_atlas.bc.xyz2i(xyz_m, mode=mode)
-    inds = brain_atlas._lookup_inds(xyz_i)
-
-    allen_label_indices = brain_atlas.label.flat[inds]
-    mapped_region_indices = np.asarray(
-        brain_atlas._get_mapping(mapping=mapping)[allen_label_indices],
-        dtype=np.int64,
-    )
-
-    region_ids = np.asarray(brain_atlas.regions.id, dtype=np.int64)
-    return region_ids[mapped_region_indices].astype(int)
+    return tuple(brain_atlas.regions.get(rid).rgb[0] / 255.0)
 
 
 def _count_regions(
@@ -689,12 +582,7 @@ def _pick_random_probe_for_panel_c(
             dtype=int,
         )
         if np.any(valid_xyz):
-            rids[valid_xyz] = _xyz_to_region_ids(
-                brain_atlas,
-                xyz_eval[valid_xyz],
-                mapping=mapping,
-                mode="clip",
-            )
+            rids[valid_xyz] = brain_atlas.get_labels(xyz_eval[valid_xyz], mapping=mapping, mode="clip")
 
         non_root = valid_xyz & ~np.isin(rids, list(_root_region_ids(brain_atlas)))
 
@@ -776,12 +664,7 @@ def _plot_probe_feature_panel(
         dtype=int,
     )
     if np.any(valid_xyz):
-        rids[valid_xyz] = _xyz_to_region_ids(
-            brain_atlas,
-            xyz_eval[valid_xyz],
-            mapping=mapping,
-            mode="clip",
-        )
+        rids[valid_xyz] = brain_atlas.get_labels(xyz_eval[valid_xyz], mapping=mapping, mode="clip")
 
     keep = valid_xyz.copy()
     root_ids = _root_region_ids(brain_atlas)
@@ -1487,12 +1370,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
 
         if len(xyz_valid):
             channel_rids.append(
-                _xyz_to_region_ids(
-                    brain_atlas,
-                    xyz_valid,
-                    mapping=mapping,
-                    mode="clip",
-                )
+                brain_atlas.get_labels(xyz_valid, mapping=mapping, mode="clip")
             )
 
     channel_rids = (
@@ -1556,11 +1434,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         n_neurons=len(unit_rids),
         n_insertions=len(np.unique(unit_pids)),
     )
-    acronyms = list(np.asarray(brain_atlas.regions.acronym, dtype=str))
-    legend = [
-        (acr, _region_color(brain_atlas, int(brain_atlas.regions.id[acronyms.index(acr)])))
-        for acr in COSMOS_LEGEND
-    ]
+    legend = [(acr, _region_color(brain_atlas, brain_atlas.regions.acronym2id(acr)[0])) for acr in COSMOS_LEGEND]
     projection_axes = _neuron_map.draw_projections(
         fig,
         PROJECTIONS_BOX,

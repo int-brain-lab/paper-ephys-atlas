@@ -337,30 +337,12 @@ def reconstructed_track(pid, brain_atlas):
     return np.asarray(trace, dtype=np.float32)
 
 
-# -- pure atlas helpers, shared by the unit-level figures -----------------------------------------
+# -- atlas drawing ---------------------------------------------------------------------------------
 
 
-def cosmos_ids_for_xyz(brain_atlas, xyz_m):
-    return np.asarray(brain_atlas.get_labels(np.asarray(xyz_m), mapping="Cosmos"), dtype=np.int64)
-
-
-def region_color(brain_atlas, acronym: str):
-    hit = np.flatnonzero(np.asarray(brain_atlas.regions.acronym, dtype=object) == acronym)
-    if len(hit) == 0:
-        raise RuntimeError(f"Atlas acronym not found: {acronym}")
-    rgb = np.asarray(brain_atlas.regions.rgb[hit[0]], dtype=float)
-    return rgb / 255.0 if rgb.max() > 1 else rgb
-
-
-def region_id(brain_atlas, acronym: str) -> int:
-    hit = np.flatnonzero(np.asarray(brain_atlas.regions.acronym, dtype=object) == acronym)
-    if len(hit) == 0:
-        raise RuntimeError(f"Atlas acronym not found: {acronym}")
-    return int(brain_atlas.regions.id[hit[0]])
-
-
-def figure_path(name) -> Path:
-    """Where a figure (or a figure's side output) named ``name`` is written: under figures_dir."""
-    path = Path(figures_dir).joinpath(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+def draw_atlas_slice(ax, brain_atlas, coord_um, view="coronal", mapping="Allen"):
+    """The region boundaries (``mapping``) of the atlas slice at ``coord_um`` (AP for a coronal
+    view, ML for a sagittal one), in µm: what ``iblatlas.plots.plot_points_on_slice`` draws under
+    its points, without building a volume of no points."""
+    draw = brain_atlas.plot_cslice if view == "coronal" else brain_atlas.plot_sslice
+    draw(coord_um / 1e6, volume="boundary", mapping=f"{mapping}-lr", ax=ax)

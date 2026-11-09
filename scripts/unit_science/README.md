@@ -19,7 +19,7 @@ Run from this folder, in order:
      penalties chosen on the validation units.
    - `s14_putative_type_purity.py` -- posterior class of every unit and each type's main region.
 2. C4 ground truth (panels b-f); the C4 databases (`C4_database_hull_labelled.h5`,
-   `C4_database_hausser.h5`) are read from `~/ephys-atlas/data/c4`
+   `C4_database_hausser.h5`) are read from `DATA_DIR/c4` (`~/ephys-atlas/data/c4`)
    - `c4/c4_00_condense.py` -- condenses the databases to the units and spikes that are used.
    - `c4/c4_01_extract_labelled.py` -- waveforms and spike trains in the IBL conventions.
    - `c4/c4_02_acg3d_linear.py` -- 3D ACGs (an environment with spikeinterface).

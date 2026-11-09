@@ -8,7 +8,7 @@ import numpy as np
 from _common import DATA, composition_at, units
 
 df = units()
-m, tab = composition_at(df[["x", "y", "z"]].to_numpy(), "class")
+m, names = composition_at(df[["x", "y", "z"]].to_numpy(), "class")
 np.save(DATA / "m_class.npy", m.astype(np.float32))
-np.save(DATA / "m_class_names.npy", tab["name"].to_numpy().astype(str))
+np.save(DATA / "m_class_names.npy", names)
 print("MERFISH class composition", m.shape)

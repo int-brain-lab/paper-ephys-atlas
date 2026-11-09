@@ -63,28 +63,6 @@ class FigureConfig:
     panel_d_samples_per_unit: int = 4
 
 
-def cosmos_ids_for_xyz(ba, xyz_m):
-    return np.asarray(ba.get_labels(np.asarray(xyz_m), mapping="Cosmos"), np.int64)
-
-
-def region_id(ba, acronym):
-    br = BrainRegions()
-    matches = np.flatnonzero(np.asarray(br.acronym).astype(str) == str(acronym))
-    if not len(matches):
-        raise KeyError(f"Unknown region acronym: {acronym}")
-    return int(br.id[matches[0]])
-
-
-def region_color(ba, acronym):
-    br = BrainRegions()
-    matches = np.flatnonzero(np.asarray(br.acronym).astype(str) == str(acronym))
-    if not len(matches):
-        return "0.4"
-    rgb = np.asarray(br.rgb[matches[0]], float)
-    if np.nanmax(rgb) > 1.0:
-        rgb = rgb / 255.0
-    return tuple(rgb[:3])
-
 def _clean_3d(ax):
 
     ax.set_xticks([]); ax.set_yticks([]); ax.set_zticks([])
@@ -432,18 +410,13 @@ def _panel_b_raw_data(
         data.waveforms,
         cfg.waveform_sampling_rate_hz,
     )
-    region_ids = np.asarray(
-        cosmos_ids_for_xyz(
-            ba,
-            data.xyz_m,
-        )
-    )
+    region_ids = ba.get_labels(np.asarray(data.xyz_m), mapping="Cosmos")
 
     rng = np.random.default_rng(fig_cfg.seed + 17)
     out = {}
 
     for acronym in fig_cfg.panel_b_regions:
-        rid = region_id(ba, acronym)
+        rid = ba.regions.acronym2id(acronym)[0]
         ids = np.flatnonzero(
             negative_mask
             & np.isfinite(features).all(axis=1)
@@ -467,7 +440,7 @@ def _panel_b_raw_data(
         out[acronym] = {
             "ids": ids,
             "points": points,
-            "color": region_color(ba, acronym),
+            "color": tuple(ba.regions.get(rid).rgb[0] / 255.0),
         }
 
     return out, names
@@ -845,15 +818,9 @@ def _panel_d_distributions(bundle, fig_cfg):
 
     test = np.flatnonzero(data.split == 2)
 
-    # Resolve the broad Cosmos region IDs directly from the BrainRegions table.
+    # The prepared Cosmos labels are canonical positive IDs, as acronym2id returns them; compare
+    # absolute IDs so anatomical identity is preserved independently of hemisphere sign.
     br = BrainRegions()
-    # BrainRegions IDs can be signed by hemisphere, whereas the prepared
-    # Cosmos labels are stored as canonical positive IDs. Compare absolute
-    # IDs so anatomical identity is preserved independently of hemisphere sign.
-    acronym_to_id = {
-        str(acronym): abs(int(region_id_))
-        for acronym, region_id_ in zip(br.acronym, br.id)
-    }
 
     out = {
         "_feature_titles": [title for _, title, _, _ in requested_features],
@@ -865,13 +832,10 @@ def _panel_d_distributions(bundle, fig_cfg):
     cosmos_test = np.abs(np.asarray(data.cosmos_ids[test], dtype=np.int64))
 
     for region in fig_cfg.panel_d_regions:
-        if region not in acronym_to_id:
-            raise KeyError(
-                f"Unknown BrainRegions acronym {region!r}. "
-                f"Examples include: {list(acronym_to_id)[:20]}"
-            )
-
-        rid = acronym_to_id[region]
+        rid = br.acronym2id(region)
+        if not len(rid):
+            raise KeyError(f"Unknown BrainRegions acronym {region!r}.")
+        rid = int(rid[0])
         ids = test[cosmos_test == rid]
 
         print(f"  {region}: n_test_units={len(ids):,}, canonical_region_id={rid}")

@@ -12,12 +12,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import _merfish_matrix as mm
-from _common import OUTF, type_label
+from _common import OUTF, ROOT, type_label
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures"))
 from _panel_labels import panel_label, place_panel_labels  # noqa: E402  (the paper's one label rule)
 
-C4 = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
+C4 = ROOT / "c4"
 CLASSES = ["PkC_ss", "PkC_cs", "MLI", "MFB", "GoC"]
 NAMES = {"PkC_ss": "PC simple spike", "PkC_cs": "PC complex spike", "MLI": "MLI", "MFB": "mossy fibre", "GoC": "Golgi"}
 COLORS = {"PkC_ss": "#1f77b4", "PkC_cs": "#17becf", "MLI": "#d62728", "MFB": "#2ca02c", "GoC": "#9467bd"}

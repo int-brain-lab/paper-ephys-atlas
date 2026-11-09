@@ -18,7 +18,6 @@ from matplotlib.gridspec import GridSpecFromSubplotSpec
 from one.api import ONE
 
 from iblatlas.atlas import AllenAtlas
-from iblatlas.plots import plot_points_on_slice
 from ibl_alignment_gui.loaders.histology_loader import (
     download_histology_data,
     NrrdSliceLoader,
@@ -37,6 +36,7 @@ from _release import (
     CHANNEL_MODEL_TAG,
     VINTAGE,
     check_features,
+    draw_atlas_slice,
     figures_dir as FIGURES_DIR,
     reconstructed_track,
 )
@@ -181,21 +181,11 @@ def _draw_empty_coronal_slice(
     coord_um: int,
 ):
     """
-    Draw an empty Allen coronal slice exactly as in the auto-alignment figure:
-    plot_points_on_slice is called with an empty point array and Greys cmap.
+    Draw the region boundaries of the Allen coronal slice, as in the auto-alignment figure.
     Trajectory xyz coordinates are then drawn on top with ordinary matplotlib
     scatter calls.
     """
-    empty = np.zeros((0, 3), dtype=float)
-
-    plot_points_on_slice(
-        empty,
-        coord=coord_um,
-        slice="coronal",
-        ax=ax,
-        cmap="Greys",
-        brain_atlas=brain_atlas,
-    )
+    draw_atlas_slice(ax, brain_atlas, coord_um)
 
     ax.set_facecolor("white")
     ax.set_xticks([])

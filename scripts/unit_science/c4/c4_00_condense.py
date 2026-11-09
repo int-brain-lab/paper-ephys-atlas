@@ -8,6 +8,8 @@ Dropped: raw_waveforms (1,000 individual spikes per unit) and raw_voltage_snippe
 voltage), which are ~93% of the original files and are not used by the unit model.
 Ragged per-unit arrays are concatenated with an offsets array; all datasets are gzip + shuffle.
 
+The C4 databases are read from, and the condensed files written to, DATA_DIR/c4.
+
 Usage:  python c4_00_condense.py C4_database_hull_labelled.h5 [more files ...]
 Reading: see load_unit() below.
 """
@@ -18,9 +20,9 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
+from ephys_atlas.paths import DATA_DIR
 
-C4_DIR = Path(r"C:/Users/bodic/PycharmProjects/CB_cell_classification")
-OUT_DIR = Path.home() / "ephys-atlas" / "data" / "c4"
+C4_DATA = DATA_DIR / "c4"
 RAGGED = {"spike_indices": np.uint32, "sane_spikes": bool, "fn_fp_filtered_spikes": bool, "amplitudes": np.float32}
 FIXED = {"mean_waveform_preprocessed": np.float32, "channel_ids": np.uint16, "channelmap": np.int16, "channel_noise_std": np.float32}
 DROPPED = ("raw_waveforms", "raw_voltage_snippet")
@@ -118,7 +120,7 @@ def verify(src: Path, dst: Path, n_check=20, seed=0):
 
 if __name__ == "__main__":
     for name in sys.argv[1:]:
-        src = C4_DIR / name
-        dst = OUT_DIR / name.replace(".h5", "_condensed.h5")
+        src = C4_DATA / name
+        dst = C4_DATA / name.replace(".h5", "_condensed.h5")
         condense(src, dst)
         verify(src, dst)

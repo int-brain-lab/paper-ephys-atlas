@@ -44,36 +44,24 @@ tab_feats = np.asarray(data.waveform_features)
 for j, c in enumerate(names):
     df[f"tab_{c}"] = tab_feats[:, j]
 
-# Join cluster-table metrics by pid + position + table waveform features.
-good = pd.read_parquet(Path(_release.data_dir) / "ibl_neuropixel_brainwide_01" / "cells_aggregates" / "clusters_good.table.pqt")
-good = good.reset_index(drop=True)
+# Cluster-table metrics of each unit, joined on (pid, cluster_id), from the cells aggregates the unit
+# release was prepared from (its project and the label folder of ephysatlas.data).
+import ephysatlas.data  # noqa: E402
+
+good = pd.read_parquet(
+    Path(_release.data_dir) / f"ibl_neuropixel_brainwide_01_{_release.UNIT_DATA_VINTAGE}" / "cells_aggregates"
+    / ephysatlas.data.CELLS_AGGREGATES_LABEL / "clusters_good.table.pqt"
+)
 good["pid"] = good["pid"].astype(str)
-key_cols = ["depolarisation_slope", "repolarisation_slope", "peak_to_trough_ratio_log"]
-
-
-def keys(pid, y, z, ax, f):
-    return pd.Series([f"{p}|{a:.6f}|{b:.6f}|{c:.6f}|" + "|".join(f"{v:.5g}" for v in row)
-                      for p, a, b, c, row in zip(pid, y, z, ax, f)])
-
-
-k_units = keys(df.pid, df.y, df.z, np.abs(df.x), tab_feats[:, [names.index(c) for c in key_cols]])
-k_good = keys(good.pid, good.y, good.z, np.abs(good.x), good[key_cols].to_numpy())
-dup = k_good.duplicated(keep=False)
-print("duplicate keys in good table:", int(dup.sum()))
-lookup = pd.Series(np.arange(len(good)), index=k_good)[~dup.to_numpy()]
-row = k_units.map(lookup)
-print("matched", int(row.notna().sum()), "of", n)
-row = row.to_numpy()
-ok = np.isfinite(row)
-meta_cols = ["cluster_id", "uuids", "firing_rate", "burstiness", "memory", "amp_median", "amp_max",
+good["cluster_id"] = good["cluster_id"].astype(np.int64)
+df["cluster_id"] = np.asarray(data.cluster_ids, dtype=np.int64)
+meta_cols = ["uuids", "firing_rate", "burstiness", "memory", "amp_median", "amp_max",
              "coupling_strength", "coupling_delay", "presence_ratio", "spike_count", "acronym", "atlas_id",
              "axial_um", "lateral_um", "peak_to_trough_duration", "half_peak_duration"]
-for c in meta_cols:
-    vals = good[c].to_numpy()
-    out = np.full(n, np.nan, dtype=object if vals.dtype == object else float)
-    out[ok] = vals[row[ok].astype(int)]
-    df[c] = out
-df["matched"] = ok
+df = df.merge(good[["pid", "cluster_id"] + meta_cols], on=["pid", "cluster_id"], how="left",
+              validate="many_to_one", indicator="matched")
+df["matched"] = df["matched"].eq("both")
+print("matched", int(df["matched"].sum()), "of", n)
 
 df.to_parquet(OUT / "units.pqt")
 np.save(OUT / "resp.npy", resp.astype(np.float32))

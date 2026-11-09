@@ -26,13 +26,11 @@ import matplotlib.pyplot as plt
 from sklearn.linear_model import Ridge
 from sklearn.neighbors import KDTree
 from iblatlas.atlas import AllenAtlas
-from iblatlas.plots import plot_points_on_slice
 from ibl_style.style import figure_style
 
 from ephysatlas.spatial_encoder.utils import (
     AtlasPCAConfig, ContextAtlasManager, LoadInsertionData,
     build_channels_plus_emptyvoxels_with_neighbors, FEATURE_GROUPS, FEATURE_LIST, get_device,
-    region_ids_from_xyz,
 )
 from ephysatlas.hemispheres import MIDLINE_X, mirror_xyz_to_hemisphere, mirror_xyz_to_left
 from ephysatlas.spatial_encoder.model import NeighborInpaintingModel, train_hybrid
@@ -47,6 +45,7 @@ from _release import (
     channel_release,
     check_features,
     data_dir as DATA_DIR,
+    draw_atlas_slice,
     figures_dir as FIGURES_DIR,
 )
 from channel_interpolation import _safe_percentile_limits, _to_um
@@ -240,7 +239,7 @@ class Predictor:
 
 class RegionMeanPredictor(Predictor):
     def __init__(self, xyz_m, y, brain_atlas):
-        rid = region_ids_from_xyz(brain_atlas, xyz_m, mapping="Cosmos", mode="clip")
+        rid = brain_atlas.get_labels(xyz_m, mapping="Cosmos", mode="clip")
         self.brain_atlas = brain_atlas
         self.global_mean = np.nanmean(y, axis=0)
         self.means = {}
@@ -250,7 +249,7 @@ class RegionMeanPredictor(Predictor):
                 self.means[int(r)] = np.nanmean(vals, axis=0)
 
     def predict(self, xyz_m, ctx_raw=None):
-        rid = region_ids_from_xyz(self.brain_atlas, xyz_m, mapping="Cosmos", mode="clip")
+        rid = self.brain_atlas.get_labels(xyz_m, mapping="Cosmos", mode="clip")
         return np.stack([self.means.get(int(r), self.global_mean) for r in rid]).astype(np.float32)
 
 
@@ -864,15 +863,9 @@ def _observed_voxel_average_image_view(
 
 
 def _draw_slice_heatmap_view(
-    *, fig, ax, img, grid, voxel_size_um, title, cmap, vmin, vmax
+    *, fig, ax, img, grid, voxel_size_um, title, cmap, vmin, vmax, brain_atlas
 ):
-    plot_points_on_slice(
-        np.zeros((0, 3), dtype=float),
-        coord=int(grid["coord_um_actual"]),
-        slice=grid["view"],
-        ax=ax,
-        cmap="Greys",
-    )
+    draw_atlas_slice(ax, brain_atlas, int(grid["coord_um_actual"]), view=grid["view"])
     im = ax.imshow(
         img.T,
         origin="lower",
@@ -988,6 +981,7 @@ def plot_supplementary_view(
             title = f"{method}\n$R^2$ = {float(score_map[method][fi]):.3f}"
             last = _draw_slice_heatmap_view(
                 fig=fig,
+                brain_atlas=brain_atlas,
                 ax=ax,
                 img=img,
                 grid=grid,
@@ -1012,6 +1006,7 @@ def plot_supplementary_view(
         ax_obs = fig.add_subplot(gs[row, len(METHODS)])
         last = _draw_slice_heatmap_view(
             fig=fig,
+            brain_atlas=brain_atlas,
             ax=ax_obs,
             img=obs,
             grid=grid,

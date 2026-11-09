@@ -157,8 +157,7 @@ def _region_ids_for_x_slice(
     We map those indices to canonical Allen region IDs before saving.
     """
     label_yz = atlas.label[:, x_index, :]
-    region_index_yz = atlas._get_mapping(mapping="Allen")[label_yz]
-    region_id_yz = atlas.regions.id[region_index_yz]
+    region_id_yz = atlas.regions.id[atlas.regions.mappings["Allen"][label_yz]]
 
     keep = region_id_yz != 0
     y_i, z_i = np.where(keep)

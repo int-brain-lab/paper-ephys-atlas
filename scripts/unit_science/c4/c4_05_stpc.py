@@ -10,17 +10,17 @@ ground-truth units of their session and are reported but flagged. C4 files hold 
 so populations are smaller than in IBL (median 308 neighbours within 500 um for IBL cerebellar units).
 Output: c4_stpc.npz (stPC cropped to +-80 ms, 161 samples) and c4_stpc_population.csv.
 """
-from pathlib import Path
 
 import h5py
 import numpy as np
 import pandas as pd
 
 from ephysatlas.cells import spike_triggered_population_coupling_windowed
+from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
-C4_DATA = Path.home() / "ephys-atlas" / "data" / "c4"
+C4_DATA = DATA_DIR / "c4"
 FILES = {"hull": C4_DATA / "C4_database_hull_labelled_condensed.h5", "hausser": C4_DATA / "C4_database_hausser_condensed.h5"}
-OUT = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
+OUT = RESULTS_DIR / "unit_science" / "c4"
 RADIUS_UM = 500
 
 units = pd.read_csv(OUT / "c4_units.csv")

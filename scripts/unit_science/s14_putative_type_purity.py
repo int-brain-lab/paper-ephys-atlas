@@ -10,8 +10,8 @@ from iblatlas.regions import BrainRegions
 
 from _common import DATA, arrays, units
 
-br = BrainRegions(); acr = dict(zip(br.id, br.acronym))
-df = units(); df["cosmos"] = df.cosmos_id.map(acr); df["beryl"] = df.beryl_id.map(acr)
+br = BrainRegions()
+df = units(); df["cosmos"] = br.id2acronym(df.cosmos_id.to_numpy()); df["beryl"] = br.id2acronym(df.beryl_id.to_numpy())
 resp = arrays()["resp"].astype(np.float64)
 fit = np.load(DATA / "deconv_class_neuronal.npz", allow_pickle=True)
 A, logw, names, mask = fit["A"].astype(np.float64), fit["logw"].astype(np.float64), fit["names"], fit["neuronal_mask"]

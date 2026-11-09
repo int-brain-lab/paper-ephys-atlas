@@ -13,16 +13,16 @@ writes, per ground-truth unit:
 - labels, session, probe position of the peak channel.
 Spike trains go to a separate npz consumed by c4_02_acg3d_linear.py (spikeinterface environment).
 """
-from pathlib import Path
 
 import h5py
 import numpy as np
 import pandas as pd
+from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
-C4_DATA = Path.home() / "ephys-atlas" / "data" / "c4"
+C4_DATA = DATA_DIR / "c4"
 H5_FILES = {"hull": C4_DATA / "C4_database_hull_labelled_condensed.h5", "hausser": C4_DATA / "C4_database_hausser_condensed.h5"}
 CLASSES = ("PkC_ss", "PkC_cs", "MLI", "GoC", "MFB")
-OUT = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
+OUT = RESULTS_DIR / "unit_science" / "c4"
 N_CH, N_T, T_EXTREMUM = 20, 128, 42
 
 

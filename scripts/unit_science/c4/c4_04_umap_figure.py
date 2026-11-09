@@ -11,7 +11,11 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import umap  # noqa: E402
 
-OUT = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
+# This environment need not have the paper's packages: ephys_atlas.paths from the repository's sources.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sources"))
+from ephys_atlas.paths import RESULTS_DIR  # noqa: E402
+
+OUT = RESULTS_DIR / "unit_science" / "c4"
 LATENT_SET = sys.argv[1] if len(sys.argv) > 1 else "wave+acg"
 C4_REPORTED = json.loads((OUT / "c4_reported.json").read_text()) if (OUT / "c4_reported.json").exists() else None
 COLORS = {"PkC_ss": "#1f77b4", "PkC_cs": "#17becf", "MLI": "#d62728", "MFB": "#2ca02c", "GoC": "#9467bd"}

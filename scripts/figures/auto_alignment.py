@@ -18,7 +18,6 @@ import numpy.ma as ma
 import pandas as pd
 
 from iblatlas.atlas import AllenAtlas
-from iblatlas.plots import plot_points_on_slice
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
@@ -34,6 +33,7 @@ from _release import (
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
+    draw_atlas_slice,
     figures_dir as FIGURES_DIR,
 )
 
@@ -157,28 +157,6 @@ def nearest_fill_internal_nans_2d(X):
     return X
 
 
-def _region_indices_for_xyz(
-    xyz_m: np.ndarray,
-    *,
-    brain_atlas,
-    mapping: str = "Cosmos",
-) -> np.ndarray:
-    """
-    Return atlas region-table indices for xyz locations.
-
-    ``brain_atlas._get_mapping`` returns indices into ``brain_atlas.regions``;
-    these are exactly what ``_plot_region_id_stripe`` expects when indexing
-    ``brain_atlas.regions.rgb``.
-    """
-    xyz_m = np.asarray(xyz_m, dtype=np.float32)
-    idx = brain_atlas.bc.xyz2i(xyz_m, mode="clip")
-    inds = brain_atlas._lookup_inds(idx)
-    mapped = brain_atlas._get_mapping(mapping=mapping)[
-        brain_atlas.label.flat[inds]
-    ]
-    return np.asarray(mapped, dtype=float).reshape(-1)
-
-
 def _true_region_ids_on_trace(
     *,
     out,
@@ -199,7 +177,7 @@ def _true_region_ids_on_trace(
     trace = np.asarray(out["xyz_samples_ext"], dtype=np.float64)
     xyz = np.asarray(xyz_manual, dtype=np.float64)
     ok = valid_xyz_mask(xyz)
-    rids = _region_indices_for_xyz(xyz[ok], brain_atlas=brain_atlas, mapping=mapping)
+    rids = brain_atlas.get_labels(np.asarray(xyz[ok], dtype=np.float32), mapping=mapping, mode="clip")
     true_on_trace = np.full(len(trace), np.nan, dtype=float)
     true_on_trace[cKDTree(trace).query(xyz[ok])[1]] = rids
     return nearest_fill_internal_nans(true_on_trace)
@@ -223,11 +201,7 @@ def _predicted_region_ids_on_probe_only(
     j_map = np.asarray(out["j_map_all_i"], dtype=int)
     est_xyz = np.asarray(out["est_xyz"], dtype=np.float32)
 
-    pred_per_channel = _region_indices_for_xyz(
-        est_xyz,
-        brain_atlas=brain_atlas,
-        mapping=mapping,
-    )
+    pred_per_channel = brain_atlas.get_labels(est_xyz, mapping=mapping, mode="clip")
 
     pred_on_trace = np.full(trace_len, np.nan, dtype=float)
 
@@ -529,14 +503,7 @@ def _plot_histology_trace(ax, xyz_trace_m, brain_atlas):
     xyz_um = np.asarray(xyz_trace_m, dtype=float) * 1e6
     coord_um = int(np.nanmean(xyz_um[:, 1]))
 
-    empty = np.zeros((0, 3))
-    plot_points_on_slice(
-        empty,
-        coord=coord_um,
-        slice="coronal",
-        ax=ax,
-        cmap="Greys",
-    )
+    draw_atlas_slice(ax, brain_atlas, coord_um)
 
     ax.plot(
         xyz_um[:, 0],
@@ -589,16 +556,11 @@ def _plot_cost_matrix(ax, cost_matrix, path=None):
 def _plot_region_id_stripe(ax, rids, brain_atlas, title, width=16):
     rids = np.asarray(rids, dtype=float).reshape(-1)
 
-    valid = np.isfinite(rids) & (rids > 0)
-    rids_safe = np.zeros_like(rids, dtype=int)
-    rids_safe[valid] = rids[valid].astype(int)
+    valid = np.isfinite(rids) & (rids != 0)
+    rgb = np.zeros((len(rids), 3))  # black outside the brain and where there is no region
+    rgb[valid] = brain_atlas.regions.get(rids[valid].astype(int)).rgb / 255.0
 
-    rgb = np.asarray(brain_atlas.regions.rgb[rids_safe], dtype=float)
-    if rgb.max() > 1:
-        rgb = rgb / 255.0
-
-    img = np.repeat(rgb[:, None, :3], width, axis=1)
-    img[~valid] = 0
+    img = np.repeat(rgb[:, None, :], width, axis=1)
 
     ax.imshow(img, aspect="auto", interpolation="nearest")
     ax.set_title(title, pad=2, fontsize=5.5)
@@ -618,8 +580,10 @@ def _label_region_runs(ax, rids, brain_atlas, min_rows=40):
     edges = np.flatnonzero(np.diff(rids)) + 1
     for start, stop in zip(np.r_[0, edges], np.r_[edges, len(rids)]):
         rid = rids[start]
-        acronym = brain_atlas.regions.acronym[rid]
-        if rid <= 0 or stop - start < min_rows or acronym == "root":
+        if rid == 0 or stop - start < min_rows:
+            continue
+        acronym = brain_atlas.regions.id2acronym(rid)[0]
+        if acronym == "root":
             continue
         ax.text(0.5, (start + stop - 1) / 2, acronym, rotation=90, ha="center", va="center", fontsize=4.5,
                 color="black", transform=ax.get_yaxis_transform())

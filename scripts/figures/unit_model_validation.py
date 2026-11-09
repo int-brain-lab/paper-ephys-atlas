@@ -26,14 +26,13 @@ import numpy as np
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
-from iblatlas.plots import plot_points_on_slice
 
 from ephysatlas.unit_level_encoder.baselines import RegionalGaussianBaseline, SpatialKDEBaseline
 
 # The model comes from the Hugging Face Hub and data/outputs live outside the repository, through
 # the shared figure helpers (sibling modules of this script).
 from _panel_labels import panel_label, place_panel_labels
-from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, figures_dir, unit_release
+from _release import UNIT_MODEL, UNIT_MODEL_REVISION, data_dir, draw_atlas_slice, figures_dir, unit_release
 from unit_level_vis import (
     probe_clustered_mean_se,
     publication_feature_slice_data,
@@ -300,19 +299,7 @@ def _central_sagittal_coord_um(data, step_um):
 
 
 def _empty_atlas(ax, ba, coord_um):
-    plot_points_on_slice(
-        np.empty((0, 3)),
-        values=None,
-        coord=float(coord_um),
-        slice="sagittal",
-        mapping="Cosmos",
-        background="boundary",
-        show_cbar=False,
-        aggr="mean",
-        fwhm=0,
-        brain_atlas=ba,
-        ax=ax,
-    )
+    draw_atlas_slice(ax, ba, float(coord_um), view="sagittal", mapping="Cosmos")
 
 
 def _observed_test_feature_data(data, cfg, feature_indices, coord_um, voxel_um, min_units):

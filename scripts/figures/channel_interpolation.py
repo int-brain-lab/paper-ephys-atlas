@@ -29,7 +29,6 @@ from matplotlib.lines import Line2D
 from iblatlas.atlas import AllenAtlas
 from ephysatlas.hemispheres import MIDLINE_X
 from scipy.spatial import cKDTree
-from iblatlas.plots import plot_points_on_slice
 
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
@@ -56,6 +55,7 @@ from _release import (
     channel_release,
     check_features,
     data_dir as DATA_DIR,
+    draw_atlas_slice,
     figures_dir as FIGURES_DIR,
 )
 
@@ -146,20 +146,8 @@ def _region_mean_image(
     brain_atlas,
     fidx,
 ):
-    from ephysatlas.spatial_encoder.utils import region_ids_from_xyz
-
-    train_rid = region_ids_from_xyz(
-        brain_atlas,
-        train_xyz_m,
-        mapping="Cosmos",
-        mode="clip",
-    )
-    query_rid = region_ids_from_xyz(
-        brain_atlas,
-        query_xyz_um / 1e6,
-        mapping="Cosmos",
-        mode="clip",
-    )
+    train_rid = brain_atlas.get_labels(train_xyz_m, mapping="Cosmos", mode="clip")
+    query_rid = brain_atlas.get_labels(query_xyz_um / 1e6, mapping="Cosmos", mode="clip")
 
     global_mean = np.nanmean(train_y[:, fidx])
     means = {}
@@ -388,6 +376,7 @@ def plot_ephys_atlas_interpolation_summary(
 
     _draw_slice_heatmap(
         fig=fig,
+        brain_atlas=brain_atlas,
         ax=a_axes[0],
         img=obs_imgs[1],
         x_grid=x_grid,
@@ -405,6 +394,7 @@ def plot_ephys_atlas_interpolation_summary(
     vmin, vmax = _safe_percentile_limits(merfish_img)
     _draw_slice_heatmap(
         fig=fig,
+        brain_atlas=brain_atlas,
         ax=a_axes[2],
         img=merfish_img,
         x_grid=x_grid,
@@ -422,6 +412,7 @@ def plot_ephys_atlas_interpolation_summary(
     vmin, vmax = _safe_percentile_limits(agea_img)
     _draw_slice_heatmap(
         fig=fig,
+        brain_atlas=brain_atlas,
         ax=a_axes[4],
         img=agea_img,
         x_grid=x_grid,
@@ -438,6 +429,7 @@ def plot_ephys_atlas_interpolation_summary(
 
     _draw_slice_heatmap(
         fig=fig,
+        brain_atlas=brain_atlas,
         ax=a_axes[6],
         img=pred_imgs[1],
         x_grid=x_grid,
@@ -632,6 +624,7 @@ def plot_ephys_atlas_interpolation_summary(
 
             last_im = _draw_slice_heatmap(
                 fig=fig,
+                brain_atlas=brain_atlas,
                 ax=ax,
                 img=img,
                 x_grid=x_grid,
@@ -1069,19 +1062,9 @@ def _draw_slice_heatmap(
     show_colorbar=False,
     colorbar_label=None,
     pad_um=0,
+    brain_atlas,
 ):
-    empty_pts = np.zeros(
-        (0, 3),
-        dtype=float,
-    )
-
-    plot_points_on_slice(
-        empty_pts,
-        coord=int(coord_um_actual),
-        slice="coronal",
-        ax=ax,
-        cmap="Greys",
-    )
+    draw_atlas_slice(ax, brain_atlas, int(coord_um_actual))
 
     im = ax.imshow(
         img.T,
@@ -1320,7 +1303,7 @@ def draw_query_neighborhood(
     rgb = np.ones(ids.shape + (3,))
     regions = brain_atlas.regions
     for rid in np.unique(ids[inside]):
-        color = regions.rgb[np.flatnonzero(regions.id == rid)[0]] / 255.0
+        color = regions.get(rid).rgb[0] / 255.0
         rgb[ids == rid] = 0.80 + 0.20 * color  # pale version of the Allen color
     rgb[~inside] = 0.93
     extent = [x_lo - step / 2, x_hi + step / 2, z_lo - step / 2, z_hi + step / 2]
@@ -1342,7 +1325,7 @@ def draw_query_neighborhood(
         r, c = np.unravel_index(np.argmax(depth), depth.shape)
         if depth[r, c] * step < 70:
             continue
-        ax.text(gx[c], gz[r], regions.acronym[np.flatnonzero(regions.id == rid)[0]], ha="center",
+        ax.text(gx[c], gz[r], regions.id2acronym(rid)[0], ha="center",
                 va="center", fontsize=5.5, color="0.25", zorder=2)
 
     # Training probes passing near the section (only the part inside the window).

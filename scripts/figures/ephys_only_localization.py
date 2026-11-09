@@ -26,7 +26,6 @@ from scipy.interpolate import RegularGridInterpolator
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 from iblatlas.atlas import AllenAtlas
-from iblatlas.plots import plot_points_on_slice
 
 from ephysatlas.alignment.data import load_probe, split_pids
 from ephysatlas.alignment.ephys_only import EphysOnlyLocalizer, mirror_left
@@ -37,7 +36,7 @@ from ephysatlas.alignment.runner import RunSettings, run_alignments
 from ephys_atlas.paths import RESULTS_DIR
 
 from _panel_labels import panel_label, place_panel_labels
-from _release import CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG, VINTAGE, draw_atlas_slice, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
@@ -121,8 +120,7 @@ def summary(df: pd.DataFrame) -> pd.DataFrame:
 
 # %% Panels --------------------------------------------------------------------------------------
 def coronal_background(ax, brain_atlas, ap_um):
-    plot_points_on_slice(np.zeros((0, 3)), coord=float(ap_um), slice="coronal", ax=ax,
-                         brain_atlas=brain_atlas, background="boundary", show_cbar=False)
+    draw_atlas_slice(ax, brain_atlas, float(ap_um))
 
 
 def brain_axes(ax, xlim, ylim, *, ylabel=True):

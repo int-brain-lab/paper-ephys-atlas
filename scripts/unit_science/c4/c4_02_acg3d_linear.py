@@ -12,7 +12,11 @@ import numpy as np
 from spikeinterface.core import NumpySorting
 from spikeinterface.postprocessing import compute_acgs_3d
 
-OUT = Path.home() / "ephys-atlas" / "results" / "unit_science" / "c4"
+# This environment need not have the paper's packages: ephys_atlas.paths from the repository's sources.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sources"))
+from ephys_atlas.paths import RESULTS_DIR  # noqa: E402
+
+OUT = RESULTS_DIR / "unit_science" / "c4"
 FS = 30000.0
 name = sys.argv[1] if len(sys.argv) > 1 else "c4_spike_trains.npz"
 trains = np.load(OUT / name)

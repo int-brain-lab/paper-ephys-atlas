@@ -12,6 +12,7 @@ import json
 
 import numpy as np
 import torch
+from iblatlas.genomics.merfish import NON_NEURONAL_CLASSES
 
 from _common import DATA, arrays, gate_nll, units
 
@@ -25,7 +26,7 @@ tr, va, te = split == 0, split == 1, split == 2
 K = resp.shape[1]
 m_all = np.load(DATA / "m_class.npy").astype(np.float64)
 all_names = np.load(DATA / "m_class_names.npy").astype(str)
-neuronal = np.array([not any(s in n for s in ("Astro", "OPC-Oligo", "OEC", "Vascular", "Immune")) for n in all_names])
+neuronal = ~np.isin(all_names, NON_NEURONAL_CLASSES)
 m = m_all[:, neuronal]
 names = all_names[neuronal]
 print("neuronal classes", len(names))

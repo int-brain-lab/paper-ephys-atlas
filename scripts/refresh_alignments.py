@@ -111,7 +111,6 @@ def main():
 
     def patch(df):
         df = df.copy()
-        acr = dict(zip(ba.regions.id, ba.regions.acronym))
         for pid, (xyz, ids) in new_pos.items():
             rows = df.index.get_level_values("pid") == pid
             if not rows.any():
@@ -125,7 +124,7 @@ def main():
             if "atlas_id" in df.columns:
                 df.loc[rows, "atlas_id"] = ids[pos]
             if "acronym" in df.columns:
-                df.loc[rows, "acronym"] = [acr[i] for i in ids[pos]]
+                df.loc[rows, "acronym"] = ba.regions.id2acronym(ids[pos])
         return df
 
     dst.mkdir(parents=True, exist_ok=True)
@@ -143,7 +142,6 @@ def main():
     for f in sorted(usrc.iterdir()):
         if f.name in ("clusters.table.pqt", "clusters_good.table.pqt"):
             t = pd.read_parquet(f)
-            acr = dict(zip(ba.regions.id, ba.regions.acronym))
             for pid, (xyz, ids) in new_pos.items():
                 rows = (t["pid"].astype(str) == pid).to_numpy()
                 if not rows.any():
@@ -153,7 +151,7 @@ def main():
                 t.loc[rows, ["x", "y", "z"]] = xyz[pos]
                 t.loc[rows, "atlas_id"] = ids[pos]
                 if "acronym" in t.columns:
-                    t.loc[rows, "acronym"] = [acr[i] for i in ids[pos]]
+                    t.loc[rows, "acronym"] = ba.regions.id2acronym(ids[pos])
             udst.mkdir(parents=True, exist_ok=True)
             t.to_parquet(udst / f.name)
             print("patched", f.name)
