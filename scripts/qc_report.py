@@ -15,10 +15,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "figures"))
-from _release import VINTAGE  # noqa: E402  (first: it sets the Cosmos colors of the atlas)
+from _release import CHANNEL_MODEL_TAG, VINTAGE  # noqa: E402  (first: it sets the Cosmos colors of the atlas)
 from qc_filter import LEVEL_LIMITS, PLANTED_TABLE, QC_TABLE, planted_rates  # noqa: E402
 
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
+RETRAIN = QC_DIR / f"retrain_levels_{CHANNEL_MODEL_TAG}"  # scripts/qc_retraining at the released model version
 OUT = QC_DIR / "summary"
 PREVIOUS = QC_DIR / "v5" / "qc_levels.pqt"  # the previous QC, to compare with
 TABLE_LEVELS = ("L1", "L2", "L3")  # the insertions listed at the end
@@ -26,9 +27,9 @@ TABLE_LEVELS = ("L1", "L2", "L3")  # the insertions listed at the end
 
 def post_hoc(q: pd.DataFrame) -> pd.DataFrame:
     """Per level: R2 and alignment distance of the held-out insertions of the model trained without QC."""
-    sums = np.load(QC_DIR / "retrain_levels" / "sums" / "none.npz", allow_pickle=True)
+    sums = np.load(RETRAIN / "sums" / "none.npz", allow_pickle=True)
     test = sums["pids"].astype(str)
-    al = pd.read_csv(QC_DIR / "retrain_levels" / "alignment_metrics.csv")
+    al = pd.read_csv(RETRAIN / "alignment_metrics.csv")
     al = al[al["model"].eq("none") & al["error"].isna()].set_index("pid")["median_distance_um"].reindex(test).to_numpy(float)
 
     def r2(m):
