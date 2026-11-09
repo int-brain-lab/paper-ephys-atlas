@@ -30,10 +30,17 @@ types and their sub-types, whose weights depend on the molecular context at the 
 | `scripts/figures/` | the paper figures, one script per figure, named after it; its PDF takes the script's name (`export_arxiv_figures.py` copies them to the Overleaf folder under the same names) |
 | `scripts/unit_science/` | the putative cell types figure: the putative cell types against MERFISH classes and ground-truth cerebellar neurons |
 | `scripts/generate_dense_ephys_atlas_50um.py` | the dense 50 µm channel-level atlas (HDF5) |
+| `scripts/make_release_split.py` | the automatic split of a release (before and after the QC) |
+| `scripts/interpolation_evaluation/` | held-out accuracy of the interpolation: ceiling, smoothing, sampling density, five-fold cross-validation, the interpolation-methods table |
+| `scripts/qc_retraining/` | the channel-level model retrained per QC level (STAR Methods, Choice of the level) |
+| `scripts/single_model/` | one model for both localization settings (STAR Methods) |
+| `scripts/unit_models/ae_dim_sweep/` | reconstruction against the autoencoders' code size |
+| `scripts/mouse_cohort.py` | the mice of the release and the sex checks (STAR Methods, Mice) |
+| `scripts/dataset_numbers.py`, `scripts/paper_numbers.py` | every number of the text, from the outputs above |
 
 Every script loads the published models from the Hugging Face Hub
-(`int-brain-lab/ea-encoder-channel` at the vintage tag, `int-brain-lab/ea-encoder-unit` at its own
-release tag; see `scripts/figures/_release.py`) with `ephysatlas.load_pretrained`; the figures use
+(`int-brain-lab/ea-encoder-channel` and `int-brain-lab/ea-encoder-unit` at their version tag, e.g. `0.0.1`;
+see `scripts/figures/_release.py`) with `ephysatlas.load_pretrained`; the figures use
 a local unit release written by `run_unit_model.py --mode train --no-upload` when present. Downloads go to `~/ephys-atlas/data` and outputs (releases,
 figures, diagnostics) to `~/ephys-atlas/results`, outside the repository; set the
 `EPHYS_ATLAS_DATA_DIR` / `EPHYS_ATLAS_RESULTS_DIR` environment variables to move them. Run the figure
