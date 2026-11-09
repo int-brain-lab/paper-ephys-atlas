@@ -82,7 +82,7 @@ def fold_manifests(pid_names):
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     tc = TrainConfig()
     cfg = ablation.Config()
     release, _, _, _, _ = ablation._resolve_verified_release(cfg)

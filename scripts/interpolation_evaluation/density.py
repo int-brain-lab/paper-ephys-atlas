@@ -108,7 +108,7 @@ class BannedSmoother:
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     a = dict(np.load(EVAL_DIR / "heldout" / "arrays.npz", allow_pickle=True))
     preds = dict(np.load(EVAL_DIR / "heldout" / "predictions.npz", allow_pickle=True))
     test_xyz, test_y, test_pid = a["test_xyz"], a["test_y"], a["test_pid"].astype(str)

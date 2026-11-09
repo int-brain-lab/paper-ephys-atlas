@@ -103,7 +103,7 @@ def neural_predictions(cfg, release, bilateral, loaders, test_xyz):
 def smoothing(train_xyz, train_y, query_xyz, tag):
     grid = GridSmoother(train_xyz, train_y)
     cache = OUT / "smoothing_cache"
-    cache.mkdir(exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
     out = {}
     for sigma in SIGMAS_UM:
         exact = sigma <= EXACT_BELOW_UM
@@ -215,7 +215,7 @@ def variogram(test_xyz, test_y, test_subj, train_xyz, train_y, train_subj):
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     cfg, release, base, bilateral, pid_names, loaders = setup()
     train_loader, conf_train_loader, val_loader, test_loader, e_mean_t, e_std_t, _, _, split_info = loaders
     e_mean, e_std = e_mean_t.cpu().numpy(), e_std_t.cpu().numpy()
