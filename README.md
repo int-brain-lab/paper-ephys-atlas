@@ -37,6 +37,7 @@ types and their sub-types, whose weights depend on the molecular context at the 
 | `scripts/unit_models/ae_dim_sweep/` | reconstruction against the autoencoders' code size |
 | `scripts/mouse_cohort.py` | the mice of the release and the sex checks (STAR Methods, Mice) |
 | `scripts/dataset_numbers.py`, `scripts/paper_numbers.py` | every number of the text, from the outputs above |
+| `scripts/prediction_options.py` | held-out R2 by tissue with and without the prediction options of the released model (STAR Methods, Neighborhood-Aware Architecture) |
 
 Every script loads the published models from the Hugging Face Hub
 (`int-brain-lab/ea-encoder-channel` and `int-brain-lab/ea-encoder-unit` at their version tag, e.g. `0.0.1`;
