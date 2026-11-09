@@ -78,7 +78,7 @@ class FigureConfig:
     # their reconstruction error of that modality is in this best quantile.
     panel_a_candidate_pool: int = 2048
     panel_a_quality_quantile: float = 0.2
-    # Also score the location-agnostic reference (not plotted; reported in Table S3).
+    # Also score the location-agnostic reference (not plotted; reported in the unit-likelihood table).
     score_location_agnostic: bool = True
 
 

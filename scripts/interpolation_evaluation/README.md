@@ -1,6 +1,6 @@
 # Evaluation of the channel-level interpolation model
 
-How good the interpolation is: panel d of the channel interpolation figure, the interpolation accuracy figure, Table S2 and the numbers of the Results paragraph on held-out accuracy, all printed by `scripts/paper_numbers.py`.
+How good the interpolation is: panel d of the channel interpolation figure, the interpolation accuracy figure, the interpolation-methods table and the numbers of the Results paragraph on held-out accuracy, all printed by `scripts/paper_numbers.py`.
 
 Outputs go to `RESULTS_DIR/interpolation_evaluation/<CHANNEL_MODEL_TAG>/` (`_release.interpolation_evaluation_dir`). The figure scripts read them from there.
 

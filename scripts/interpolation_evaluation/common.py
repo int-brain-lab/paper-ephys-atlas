@@ -1,5 +1,5 @@
 """Shared pieces of the evaluation of the channel-level model (panel d of the channel interpolation
-figure, the interpolation accuracy figure, Table S2): data, neighbour draws as the release predicts,
+figure, the interpolation accuracy figure, the interpolation-methods table): data, neighbour draws as the release predicts,
 spatial smoothers, R2 and the bootstrap over insertions.
 
 The scripts of this folder answer how good the interpolation is: against spatial smoothing at every

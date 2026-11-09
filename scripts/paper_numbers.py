@@ -167,7 +167,7 @@ def main():
         put("post hoc", f"no-QC model, {L}: alignment distance of held-out insertions pass / bad",
             f"{med(al[~bad]):.0f} / {med(al[bad]):.0f}", RETRAIN / "alignment_metrics.csv", "{}")
 
-    # ----- channel-level model (the channel interpolation figure, panel d, Table S2:
+    # ----- channel-level model (the channel interpolation figure, panel d, the interpolation-methods table:
     # interpolation_ablation.py) -----
     scores = FIGURES / "interpolation_model_ablation_scores.csv"
     if current(scores):
@@ -181,7 +181,7 @@ def main():
             for grp, gg in g.groupby("group"):
                 put("R2", f"{method}: {grp}", float(gg["r2"].mean()), scores)
     # ----- interpolation accuracy (the channel interpolation figure, panel d, the interpolation accuracy figure,
-    # Table S2: scripts/interpolation_evaluation) -----
+    # the interpolation-methods table: scripts/interpolation_evaluation) -----
     boot = EVAL / "heldout" / "bootstrap.csv"
     if current(boot):
         b = pd.read_csv(boot)

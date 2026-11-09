@@ -1,7 +1,7 @@
-"""Table S2 of the paper (held-out R² of the interpolation methods), as LaTeX, from the outputs of
+"""The interpolation-methods table of the paper (held-out R² of the interpolation methods), as LaTeX, from the outputs of
 heldout.py (release split, intervals) and cv_summary.py (five folds).
 
-Prints the table and writes EVAL_DIR/table_s2.tex.
+Prints the table and writes EVAL_DIR/interpolation_methods_table.tex.
 """
 import re
 import sys
@@ -59,7 +59,7 @@ def main():
     lines += [r"\bottomrule", r"\end{tabular}", "}"]
     # A minus sign, not a hyphen, before negative numbers (never inside the "--" of a range).
     tex = re.sub(r"(?<=[\s\[(])-(?=\d)", "$-$", "\n".join(lines))
-    (EVAL_DIR / "table_s2.tex").write_text(tex + "\n", encoding="utf-8")
+    (EVAL_DIR / "interpolation_methods_table.tex").write_text(tex + "\n", encoding="utf-8")
     print(tex)
 
 
