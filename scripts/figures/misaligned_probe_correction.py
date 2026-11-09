@@ -27,7 +27,7 @@ from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
 from ephys_atlas.paths import RESULTS_DIR
-from ephysatlas.alignment.data import load_probe
+from ephysatlas.alignment.data import HistologyTraces, load_probe
 from ephysatlas.alignment.geometry import valid_xyz_mask
 from ephysatlas.alignment.models import ChannelModel
 from ephysatlas.spatial_encoder.utils import FEATURE_LIST
@@ -302,7 +302,7 @@ def _plot_two_trajectories(
 
     ax.set_title(title, pad=3)
     ax.set_aspect("equal", adjustable="box")
-    ax.legend(frameon=False, loc="lower left", fontsize=5.5)
+    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(0.0, 1.0), fontsize=5.5)
 
 
 def _plot_feature_pair(
@@ -557,7 +557,7 @@ def plot_misaligned_probe_correction(
     panel_label(ax_c, "c")
 
     # ------------------------------------------------------------------
-    # d. Ephys Atlas inferred trajectory.
+    # d. ELECTRA-inferred trajectory.
     # ------------------------------------------------------------------
     ax_d = fig.add_subplot(outer[1, 1])
     _plot_points_trajectory(
@@ -565,7 +565,7 @@ def plot_misaligned_probe_correction(
         model_xyz,
         brain_atlas=brain_atlas,
         coord_um=coord_um,
-        title="Ephys Atlas inferred trajectory",
+        title="ELECTRA-inferred trajectory",
         color="tab:green",
     )
     panel_label(ax_d, "d")
@@ -656,11 +656,14 @@ def main():
     # GUI), along its histology trace.
     result = histology_result(DATASET_ALIGNMENTS, TARGET_PID)
     trace = np.asarray(result.trace_xyz, dtype=np.float32)
+    # Panel a shows the histology where the track was traced: the trace between its picks.
+    picks = HistologyTraces().picks(TARGET_PID)
+    traced = trace[(trace[:, 2] >= picks[:, 2].min()) & (trace[:, 2] <= picks[:, 2].max())]
 
     plot_misaligned_probe_correction(
         red_histology=registered_red_histology(
             pid=TARGET_PID,
-            trace=trace,
+            trace=traced,
             one=ONE(base_url="https://alyx.internationalbrainlab.org"),
             brain_atlas=brain_atlas,
         ),
