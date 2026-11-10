@@ -14,9 +14,8 @@ license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
     # Public inference API and the channel/unit-level interpolation models, with ibleatools' full
-    # feature stack (main uses [full]). Interim pin to the ibleatools branch that carries the
-    # reorganized interpolation models; repoint to ibleatools main once that branch is merged.
-    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@interpolation_models_arXiv",
+    # feature stack. The release the paper's figures and numbers were made with (models 0.0.1).
+    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@0.13.0",
 ]
 
 [project.urls]
