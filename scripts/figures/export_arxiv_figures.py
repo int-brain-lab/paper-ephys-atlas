@@ -14,7 +14,7 @@ from _release import figures_dir as FIGURES_DIR
 from ephys_atlas.paths import RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "2026_11_08_from_zip" / "arXiv_figures"  # destination folder
+OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "arXiv_figures"  # destination folder
 # -------------------------------------------------------------------------------------------------
 
 # Main figures, then supplementary ones, in the order of the paper.
