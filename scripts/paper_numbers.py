@@ -10,7 +10,10 @@ Definitions (the same everywhere in the paper):
 - high-confidence / low-confidence channels: alignment-confidence probability of being well aligned
   at least / below 0.5; the same scores over those channels;
 - held-out R2: per feature over all test channels, in feature units, test values clipped to the
-  training percentiles; averaged over the features of a group without weighting.
+  training percentiles; averaged over the features of a group without weighting. Methods are
+  compared by the paired difference in held-out R2 on the same test channels, with 95% intervals
+  over resamples of the test mice (scripts/interpolation_evaluation/paired.py); sparsely sampled
+  test channels have at most two training insertions within 500 um.
 Each method is scored on every test insertion it can align: the histology-based alignment on all
 196, the ephys-only localization and the planned trajectory on the 195 with a usable plan. Every
 alignment number comes from the ibleatools runner (scripts/run_alignment_heldout.py,
@@ -182,14 +185,29 @@ def main():
                 put("R2", f"{method}: {grp}", float(gg["r2"].mean()), scores)
     # ----- interpolation accuracy (the channel interpolation figure, panel d, the interpolation accuracy figure,
     # the interpolation-methods table: scripts/interpolation_evaluation) -----
+    # Every method's R² and the model minus each method, paired on the same test channels, with 95%
+    # intervals over resamples of the test mice (paired.py): release split and five folds pooled, on all
+    # test channels and on the sparsely sampled ones; the share of mice on which the model is better.
+    pairs = EVAL / "paired" / "paired.csv"
+    if current(pairs):
+        p = pd.read_csv(pairs)
+        for (split, channels), g in p[p["split"].isin(["release", "five folds pooled"])].groupby(["split", "channels"], sort=False):
+            n = g.iloc[0]
+            section = f"R2, {split}, {channels} test channels ({n.test_channels:,} channels, {n.insertions} insertions, {n.mice} mice)"
+            for r in g.itertuples():
+                put(section, f"{r.method}: {r.group}", f"{r.r2:.3f} [{r.r2_lo:.3f}, {r.r2_hi:.3f}]", pairs, "{}")
+                if pd.notna(r.model_minus_method):
+                    put(section, f"model minus {r.method}: {r.group} [95% CI over mice]; share of mice the model is better",
+                        f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}]; {r.mice_model_better:.0%}",
+                        pairs, "{}")
+        folds = p[p["split"].str.startswith("fold") & p["group"].eq("all") & p["model_minus_method"].notna()]
+        for (channels, method), g in folds.groupby(["channels", "method"]):
+            if channels in ("all", "sparse"):
+                put("five folds, each fold (point values)", f"model minus {method}, {channels} test channels: range over folds",
+                    f"{g['model_minus_method'].min():+.3f} to {g['model_minus_method'].max():+.3f}", pairs, "{}")
     boot = EVAL / "heldout" / "bootstrap.csv"
     if current(boot):
         b = pd.read_csv(boot)
-        for r in b[b["unit"].eq("insertion")].itertuples():
-            put("R2 [95% CI]", f"{r.method}: {r.group}", f"{r.r2:.3f} [{r.lo:.3f}, {r.hi:.3f}]", boot, "{}")
-            if pd.notna(r.model_minus_method):
-                put("R2, model minus method [95% CI]", f"{r.method}: {r.group}",
-                    f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}]", boot, "{}")
         for r in b[b["unit"].eq("insertion, partner within 50 µm")].itertuples():
             gap = f"; ceiling minus method {r.ceiling_minus_method:+.3f} [{r.ceiling_diff_lo:+.3f}, {r.ceiling_diff_hi:+.3f}]" \
                 if pd.notna(r.ceiling_minus_method) else ""
