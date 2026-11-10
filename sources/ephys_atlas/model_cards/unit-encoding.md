@@ -65,7 +65,7 @@ as in `config.json`), then assigned to a putative cell type and sub-type with `m
 - `members.npz` -- the phenotype features of the training units and their sub-type posteriors
   (the readout; part of the model, like the stored points of any nearest-neighbour model).
 - `agea_vol_pca.npy`, `merfish_vol_pca.npy` -- the molecular and cellular context volumes, the same frozen
-  volumes as the channel-level model `{channel_model}` of release `{data_vintage}`.
+  volumes as the channel-level model `{channel_model}`.
 - `split.json`, `config.json`, `preprocessing/unit_stats.npz`, `results/` -- the probe split, the
   training configuration, the training-data statistics and held-out evaluation summaries.
 
