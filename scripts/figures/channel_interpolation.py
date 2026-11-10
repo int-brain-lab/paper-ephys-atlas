@@ -5,10 +5,10 @@
 #   1. Loads the released channel model, PCA volumes, split manifest, feature
 #      ordering, and preprocessing statistics from the Hugging Face release.
 #   2. Evaluation uses the exact test PIDs stored with the released vintage.
-#   3. Panel e shows exactly three mean R² points per interpolation method:
-#         green  = AP features
-#         purple = LF features
-#         blue   = spike-related features
+#   3. Panel d compares the interpolation methods per feature group (LF green, AP purple,
+#      waveform blue): each method's held-out R², and the complete model minus each method on
+#      the same test channels, on all of them and on the sparsely sampled ones, with 95%
+#      intervals over resamples of the test mice (scripts/interpolation_evaluation/paired.py).
 #
 # The rest of the layout is intentionally kept close to the
 # previous implementation.
@@ -77,7 +77,10 @@ AP_FEATURES = tuple(FEATURE_GROUPS["ap"])
 
 SPIKE_FEATURES = tuple(FEATURE_GROUPS["waveform"])
 
-# User-requested panel-e colors:
+# Figure height (inches); the width is the double column of the journal.
+FIG_HEIGHT_IN = 11.0
+
+# User-requested feature-group colors (panel d):
 GROUP_COLORS = {
     "LF": "#1b5e20",     # green
     "AP": "#7b1fa2",     # purple
@@ -216,17 +219,44 @@ def _draw_empty_matrix(ax, xy, width, height, color, rows=4, cols=7, lw=0.8):
             )
 
 
+# Panel d: the methods (Figure S3 and the interpolation-methods table compare more), and the x range
+# of both columns of differences (one scale, so that the two compare).
+PANEL_D_METHODS = (
+    "Region mean baseline",
+    "Smoothing: one width chosen on validation (300 µm)",
+    "Smoothing: adaptive width, chosen on validation",
+    "Ridge regression",
+    interpolation_scores.MODEL,
+)
+PANEL_D_DIFF_XLIM = (-0.1, 0.3)
+
+
 def _plot_panel_d(axes):
-    """Panel d: held-out R² of every interpolation method, one panel per feature group (LF, AP,
-    waveform), the methods side by side, with 95% intervals over resamples of the test insertions
-    (scripts/interpolation_evaluation, heldout/bootstrap.csv)."""
-    scores = interpolation_scores.bootstrap(interpolation_scores.TEST)
+    """Panel d: one row per feature group (LF, AP, waveform) and three columns that share the
+    methods: the held-out R² of every method on all test channels; the complete model minus each
+    method on the same channels; the same on the sparsely sampled test channels (at most
+    ``SPARSE_MAX`` training insertions within 500 µm). Lines, 95% intervals over 10,000 resamples of
+    the test mice (scripts/interpolation_evaluation, paired/paired.csv)."""
     colors = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"]}
-    interpolation_scores.draw_group_bars(axes, scores, colors, xmax=0.62)
-    axes[0].set_xlabel(r"Held-out $R^2$")
-    axes[1].set_xlabel(r"Held-out $R^2$ (lines, 95% intervals over test insertions)")
-    axes[2].set_xlabel(r"Held-out $R^2$")
-    return scores
+    every, sparse = interpolation_scores.draw_paired_grid(axes, colors, methods=PANEL_D_METHODS, r2_xmax=0.6,
+                                                          diff_xlim=PANEL_D_DIFF_XLIM)
+    for row, g in zip(axes, interpolation_scores.GROUPS):
+        row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
+        for ax in row[1:]:
+            ax.set_xticks([-0.1, 0, 0.1, 0.2, 0.3])
+            ax.set_xticklabels(["−0.1", "0", "0.1", "0.2", "0.3"])
+    for row in axes[:-1]:
+        for ax in row:
+            ax.tick_params(labelbottom=False)
+    n_all, n_sparse = int(every["test_channels"].iloc[0]), int(sparse["test_channels"].iloc[0])
+    axes[0][1].set_title(f"All test channels ({n_all:,})", fontsize=7, pad=2)
+    axes[0][2].set_title(f"Sparsely sampled test channels ({n_sparse:,}), with at\n"
+                         f"most {interpolation_scores.SPARSE_MAX} training insertions within 500 µm",
+                         fontsize=7, pad=2)
+    axes[-1][0].set_xlabel(r"Held-out $R^2$ (all test channels)")
+    axes[-1][1].set_xlabel(r"Model, both minus method ($R^2$)")
+    axes[-1][2].set_xlabel(r"Model, both minus method ($R^2$)")
+    return every, sparse
 
 
 def plot_ephys_atlas_interpolation_summary(
@@ -342,13 +372,13 @@ def plot_ephys_atlas_interpolation_summary(
     # Figure
     # ------------------------------------------------------------------
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 10.6)
+    fig.set_size_inches(fig.get_size_inches()[0], FIG_HEIGHT_IN)
 
     outer = fig.add_gridspec(
         4,
         1,
-        height_ratios=[1.05, 1.62, 2.75, 1.45],
-        hspace=0.26,
+        height_ratios=[1.05, 1.5, 2.6, 2.15],
+        hspace=0.27,
     )
 
     # ------------------------------------------------------------------
@@ -677,21 +707,28 @@ def plot_ephys_atlas_interpolation_summary(
     # ------------------------------------------------------------------
     # Panel d
     # ------------------------------------------------------------------
-    # One panel per feature group, the methods side by side (heldout/bootstrap.csv of
-    # scripts/interpolation_evaluation).
+    # One row per feature group: the R², and the paired differences on all and on the sparsely
+    # sampled test channels (paired/paired.csv of scripts/interpolation_evaluation).
     gs_d = GridSpecFromSubplotSpec(
-        1,
+        3,
         3,
         subplot_spec=outer[3],
-        wspace=0.08,
+        wspace=0.17,
+        hspace=0.32,
     )
-    d_axes = [fig.add_subplot(gs_d[0, i]) for i in range(3)]
-    scores = _plot_panel_d(d_axes)
-    panel_label(d_axes, "d")
-    print("[channel_interpolation panel d] held-out R² [95% interval] by method:")
-    for method, rows in scores.groupby("method", sort=False):
-        print("  " + method + ": " + ", ".join(
-            f"{r.group} {r.r2:.3f} [{r.lo:.3f}, {r.hi:.3f}]" for r in rows.itertuples()))
+    d_axes = [[fig.add_subplot(gs_d[i, j]) for j in range(3)] for i in range(3)]
+    every, sparse = _plot_panel_d(d_axes)
+    panel_label([ax for row in d_axes for ax in row], "d")
+    print("[channel_interpolation panel d] held-out R²; model minus method [95% interval over test mice], "
+          "all | sparsely sampled test channels:")
+    sp = sparse.set_index(["method", "group"])
+    for (method, group), r in every.set_index(["method", "group"]).iterrows():
+        if group == "all" or method == interpolation_scores.MODEL or method not in PANEL_D_METHODS:
+            continue
+        s = sp.loc[(method, group)]
+        print(f"  {method}, {group}: R2 {r.r2:.3f} [{r.r2_lo:.3f}, {r.r2_hi:.3f}]; "
+              f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}] | "
+              f"{s.model_minus_method:+.3f} [{s.diff_lo:+.3f}, {s.diff_hi:+.3f}]")
 
     fig.subplots_adjust(
         left=0.035,

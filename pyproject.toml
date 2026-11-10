@@ -14,9 +14,12 @@ license = {text = "MIT"}
 authors = [{name = "IBL"}]
 dependencies = [
     # Public inference API and the channel/unit-level interpolation models, with ibleatools' full
-    # feature stack (main uses [full]). Interim pin to the ibleatools branch that carries the
-    # reorganized interpolation models; repoint to ibleatools main once that branch is merged.
-    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@interpolation_models_arXiv",
+    # feature stack. The release the paper's figures and numbers were made with (models 0.0.1).
+    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@0.13.0",
+    # The misaligned-probe figure reads the histology with the alignment GUI's loader.
+    "ibl-alignment-gui @ git+https://github.com/int-brain-lab/ibl-alignment-gui.git",
+    "pyvista",  # the 3-D neuron map of the dataset-summary figure
+    "umap-learn",  # scripts/unit_science/c4/c4_04_umap_figure.py
 ]
 
 [project.urls]

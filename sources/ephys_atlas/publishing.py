@@ -326,6 +326,17 @@ def _values_encoder_card(index: dict, repo_id: str, revision: str) -> dict:
     )
 
 
+def _hub_model_name(source, default: str = "int-brain-lab/ea-encoder-channel") -> str:
+    """A model by its Hub name: a local release folder ``.../<repo>/<tag>_encoder``, as the unit
+    model's training records it, becomes ``int-brain-lab/<repo>@<tag>``."""
+    if not source:
+        return default
+    p = Path(str(source))
+    if p.name.endswith("_encoder") and p.parent.name.startswith("ea-"):
+        return f"int-brain-lab/{p.parent.name}@{p.name[: -len('_encoder')]}"
+    return str(source)
+
+
 def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
     """Placeholder values for the unit-encoding card, read off its manifest."""
     outputs = index.get("outputs") or {}
@@ -345,7 +356,7 @@ def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
         n_types=architecture.get("n_types", "n/a"),
         n_subtypes=architecture.get("n_subtypes", "n/a"),
         max_subtypes=architecture.get("max_subtypes_per_type", "n/a"),
-        channel_model=context.get("source_model") or "int-brain-lab/ea-encoder-channel",
+        channel_model=_hub_model_name(context.get("source_model")),
         training_units=training.get("training_units", "n/a"),
         model_id=index["model_id"],
     )
