@@ -115,12 +115,12 @@ def draw_difference(ax, yi, r, color, xlim, *, fontsize=5.5, values=True, ms=2.6
 
 
 def draw_paired_grid(axes, colors, *, methods=None, groups=GROUPS, r2_xmax=0.6, diff_xlim=(-0.1, 0.3),
-                     sparse_channels="sparse", fontsize=5.5):
+                     sparse_channels="sparse", fontsize=5.5, values=True):
     """Panel d of the channel interpolation figure: one row of ``axes`` per feature group and three
     columns that share the methods: (1) each method's held-out R² on all test channels, (2) the full
     model minus the method on the same channels, (3) the same on the sparsely sampled test channels.
-    Lines, 95% intervals over resamples of the test mice; the value of each difference to its right.
-    ``colors``: group -> color."""
+    Lines, 95% intervals over resamples of the test mice; with ``values``, the value of each
+    difference to its right. ``colors``: group -> color."""
     methods = list(methods or METHODS)
     every, sparse = paired(channels="all"), paired(channels=sparse_channels)
     y = np.arange(len(methods))[::-1]
@@ -135,7 +135,8 @@ def draw_paired_grid(axes, colors, *, methods=None, groups=GROUPS, r2_xmax=0.6, 
             if m == MODEL:
                 continue
             for ax, table in ((ax_all, every), (ax_sparse, sparse)):
-                draw_difference(ax, yi, _row(table, m, g), colors[g], diff_xlim, fontsize=fontsize)
+                draw_difference(ax, yi, _row(table, m, g), colors[g], diff_xlim, fontsize=fontsize,
+                                values=values)
         for ax in (ax_all, ax_sparse):
             ax.axvline(0, color="#7a7a7a", lw=0.6, zorder=0)
             ax.set_xlim(*diff_xlim)
