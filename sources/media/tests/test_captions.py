@@ -129,3 +129,32 @@ def test_native_gutter_glyphs_are_erased_around_untouched_ramp(data):
     np.testing.assert_array_equal(
         composed[256:576, 1120:1136], original[256:576, 1120:1136]
     )
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_ap_static_letters_do_not_move_when_digits_change(data, scale):
+    from media.presentation import font
+
+    original = np.full((720 * scale, 1280 * scale, 4), 255, np.uint8)
+    frame = DemoController(data, DemoState(mode="sweep")).frame()
+    face = font(16 * scale)
+    right = round((1280 - 125) * scale)
+    prefix_width = round(face.getlength("AP", features=["tnum"]))
+    suffix_width = round(face.getlength("mm", features=["tnum"]))
+    first = None
+    # 9/6 and rounded digits have different ink overshoots from flat capitals.
+    for ap_um in (5400, 4950, 4100, 3950, 2900, 1000, 950, 0, -50, -1950, -7750):
+        label = f"AP {ap_um / 1000:+.2f} mm".replace("-", "−")
+        left = right - round(face.getlength(label, features=["tnum"]))
+        image = annotate_frame(original, replace(frame, ap_um=ap_um), "sweep")
+        region = image[10 * scale : 60 * scale]
+        static = (
+            region[:, left : left + prefix_width],
+            region[:, right - suffix_width : right],
+        )
+        assert np.any(static[0][..., :3] < 200)
+        if first is None:
+            first = static
+        else:
+            for actual, expected in zip(static, first):
+                np.testing.assert_array_equal(actual, expected)

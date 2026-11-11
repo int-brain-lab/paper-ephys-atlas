@@ -44,10 +44,15 @@ def annotate_frame(rgba, frame, mode, layout=None):
 
     text(inset, 20, "Ephys Atlas")
     text(inset, 48, frame.label if mode == "features" else "LF RMS", 32, True)
-    # Inter's tabular figure feature keeps digits equally wide. The true minus
-    # and right-aligned lane keep signed AP positions easy to read.
+    # Pin the baseline, rather than the changing string's ink top: rounded
+    # digits have overshoots that otherwise shift even the static AP/mm glyphs.
+    # A fixed reference preserves the established position for ordinary digits.
     ap = f"AP {frame.ap_um / 1000:+.2f} mm".replace("-", "−")
-    text(image.width - 125 * scale, 29, ap, anchor="rt", numeric=True)
+    reference_top = font(16 * scale).getbbox(
+        "AP +0.00 mm", anchor="ls", features=["tnum"]
+    )[1]
+    baseline = 29 - reference_top / scale
+    text(image.width - 125 * scale, baseline, ap, anchor="rs", numeric=True)
     mark = logo(round(60 * scale))
     image.paste(mark, (round(image.width - 100 * scale), round(20 * scale)), mark)
 
