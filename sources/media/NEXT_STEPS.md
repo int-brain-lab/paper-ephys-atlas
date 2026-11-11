@@ -1,34 +1,49 @@
 # Ephys Atlas media implementation handoff
 
-**Current status:** deterministic timelines, shared IBL components, scientific
-case preparation and preview recording/export are implemented. The user accepted
-the small WBOIT draw-order discrepancy for the current review videos after Mac
-image review on October 26, 2026. Final scientific, production design and remaining
-depth acceptance are separate. Older validation and planning sections are retained
-as historical evidence.
+**Current status:** the November 11 design revision is implemented and both full
+review videos have been regenerated on `feature/datoviz-media`. Independent
+GPT-6.1 Sol high review accepted the sampled layout/readability at full size and
+720p. Final scientific, normal-speed playback and delivery acceptance remain
+separate. Older validation and planning sections are historical evidence.
 
-## Design revision in progress — November 11, 2026
+## Design revision complete — November 11, 2026
 
-The user authorized the audit's implementation on `feature/datoviz-media`, using
-GPT-6.1 Sol medium for implementation and GPT-6.1 Sol high for independent visual
-review. The active design targets and acceptance criteria are in `VIDEO_SPEC.md`.
-The October 26 exports below remain the preserved comparison baseline; redesigned
-exports and review evidence will use `build/media/design-revision-20261111/`.
+New artifacts: `build/media/design-revision-20261111/`, with
+`videos/{features,sweep}.mp4`, lossless PNG sequences, native/export receipts,
+`packet/`, `review.html`, `design-verification.json` and `independent-review.txt`.
+The design specification is in `VIDEO_SPEC.md`. Implementation used GPT-6.1 Sol
+medium; independent visual review used GPT-6.1 Sol high as requested.
+
+Changes: bundled Inter fonts and authentic IBL logo; shared navy/cyan hierarchy,
+fixed text positions, equal sweep columns, explicit point/plane/prediction labels,
+compact native colorbar with horizontal labels, and a fixed full-orbit camera fit.
+The original fixed sweep view and scientific states are preserved. The CPU suite
+passes 148 tests with zero skips; lint/format/whitespace and bounded native app
+startups pass. Technical all-frame/export evidence is stored in the run directory.
+
+The shared package checkout had changed API since October 26. This run uses an
+isolated detached checkout of the original 6a29c33 package revision. All 75 audited
+dependency Python files and the native library match the earlier capture. No
+shared source, dependency pin, native build or environment was changed. The old
+review exports and packets hash-verify unchanged. Earlier package branch names
+below are historical context, not instructions to switch the shared checkout.
 
 ## Current video checklist — November 11, 2026
 
-The latest review exports are complete in
-`build/media/retina-short-20261026/videos/`: `features.mp4` (12 seconds) and
+The latest redesigned review exports are complete in
+`build/media/design-revision-20261111/videos/`: `features.mp4` (12 seconds) and
 `sweep.mp4` (10 seconds), both native 2560×1440 at 30 fps. Deterministic capture,
 fixed layout, all-frame scientific/hash checks, export metadata and full decode
-checks are complete; the recorded CPU suite passed 117 tests with zero skips.
+checks are complete; the recorded CPU suite passed 148 tests with zero skips.
 
 Remaining work:
 
 1. Review both encoded MP4s at normal speed on Mac. Check feature cuts at 4/8s,
    orbit speed and loop boundary, sweep endpoints and linked motion, framing,
    overlap, colorbars and text. Still-image review does not establish motion
-   acceptance. The minimum measured feature plot margin is 9px at 1440p.
+   acceptance. The feature camera was refit for at least 64px internal clearance
+   at 1440p across the complete orbit. Measured feature margins are
+   597/78/597/82px left/top/right/bottom; the previous closest margin was 9px.
 2. Approve scientific captions and units against the manuscript: bilateral
    pooled means, learned LF RMS prediction, proximity fading, signed amplitude
    values and µV labels, RMS dB reference, fixed ranges and palette provenance.
@@ -89,7 +104,7 @@ No native build, tolerance change, baseline promotion or publication occurred.
 - All **36 original scientific pairs rerendered at 2560×1440** still fail the
   strict ≤1 RGBA8 gate: max RGB6, **11,015 pixels >1**, 0.008300% of compared
   full-frame pixels (0.014078% of actual 3-D scene ROI). Alpha is identical.
-- **13 exact short-video states** use the360/300-frame plans, not540:11 strict
+- **13 exact short-video states** use the 360/300-frame plans, not540:11 strict
   failures, max RGB**7** at features240;1,878 pixels >1, 0.003919% full frame.
   Every A image exactly matches its original video's native RGBA hash and layout.
   All266 new capture states have exact settled repeats; no temporal-flicker test.
@@ -128,7 +143,7 @@ explicit candidate restrictions are in README.
 ## Short native retina exports — October 26, 2026
 
 The current user-authorized follow-up supersedes the earlier 18s/720p targets.
-Two fresh **native 2560×1440 / 30fps** review exports are complete under ignored
+Two fresh **native 2560×1440 / 30 fps** review exports are complete under ignored
 `build/media/retina-short-20261026/`; old runs are preserved. Features is **360
 frames / 12s**, three 120-frame holds with cuts at 4/8s and one full orbit at AP
 −1200µm. Sweep is **300 frames / 10s**, fixed camera and linked snapped actual

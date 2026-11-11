@@ -7,17 +7,34 @@ products; selecting the final paper snapshot remains separate.
 
 ## Current video status — November 11, 2026
 
-Both review exports are complete under `build/media/retina-short-20261026/videos/`:
-`features.mp4` (12s) and `sweep.mp4` (10s), native 2560×1440 at 30 fps. Capture,
-all-frame scientific/hash checks, export metadata and full decodes passed; the
-recorded CPU suite passed 117 tests with zero skips. Lossless PNG masters and
-provenance receipts accompany the H.264/YUV420p viewing copies.
+The redesigned review exports are complete under
+`build/media/design-revision-20261111/videos/`: `features.mp4` (12s) and
+`sweep.mp4` (10s), native 2560×1440 at 30 fps. The October 26 exports remain the
+preserved comparison baseline. See `review.html` in the new run for videos,
+before/after stills, technical evidence and the remaining review checklist.
 
-The user accepted the small WBOIT draw-order discrepancy after Mac image review
-on October 26. The strict diagnostic still fails and remains a documented
-limitation. Final normal-speed playback, scientific captions/units, immutable
-paper snapshot, presentation/delivery approval and publication remain pending.
-See [the current checklist](NEXT_STEPS.md#current-video-checklist--november-11-2026).
+The presentation now uses bundled Inter Regular/Semibold, the authentic IBL Core
+logo, navy headings and restrained cyan mark keys on white. Main titles are 64px,
+panel headings 40px, essential notes/AP/ticks 32px at 1440p. Scientific views share
+80px horizontal insets, a 320px header and 112px footer; the sweep has equal 1016px
+content columns with a 64px gap. The native vertical LUT ramp is 32×640px in a
+fixed independent gutter, with horizontal Inter labels and exact five ticks.
+Only presentation furniture is composed; plot and native ramp pixels are untouched.
+Font/license/logo provenance is bundled in `assets/PROVENANCE.txt`; source and
+asset hashes plus Pillow/FreeType/RAQM versions are retained in recording receipts.
+
+Feature framing fits all envelope vertices and channel positions over the 360
+camera directions, then holds target/distance fixed. Scientific states, inputs,
+population, colors/ranges, timings and snapped endpoints match October 26 exactly.
+The existing fixed sweep view is preserved. An independent GPT-6.1 Sol high
+review accepted the sampled design at full size and 720p; normal-speed playback,
+scientific captions/units, the final paper snapshot and publication remain pending.
+The recorded CPU suite passes 148 tests with zero skips.
+
+The accepted small WBOIT draw-order discrepancy remains documented. No native
+precision fix, threshold change or new native/depth certification is claimed.
+See [the current checklist](NEXT_STEPS.md#current-video-checklist--november-11-2026)
+and [design specification](VIDEO_SPEC.md#implemented-design-revision--november-11-2026).
 Older validation counts and run descriptions below are dated evidence.
 
 ## Applications
@@ -446,7 +463,8 @@ PYTHONPATH=sources .venv/bin/python -m media.review_packet \
 ```
 
 First use `--frame-count 12 --width 960 --height 540` with a separate diagnostic
-destination. Full defaults remain 540 frames, 30 fps, 1280×720, 18 seconds.
+destination. Current recording defaults are 360 feature frames/300 sweep frames,
+30 fps and 2560×1440; the 540-frame/720p descriptions below are historical.
 `native_acceptance` compares the 72 real scientific cases in both draw orders,
 repeats captures to test settling, isolates fixed-camera feature updates, checks
 linked AP updates, and probes invisible plane texels with labelled negative
@@ -462,7 +480,7 @@ confirm camera, framing, opacity, orbit/loop, snapped sweep, caption wording,
 amplitude units and the final immutable snapshot before publication. Outputs
 stay under ignored `build/`; no canonical asset or ibl-media publication occurs.
 
-### Fixed-layout presentation check
+### Historical October 26 fixed-layout presentation check
 
 The native panels now reserve a 96 px header at 720p, with 30 px bold titles in
 recorded frames. Pillow must be able to resolve `DejaVuSans.ttf` and
@@ -505,7 +523,8 @@ render masters; H.264/YUV420p MP4 is a lossy, Mac-compatible viewing derivative.
 Export uses CRF18 and the slow preset by default; `--crf 16` is a higher-bitrate
 option. No H.264 4:4:4 requirement is introduced.
 
-At 1440p all presentation geometry is 2× the 720p baseline: 192px header,
+The October 26 exports used the following historical geometry, superseded by the
+November 11 design revision above. At1440p that presentation was 2× its 720p baseline: 192px header,
 60px bold title, 320px fixed colorbar gutter, 40px native ramp, 24px plot gap,
 64px outer margins, 24px tick labels, 32px colorbar title and doubled point sizes.
 The audited prebuilt colorbar API has **no font-size fields** and hardcodes native
@@ -613,10 +632,33 @@ PYTHONPATH=.:sources:"$IBL_DATOVIZ_ROOT":"$ANATOMY_ROOT/src" \
 git diff --check
 ```
 
-The completed October26 investigation is under ignored
+The completed October 26 investigation is under ignored
 `build/media/transparency-investigation-20261026/`. Transfer `packet.tar.gz`;
 extract and open `packet/index.html` in Safari/Chrome, or use `packet/Preview/`
 PNG sheets/crops in Preview. `REPORT.md` records the user's acceptance of the
 small draw-order discrepancy for the current videos. The strict threshold,
 renderer and baseline are unchanged; final motion and scientific acceptance
 remain pending.
+
+
+## Repeat the redesigned capture
+
+Use a new ignored output directory and an audited runtime JSON as above. The
+recording/diagnostic/export commands are unchanged. Both paper apps reserve the
+new scientific view geometry; branded labels are explicitly composed in capture.
+Native interactive text still uses the prebuilt API's fixed-size fonts.
+
+The original runtime's shared `ibl-datoviz` checkout has since evolved. The
+November 11 run therefore uses an isolated detached worktree at the original
+`6a29c332ecb048db5e64853d67780ad3cf8657d5` commit, recorded in its runtime JSON.
+All 46 package, 11 Datoviz and 18 anatomy source files match the October 26 capture,
+as does the audited native library. The shared checkouts, pins and environment
+were not changed. Never silently point an old receipt at incompatible source.
+
+Before full capture, run `presentation_check` at target size. It now requires at
+least 200 distinct native ramp colors, in addition to settled repeats and exact
+invariant ramp/layout checks. Full captures reject font/logo asset changes as
+well as Python/native changes during recording. Keep the new run's
+`design-verification.json`, `independent-review.txt`, export receipts and lossless
+PNG masters beside the MP4 viewing copies. The local `verify-design.py` audits
+all-frame clearance and exact scientific continuity against the October 26 plans.

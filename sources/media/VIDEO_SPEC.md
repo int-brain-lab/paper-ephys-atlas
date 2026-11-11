@@ -1,16 +1,18 @@
 # Ephys Atlas paper videos
 
-**Status (November 11, 2026):** both short-retina review exports are complete.
+**Status (November 11, 2026):** both redesigned short-retina review exports are complete.
 The October 26 override at the end of this document governs current dimensions,
 durations and feature boundaries: native 2560×1440 at 30 fps, features 12s and
 sweep 10s. The 18s/720p storyboards and frame indices below are historical.
 Use `NEXT_STEPS.md` for the current review checklist and acceptance record.
 
-## Active design revision — November 11, 2026
+## Implemented design revision — November 11, 2026
 
-The user authorized implementation of the independent design audit on the
-existing `feature/datoviz-media` branch. The October 26 exports remain comparison
-artifacts. New renders go in `build/media/design-revision-20261111/`.
+The independent design audit is implemented on the existing
+`feature/datoviz-media` branch. The October 26 exports remain comparison artifacts.
+New renders are in `build/media/design-revision-20261111/`; the independent visual
+reviewer accepted the sampled design at full size and 720p. Final motion,
+scientific and delivery decisions remain separate.
 
 The first revision uses a white scientific canvas with bundled Inter Regular
 and Semibold, the authentic IBL Core logo, navy `#004D89` headings and restrained
@@ -20,7 +22,7 @@ population, W39 inputs, shot lengths, camera orbit count and snapped AP endpoint
 
 Starting targets at 2560×1440 (scale proportionally at other capture sizes):
 
-- Shared 80px outer inset; fixed header and footer reservations. Align panel
+- Shared 80px horizontal inset; 320px header and 112px footer reservations. Align panel
   headings and notes to actual native plot rectangles, and give AP one fixed
   right-aligned metadata position.
 - Main title 64px Semibold; panel headings 40px Semibold; essential notes, AP
@@ -36,8 +38,8 @@ Starting targets at 2560×1440 (scale proportionally at other capture sizes):
 - Explain points versus regional plane explicitly; distinguish recorded channels
   from the learned prediction. Scientific wording remains subject to final signoff.
 
-Implement a still-frame prototype first, independently review actual native
-renders at full size and 720p display size, then make full exports. The visual
+A native still-frame prototype was reviewed at full size and 720p display size,
+then both complete exports were regenerated. The visual
 reviewer is GPT-6.1 Sol at high effort; implementation uses GPT-6.1 Sol at medium
 effort. One implementation writer owns each file; the main agent owns integration,
 native capture and commits. No effort above high is used.
@@ -212,7 +214,7 @@ real-workload draw-order failure or final motion/scientific review.
 ## Current short-retina override — October 26, 2026
 
 Recording CLI defaults supersede the historical 18s/720p review targets:
-2560×1440 native capture, 30fps; features 360 frames/12s with 120-frame holds
+2560×1440 native capture, 30 fps; features 360 frames/12s with 120-frame holds
 and 4s/8s cuts; sweep 300 frames/10s including both snapped actual AP endpoints.
 One feature orbit, fixed sweep camera, unchanged scientific state/ranges/LUT.
 All presentation geometry is 2×; see README for the explicit capture-side
