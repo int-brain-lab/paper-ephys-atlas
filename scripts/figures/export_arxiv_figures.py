@@ -4,7 +4,7 @@ Every figure script writes ``<script name>.pdf`` under FIGURES_DIR (interpolatio
 file per view), and the paper includes the figures by these names, so reordering the figures renames
 nothing. The putative cell types figure is written by scripts/unit_science/fig_merfish_c4.py and
 copied as putative_cell_types.pdf. The DTW cost-matrix schematic (dtw_cost_matrix.py) is no longer
-in the paper but is still copied. The landmarks figure is made outside this repository.
+in the paper but is still copied.
 
 Settings at the top.
 """
@@ -21,6 +21,7 @@ OVERLEAF_FIGURES = RESULTS_DIR / "overleaf" / "arXiv_figures"  # destination fol
 FIGURES = [
     "dataset_summary.pdf",
     "channel_interpolation.pdf",
+    "landmarks.pdf",
     "unit_level_atlas.pdf",
     "putative_cell_types.pdf",
     "auto_alignment.pdf",
