@@ -236,10 +236,11 @@ def _plot_panel_d(axes):
     methods: the held-out R² of every method on all test channels; the complete model minus each
     method on the same channels; the same on the sparsely sampled test channels (at most
     ``SPARSE_MAX`` training insertions within 500 µm). Lines, 95% intervals over 10,000 resamples of
-    the test mice (scripts/interpolation_evaluation, paired/paired.csv)."""
+    the test mice (scripts/interpolation_evaluation, paired/paired.csv). The values are not printed
+    (too dense); the text quotes them, and the interpolation-methods table lists them."""
     colors = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"]}
     every, sparse = interpolation_scores.draw_paired_grid(axes, colors, methods=PANEL_D_METHODS, r2_xmax=0.6,
-                                                          diff_xlim=PANEL_D_DIFF_XLIM)
+                                                          diff_xlim=PANEL_D_DIFF_XLIM, values=False)
     for row, g in zip(axes, interpolation_scores.GROUPS):
         row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
         for ax in row[1:]:
