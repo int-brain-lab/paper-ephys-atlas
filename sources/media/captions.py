@@ -1,104 +1,148 @@
-"""Fixed-position scientific identifiers in a reserved, control-free header."""
+"""Compose branded scientific labels only in the reserved white canvas."""
 
 import numpy as np
 
+from .presentation import (
+    CYAN,
+    FOOTER_HEIGHT_720,
+    HEADER_HEIGHT_720,
+    NAVY,
+    OUTER_INSET_720,
+    WHITE,
+    font,
+    logo,
+)
+
 
 def annotate_frame(rgba, frame, mode, layout=None):
-    """Compose direct title cuts without touching any native scene pixels."""
-    from PIL import Image, ImageDraw, ImageFont
+    """Add presentation text without resampling or painting scientific pixels.
 
-    from .renderer import TITLE_HEIGHT_720
+    Production captures supply actual native ``plots`` and ramp-only ``legend``
+    rectangles. The layout-free path supports small CPU previews and adds only
+    the reserved header. All coordinates use a 720px-height design scale.
+    """
+    from PIL import Image, ImageDraw
 
     if mode not in ("features", "sweep"):
         raise ValueError("unknown caption mode")
     image = Image.fromarray(rgba)
-    width, height = image.size
-    scale = height / 720
-    header = round(TITLE_HEIGHT_720 * scale)
+    scale = image.height / 720
+    header = round(HEADER_HEIGHT_720 * scale)
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, width - 1, header - 1), fill=(255, 255, 255, 255))
+    draw.rectangle((0, 0, image.width - 1, header - 1), fill=WHITE)
+    inset = OUTER_INSET_720 * scale
 
-    def text(x, y, label, size, bold=False):
-        font = ImageFont.truetype(
-            "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
-            size=max(10, round(size * scale)),
-        )
+    def text(x, y, label, size=16, bold=False, anchor="lt", numeric=False):
         draw.text(
             (round(x), round(y * scale)),
             label,
-            font=font,
-            fill=(35, 35, 35, 255),
-            anchor="lt",
+            font=font(size * scale, bold),
+            fill=NAVY,
+            anchor=anchor,
+            features=["tnum"] if numeric else None,
         )
 
-    text(16 * scale, 12, frame.label if mode == "features" else "LF RMS", 30, True)
-    text(width - 235 * scale, 20, f"AP {frame.ap_um / 1000:+.2f} mm", 18)
+    text(inset, 20, "Ephys Atlas")
+    text(inset, 48, frame.label if mode == "features" else "LF RMS", 32, True)
+    # Inter's tabular figure feature keeps digits equally wide. The true minus
+    # and right-aligned lane keep signed AP positions easy to read.
+    ap = f"AP {frame.ap_um / 1000:+.2f} mm".replace("-", "−")
+    text(image.width - 125 * scale, 29, ap, anchor="rt", numeric=True)
+    mark = logo(round(60 * scale))
+    image.paste(mark, (round(image.width - 100 * scale), round(20 * scale)), mark)
+
     if mode == "features":
-        text(
-            16 * scale, 58, "Recorded channels and pooled bilateral regional means", 16
+        y = round(122 * scale)
+        radius = max(1, round(3 * scale))
+        draw.ellipse(
+            (round(inset) - radius, y - radius, round(inset) + radius, y + radius),
+            fill=CYAN,
         )
+        text(inset + 12 * scale, 114, "Points: recorded channels")
+        x = inset + 250 * scale
+        draw.rectangle(
+            (round(x), y - radius, round(x + 6 * scale), y + radius),
+            outline=CYAN,
+            width=max(1, round(scale)),
+        )
+        text(x + 16 * scale, 114, "Plane: pooled bilateral regional means")
     else:
-        text(16 * scale, 50, "Measured channels", 20, True)
-        text(width // 2 + 16 * scale, 50, "Predicted LF RMS", 20, True)
-        text(16 * scale, 78, "Opacity: slice proximity (not uncertainty)", 14)
-        text(width // 2 + 16 * scale, 78, "Learned prediction", 14)
-    if scale != 1:
-        if layout is None:
-            raise ValueError(
-                "scaled capture requires actual native layout for colorbar text"
-            )
-        compose_colorbar_text(image, frame, layout)
+        plots = layout["plots"] if layout else {}
+        left = plots.get("scene", {}).get("x", inset)
+        right = plots.get("prediction", {}).get("x", image.width / 2 + 12 * scale)
+        text(left, 104, "Recorded channels", 20, True)
+        text(right, 104, "Predicted LF RMS", 20, True)
+        text(left, 140, "Opacity: slice proximity (not uncertainty)")
+        text(right, 140, "Learned prediction")
+    if layout is not None:
+        compose_colorbar_text(image, frame, layout, mode)
     return np.array(image, copy=True)
 
 
-def compose_colorbar_text(image, frame, layout):
-    """Replace only native fixed-size text/ticks; never resize pixels or the LUT ramp.
-
-    The audited native API hardcodes 12/16px fonts. Draw exact labels at target
-    resolution in the reserved gutter, anchored to the actual native viewport.
-    """
-    from PIL import Image, ImageDraw, ImageFont
+def compose_colorbar_text(image, frame, layout, mode=None):
+    """Label the explicit native vertical LUT ramp, preserving every ramp pixel."""
+    from PIL import ImageDraw
     from .renderer import scale_labels
 
+    rect = layout["legend"]
     scale = image.height / 720
-    rect = layout["plots"].get("prediction", layout["plots"]["scene"])
-    ramp_right = round(rect["x"] + rect["width"] + 32 * scale)
-    top, height = rect["y"], rect["height"]
-    draw = ImageDraw.Draw(image)
-    draw.rectangle(
-        (ramp_right, round(96 * scale), image.width - 1, image.height - 1), fill="white"
-    )
+    x, y, width, height = (rect[k] for k in ("x", "y", "width", "height"))
     values, labels, title = scale_labels(frame)
-    font = ImageFont.truetype("DejaVuSans.ttf", round(12 * scale))
+    draw = ImageDraw.Draw(image)
+    regular = font(16 * scale)
+    # Remove native fixed-size text from the reserved gutter, in four
+    # partitions around the untouched LUT ramp. Never repaint plot pixels.
+    plot_right = max(r["x"] + r["width"] for r in layout["plots"].values())
+    gutter = round(max(plot_right + 8 * scale, x - 16 * scale))
+    top = round(HEADER_HEIGHT_720 * scale)
+    bottom = round(image.height - FOOTER_HEIGHT_720 * scale)
+    if gutter > x or y < top or y + height > bottom:
+        raise ValueError("legend ramp must lie in the reserved presentation gutter")
+    partitions = (
+        (gutter, top, image.width, y),
+        (gutter, y + height, image.width, bottom),
+        (gutter, y, x, y + height),
+        (x + width, y, image.width, y + height),
+    )
+    for x0, y0, x1, y1 in partitions:
+        if x1 > x0 and y1 > y0:
+            draw.rectangle(
+                (round(x0), round(y0), round(x1) - 1, round(y1) - 1), fill=WHITE
+            )
+    # Keep the feature and its exact unit horizontal in the compact gutter.
+    feature, unit = title.rsplit(" (", 1)
+    title_x = round(x - 8 * scale)
+    if mode == "sweep":
+        draw.text(
+            (title_x, round(y - 80 * scale)),
+            "Shared scale",
+            font=regular,
+            fill=NAVY,
+            anchor="lt",
+        )
+    draw.text(
+        (title_x, round(y - 56 * scale)), feature, font=regular, fill=NAVY, anchor="lt"
+    )
+    draw.text(
+        (title_x, round(y - 32 * scale)),
+        "(" + unit,
+        font=regular,
+        fill=NAVY,
+        anchor="lt",
+    )
     for value, label in zip(values, labels):
-        y = top + height * (1 - (value - values[0]) / (values[-1] - values[0]))
+        tick_y = y + (height - 1) * (1 - (value - values[0]) / (values[-1] - values[0]))
+        edge = round(x + width)
         draw.line(
-            (ramp_right, round(y), ramp_right + round(6 * scale), round(y)),
-            fill=(35, 35, 35),
+            (edge, round(tick_y), edge + round(4 * scale), round(tick_y)),
+            fill=NAVY,
             width=max(1, round(scale)),
         )
         draw.text(
-            (ramp_right + round(12 * scale), round(y)),
+            (edge + round(10 * scale), round(tick_y)),
             label,
-            font=font,
-            fill=(35, 35, 35),
+            font=regular,
+            fill=NAVY,
             anchor="lm",
+            features=["tnum"],
         )
-    # Fixed worst-label lane: title never moves when a feature changes.
-    # Digits have equal advance; minus/decimal are narrower. This fixed
-    # upper bound is calculated from every feature, not the current labels.
-    lane = font.getlength("0" * layout["colorbar_label_characters"])
-    title_font = ImageFont.truetype("DejaVuSans.ttf", round(16 * scale))
-    box = title_font.getbbox(title)
-    pad = max(1, round(scale))
-    tile = Image.new(
-        "RGBA",
-        (box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad),
-        (255, 255, 255, 0),
-    )
-    ImageDraw.Draw(tile).text(
-        (pad - box[0], pad - box[1]), title, font=title_font, fill=(35, 35, 35, 255)
-    )
-    tile = tile.transpose(Image.Transpose.ROTATE_90)
-    x = round(ramp_right + 12 * scale + lane + 8 * scale)
-    image.paste(tile, (x, round(top + height / 2 - tile.height / 2)), tile)

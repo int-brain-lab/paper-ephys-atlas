@@ -133,7 +133,7 @@ def test_panel_rectangles_use_normalized_figure_coordinates():
     renderer._panel("figure", 0, 0.5)
     renderer._panel("figure", 0.5, 0.5)
     np.testing.assert_allclose(
-        rectangles, [(0, 96 / 720, 0.5, 624 / 720), (0.5, 96 / 720, 0.5, 624 / 720)]
+        rectangles, [(0, 160 / 720, 0.5, 504 / 720), (0.5, 160 / 720, 0.5, 504 / 720)]
     )
 
 

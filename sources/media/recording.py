@@ -55,11 +55,16 @@ def describe_frame(controller, timeline, index):
 def code_receipt(directory):
     """Record actual Python bytes as well as Git context, including dirty trees."""
     directory = Path(directory)
+    from .presentation import asset_receipt
+
     receipt = {
+        "presentation_assets": asset_receipt()
+        if (directory / "assets").is_dir()
+        else [],
         "files": {
             p.relative_to(directory).as_posix(): sha256(p)
             for p in sorted(directory.rglob("*.py"))
-        }
+        },
     }
     try:
         receipt["commit"] = subprocess.check_output(
@@ -191,8 +196,13 @@ def capture_preview(renderer, timeline, plan, output):
             iterator.close()
     if len(records) != plan["frame_count"]:
         raise RuntimeError("capture did not produce the requested frame count")
-    if code_receipt(Path(__file__).parent)["files"] != plan["code"]["files"]:
+    actual_code = code_receipt(Path(__file__).parent)
+    if actual_code["files"] != plan["code"]["files"]:
         raise RuntimeError("media source changed during recording")
+    if actual_code.get("presentation_assets") != plan["code"].get(
+        "presentation_assets"
+    ):
+        raise RuntimeError("presentation assets changed during recording")
     for name, receipt in dependency_receipts.items():
         if (
             code_receipt(Path(sys.modules[name].__file__).parent)["files"]

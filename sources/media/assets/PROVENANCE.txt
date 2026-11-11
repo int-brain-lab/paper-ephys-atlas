@@ -1,0 +1,19 @@
+Presentation assets bundled 2026-11-11
+
+Inter-Regular.otf and Inter-SemiBold.otf are unmodified files copied from
+/usr/share/fonts/opentype/inter/ (Debian fonts-inter). Copyright 2016-2023
+The Inter Project Authors <rasmus@notion.se>. Upstream: https://rsms.me/inter/
+and https://github.com/rsms/inter. See fonts/INTER-COPYRIGHT.txt for the
+packaged OFL-1.1/Apache-2.0 notices and fonts/APACHE-2.0.txt for full Apache text.
+
+brand/ibl-core-logo.svg is an exact copy of the existing IBL Core brand asset:
+/home/cyrille/GIT/IBL/ephys-atlas-web-v2/web/public/brand/ibl-core-logo.svg
+This is the supplied authentic IBL Core logo, used for this IBL presentation.
+The source SVG has no embedded license notice; the source web repository has
+no LICENSE/COPYING file. No general redistribution license is asserted here.
+The SVG retains its original geometry, gradient and cyan/magenta wordmark.
+brand/ibl-core-logo.png was generated directly from that SVG using installed
+Inkscape, without redrawing or modifying the SVG:
+  inkscape assets/brand/ibl-core-logo.svg --export-type=png \
+    --export-filename=assets/brand/ibl-core-logo.png --export-width=480
+The transparent 480x418 PNG avoids any SVG rendering dependency at runtime.

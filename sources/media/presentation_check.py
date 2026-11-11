@@ -7,6 +7,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 from .captions import annotate_frame
@@ -14,7 +15,7 @@ from .controller import DemoController
 from .data import load_bundle, sha256
 from .native_acceptance import _capture, _open, pixel_difference
 from .presets import resolve_state
-from .renderer import FEATURES, MediaRenderer, validate_layouts
+from .renderer import FEATURES, MediaRenderer, colorbar_ramp, validate_layouts
 from .timeline import VideoTimeline
 
 
@@ -64,10 +65,11 @@ def run_check(bundle, output, width=2560, height=1440):
                     ),
                 )
                 layout = renderer.layout_receipt()
-                rect = layout["plots"].get("prediction", layout["plots"]["scene"])
-                x = round(rect["x"] + rect["width"] + 12 * height / 720)
-                y, h = round(rect["y"]), round(rect["height"])
-                ramp = pixels[y : y + h, x : x + round(20 * height / 720)].copy()
+                ramp = colorbar_ramp(pixels, layout).copy()
+                if np.unique(ramp[..., :3].reshape(-1, 3), axis=0).shape[0] < 200:
+                    raise RuntimeError(
+                        "native LUT ramp is missing or has lost its colors"
+                    )
                 if first_ramp is None:
                     first_ramp = ramp
                 elif pixel_difference(first_ramp, ramp)["changed_pixels"]:

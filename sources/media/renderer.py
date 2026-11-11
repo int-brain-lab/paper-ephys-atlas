@@ -13,8 +13,45 @@ import time
 import numpy as np
 
 
+from .presentation import FOOTER_HEIGHT_720, HEADER_HEIGHT_720, OUTER_INSET_720
+
+
 FEATURES = ("rms_lf", "rms_ap", "spike_amplitude")
-TITLE_HEIGHT_720 = 96
+
+TITLE_HEIGHT_720 = HEADER_HEIGHT_720
+
+
+def design_geometry(width, height, mode):
+    """Fixed scientific plot rails and a separate native LUT ramp in figure pixels."""
+    scale = height / 720
+    inset = OUTER_INSET_720 * scale
+    legend = {
+        "x": width - 160 * scale,
+        "y": 256 * scale,
+        "width": 16 * scale,
+        "height": 320 * scale,
+    }
+    right = legend["x"] - 32 * scale
+    available = right - inset
+    gap = 32 * scale
+    plot_width = (available - gap) / 2 if mode == "sweep" else available
+    plot_height = height - (HEADER_HEIGHT_720 + FOOTER_HEIGHT_720) * scale
+    if min(plot_width, plot_height) <= 0:
+        raise ValueError("capture too narrow for scientific presentation")
+
+    def rect(x):
+        return {
+            "x": x,
+            "y": HEADER_HEIGHT_720 * scale,
+            "width": plot_width,
+            "height": plot_height,
+        }
+
+    plots = {"scene": rect(inset)}
+    if mode == "sweep":
+        plots["prediction"] = rect(inset + plot_width + gap)
+    return {"plots": plots, "legend": legend}
+
 
 RENDER_PROFILES = ("legacy-preview", "shared-wboit", "plane-depth-cutout")
 
@@ -72,6 +109,12 @@ def fixed_scale_layout(ranges):
 
 def colorbar_ramp(rgba, layout):
     """Actual native ramp ROI, excluding tick strokes at the right edge."""
+    if "legend" in layout:
+        x, y, w, h = (
+            round(layout["legend"][key]) for key in ("x", "y", "width", "height")
+        )
+        return rgba[y : y + h, x : x + w]
+    # Historical capture receipts retain their attached ramp geometry.
     scale = rgba.shape[0] / 720
     rect = layout["plots"].get("prediction", layout["plots"]["scene"])
     x = round(rect["x"] + rect["width"] + 12 * scale)
@@ -91,6 +134,8 @@ def validate_layouts(layouts):
         ):
             if layout[key] != first[key]:
                 raise ValueError(f"native presentation layout changed: {key}")
+        if layout.get("legend") != first.get("legend"):
+            raise ValueError("native presentation layout changed: legend")
         for rect in layout["plots"].values():
             if min(rect["width"], rect["height"]) <= 0:
                 raise ValueError("empty native plot")
@@ -173,7 +218,8 @@ class MediaRenderer:
             x,
             header / self.height,
             width,
-            (self.height - header) / self.height,
+            (self.height - header - FOOTER_HEIGHT_720 * self.presentation_scale)
+            / self.height,
         )
         panel = self._required(dvz.dvz_panel(figure, ctypes.byref(desc)), "panel")
         self._check(
@@ -250,9 +296,34 @@ class MediaRenderer:
         figure = self._required(
             dvz.dvz_figure(self.scene, self.width, self.height, 0), "figure"
         )
+        # A white figure-sized annotation panel owns the detached colorbar.
+        # Native detached placements must fit inside their owning panel. Draw
+        # this background first, then scientific panels on top of it.
+        background = dvz.dvz_panel_desc()
+        background.x = background.y = 0
+        background.width = background.height = 1
+        self.legend_panel = self._required(
+            dvz.dvz_panel(figure, ctypes.byref(background)), "legend canvas"
+        )
+        self._check(
+            dvz.dvz_panel_set_background_color(
+                self.legend_panel, dvz.DvzColor(255, 255, 255, 255)
+            ),
+            "white canvas",
+        )
         sweep = self.controller.state.mode == "sweep"
-        self.left = self._panel(figure, 0, 0.5 if sweep else 1)
-        self.right = self._panel(figure, 0.5, 0.5) if sweep else None
+        self._design = design_geometry(
+            self.width, self.height, "sweep" if sweep else "features"
+        )
+
+        def panel(name):
+            rect = self._design["plots"][name]
+            return self._panel(
+                figure, rect["x"] / self.width, rect["width"] / self.width
+            )
+
+        self.left = panel("scene")
+        self.right = panel("prediction") if sweep else None
         self._set_camera()
         self.brain = self._required(dvz.dvz_mesh(self.scene, 0), "brain mesh")
         shell_positions = getattr(self.controller.data, "brain_positions_um", None)
@@ -362,23 +433,34 @@ class MediaRenderer:
         desc = dvz.dvz_colorbar_desc()
         desc.anchor = dvz.DVZ_SCENE_ANCHOR_PANEL_RIGHT
         desc.orientation = dvz.DVZ_COLORBAR_ORIENTATION_VERTICAL
-        self._label_width, reserve = fixed_scale_layout(self.controller.data.ranges)
+        desc.placement_mode = dvz.DVZ_COLORBAR_PLACEMENT_DETACHED
+        self._label_width, _ = fixed_scale_layout(self.controller.data.ranges)
         scale = self.presentation_scale
-        desc.reserve_px, desc.ramp_width_px, desc.plot_gap_px = (
-            reserve * scale,
-            20 * scale,
-            12 * scale,
+        legend = self._design["legend"]
+        desc.reserve_px = 0
+        desc.ramp_width_px = legend["width"]
+        desc.tick_length_px, desc.label_gap_px = 4 * scale, 6 * scale
+        desc.placement.space = dvz.DVZ_PLACEMENT_SPACE_FIGURE
+        desc.placement.horizontal_anchor = dvz.DVZ_HORIZONTAL_ANCHOR_LEFT
+        desc.placement.vertical_anchor = dvz.DVZ_VERTICAL_ANCHOR_TOP
+        desc.placement.offset_x_px, desc.placement.offset_y_px = (
+            legend["x"],
+            legend["y"],
         )
-        desc.tick_length_px, desc.label_gap_px = 6 * scale, 6 * scale
-        # Explicit margins suppress the native fixed 32px defaults. Bare sweep
-        # scene stays edge-to-edge, exactly as at 720p.
-        margins = dvz.DvzPanelReserve(*(32 * scale for _ in range(4)))
-        self._check(
-            dvz.dvz_panel_set_reserve(self.right or self.left, ctypes.byref(margins)),
-            "scaled colorbar panel margins",
+        desc.placement.width_px, desc.placement.height_px = (
+            legend["width"],
+            legend["height"],
         )
+        # Detached colorbars do not contribute any data-dependent plot reserves.
+        for panel in (self.legend_panel, self.left, self.right):
+            if panel:
+                margins = dvz.DvzPanelReserve(0, 0, 0, 0)
+                self._check(
+                    dvz.dvz_panel_set_reserve(panel, ctypes.byref(margins)),
+                    "fixed scientific plot margins",
+                )
         self.colorbar = self._required(
-            dvz.dvz_colorbar(self.right or self.left, self.scale, ctypes.byref(desc)),
+            dvz.dvz_colorbar(self.legend_panel, self.scale, ctypes.byref(desc)),
             "colorbar",
         )
         self.colorbar_desc = desc
@@ -594,10 +676,10 @@ class MediaRenderer:
             "colorbar_reserve_px": float(self.colorbar_desc.reserve_px),
             "colorbar_label_characters": self._label_width,
             "presentation_scale": self.presentation_scale,
-            "colorbar_text": "native"
-            if self.presentation_scale == 1
-            else "capture-composed-exact-labels",
-            "tick_font_px": 12 * self.presentation_scale,
+            "legend": dict(self._design["legend"]),
+            "presentation_version": "ibl-20261111",
+            "colorbar_text": "capture-composed-bundled-inter",
+            "tick_font_px": 16 * self.presentation_scale,
             "colorbar_title_font_px": 16 * self.presentation_scale,
         }
 
