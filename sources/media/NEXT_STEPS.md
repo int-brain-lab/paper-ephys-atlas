@@ -7,6 +7,14 @@ image review on October 26, 2026. Final scientific, production design and remain
 depth acceptance are separate. Older validation and planning sections are retained
 as historical evidence.
 
+## Design revision in progress — November 11, 2026
+
+The user authorized the audit's implementation on `feature/datoviz-media`, using
+GPT-6.1 Sol medium for implementation and GPT-6.1 Sol high for independent visual
+review. The active design targets and acceptance criteria are in `VIDEO_SPEC.md`.
+The October 26 exports below remain the preserved comparison baseline; redesigned
+exports and review evidence will use `build/media/design-revision-20261111/`.
+
 ## Current video checklist — November 11, 2026
 
 The latest review exports are complete in

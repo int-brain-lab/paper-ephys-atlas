@@ -6,6 +6,51 @@ durations and feature boundaries: native 2560×1440 at 30 fps, features 12s and
 sweep 10s. The 18s/720p storyboards and frame indices below are historical.
 Use `NEXT_STEPS.md` for the current review checklist and acceptance record.
 
+## Active design revision — November 11, 2026
+
+The user authorized implementation of the independent design audit on the
+existing `feature/datoviz-media` branch. The October 26 exports remain comparison
+artifacts. New renders go in `build/media/design-revision-20261111/`.
+
+The first revision uses a white scientific canvas with bundled Inter Regular
+and Semibold, the authentic IBL Core logo, navy `#004D89` headings and restrained
+cyan `#009FD7` rules. The logo supplies the magenta accent. Keep the exact
+scientific Viridis LUT, signed source values, fixed scalar ranges, channel
+population, W39 inputs, shot lengths, camera orbit count and snapped AP endpoints.
+
+Starting targets at 2560×1440 (scale proportionally at other capture sizes):
+
+- Shared 80px outer inset; fixed header and footer reservations. Align panel
+  headings and notes to actual native plot rectangles, and give AP one fixed
+  right-aligned metadata position.
+- Main title 64px Semibold; panel headings 40px Semibold; essential notes, AP
+  and colorbar ticks 32px Regular. Explicit font assets replace system fallback.
+- A fixed compact vertical native colorbar, approximately 640px high and 32px
+  wide, with five exact ticks and a horizontal feature/unit heading. Identify
+  its shared role in the sweep. Native LUT pixels remain native; only text and
+  branding are composed at target resolution outside scientific plot rectangles.
+- Fit and center the entire feature orbit with at least 64px content clearance
+  inside each plot at 1440p. Do not enlarge the brain simply to fill lateral
+  whitespace. Balance the two sweep content columns after reserving the legend;
+  preserve physical slice aspect ratio and fixed fitting throughout the sweep.
+- Explain points versus regional plane explicitly; distinguish recorded channels
+  from the learned prediction. Scientific wording remains subject to final signoff.
+
+Implement a still-frame prototype first, independently review actual native
+renders at full size and 720p display size, then make full exports. The visual
+reviewer is GPT-6.1 Sol at high effort; implementation uses GPT-6.1 Sol at medium
+effort. One implementation writer owns each file; the main agent owns integration,
+native capture and commits. No effort above high is used.
+
+Acceptance requires settled boundary captures, fixed native plots and legend
+across feature changes, full-orbit content clearance, constant sweep camera,
+correct slice aspect, source/asset provenance, all-frame scientific/hash checks,
+valid MP4 metadata and full decodes. Record independent visual findings and any
+remaining normal-speed playback, scientific and editorial decisions separately.
+Keep the accepted small WBOIT draw-order limitation documented without changing
+its diagnostic tolerance. Appearance, orientation cues, timing changes and
+outreach title/end cards are follow-ups only if the first comparison supports them.
+
 The original October 13 defaults describe deterministic implementation and
 review. They do not set final editorial, codec, color-management or publication
 settings. The current W39 bundle is for development; select and freeze the final paper snapshot before
