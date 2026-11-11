@@ -59,7 +59,7 @@ def code_receipt(directory):
 
     receipt = {
         "presentation_assets": asset_receipt()
-        if (directory / "assets").is_dir()
+        if directory.resolve() == Path(__file__).parent.resolve()
         else [],
         "files": {
             p.relative_to(directory).as_posix(): sha256(p)
@@ -88,8 +88,11 @@ def make_plan(controller, timeline, bundle, width, height):
     """Prepare every requested scientific frame without importing Datoviz."""
     if min(width, height) <= 0:
         raise ValueError("dimensions must be positive")
+    from .presentation import text_engine_receipt
+
     return {
         "schema_version": "ephys-atlas-video-plan-v1",
+        "text_engine": text_engine_receipt(),
         "status": "provisional",
         "mode": timeline.initial.mode,
         "fps": timeline.fps,

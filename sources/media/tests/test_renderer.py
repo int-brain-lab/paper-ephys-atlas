@@ -254,3 +254,50 @@ def test_worst_feature_scale_lane_is_sized_once(data):
 
 
 FEATURES_FOR_TEST = ("rms_lf", "rms_ap", "spike_amplitude")
+
+
+def test_camera_fit_contains_every_point_over_the_full_orbit():
+    from media.renderer import fit_camera
+
+    points = np.array(
+        [[-0.9, -0.4, -0.3], [0.7, 0.6, 0.9], [0.2, -0.8, 0.6], [-0.3, 0.3, -1.1]]
+    )
+    plot = {"width": 1000, "height": 800}
+    fit = fit_camera(points, plot, (1.69, 1.43, 1.82), orbit=True, clearance=64)
+    centered = points - fit["target"]
+    initial = np.array([1.69, 1.43, 1.82])
+    initial /= np.linalg.norm(initial)
+    for angle in range(360):
+        a = np.deg2rad(angle)
+        e = np.array(
+            [
+                np.cos(a) * initial[0] - np.sin(a) * initial[1],
+                np.sin(a) * initial[0] + np.cos(a) * initial[1],
+                initial[2],
+            ]
+        )
+        right = np.cross([0, 0, 1], e)
+        right /= np.linalg.norm(right)
+        up = np.cross(e, right)
+        depth = fit["distance"] - centered @ e
+        xy = np.column_stack((centered @ right, centered @ up)) / depth[:, None]
+        xy /= np.array([np.tan(0.33) * 1000 / 800, np.tan(0.33)])
+        pixels = (xy + 1) * np.array([500, 400])
+        assert np.all(pixels >= 64)
+        assert np.all(pixels <= np.array([936, 736]))
+
+
+def test_design_rails_and_native_legend_stay_separate_at_both_sizes():
+    from media.renderer import design_geometry
+
+    for width, height in ((1280, 720), (2560, 1440)):
+        scale = height / 720
+        feature = design_geometry(width, height, "features")
+        sweep = design_geometry(width, height, "sweep")
+        assert feature["legend"] == sweep["legend"]
+        assert sweep["plots"]["scene"]["width"] == sweep["plots"]["prediction"]["width"]
+        for design in (feature, sweep):
+            for rect in design["plots"].values():
+                assert rect["x"] >= 40 * scale
+                assert rect["x"] + rect["width"] <= design["legend"]["x"] - 32 * scale
+                assert rect["y"] + rect["height"] == height - 56 * scale

@@ -46,9 +46,11 @@ def test_caption_composition_preserves_science_and_ramp(data, scale, mode):
         np.testing.assert_array_equal(
             composed[y : y + h, x : x + w], original[y : y + h, x : x + w]
         )
-    # No edits outside the header and the explicit legend's text gutter.
+    # No edits outside the reserved header, footer and legend text gutter.
     allowed = np.zeros(original.shape[:2], bool)
     allowed[: HEADER_HEIGHT_720 * scale] = True
+    if mode == "sweep":
+        allowed[664 * scale :] = True
     allowed[160 * scale : 664 * scale, 1104 * scale :] = True
     np.testing.assert_array_equal(composed[~allowed], original[~allowed])
 

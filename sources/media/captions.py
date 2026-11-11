@@ -72,8 +72,16 @@ def annotate_frame(rgba, frame, mode, layout=None):
         right = plots.get("prediction", {}).get("x", image.width / 2 + 12 * scale)
         text(left, 104, "Recorded channels", 20, True)
         text(right, 104, "Predicted LF RMS", 20, True)
-        text(left, 140, "Opacity: slice proximity (not uncertainty)")
-        text(right, 140, "Learned prediction")
+        text(left, 140, "Plane: pooled bilateral regional means")
+        text(right, 140, "Learned spatial prediction")
+        if layout is not None:
+            footer = round(image.height - FOOTER_HEIGHT_720 * scale)
+            draw.rectangle((0, footer, image.width - 1, image.height - 1), fill=WHITE)
+            text(
+                inset,
+                image.height / scale - 38,
+                "Point opacity indicates slice proximity, not uncertainty",
+            )
     if layout is not None:
         compose_colorbar_text(image, frame, layout, mode)
     return np.array(image, copy=True)

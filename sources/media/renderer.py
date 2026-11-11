@@ -58,6 +58,91 @@ RENDER_PROFILES = ("legacy-preview", "shared-wboit", "plane-depth-cutout")
 UV = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
 
 
+def fit_camera(points, plot, eye, *, orbit=False, clearance=40):
+    """Fit every supplied point against four perspective frustum planes.
+
+    The orbit samples all 360 integer-degree views used by the 360-frame shot.
+    Support is computed from actual vertices/channels, not bounding-box corners
+    or a thinned scientific population. Target and distance stay fixed thereafter.
+    """
+    points = np.asarray(points, dtype=np.float64)
+    eye = np.asarray(eye, dtype=np.float64)
+    if (
+        points.ndim != 2
+        or points.shape[1] != 3
+        or not len(points)
+        or not np.isfinite(points).all()
+        or eye.shape != (3,)
+        or not np.isfinite(eye).all()
+        or np.linalg.norm(eye) == 0
+    ):
+        raise ValueError("camera fitting requires finite geometry and a nonzero eye")
+    target = (points.min(axis=0) + points.max(axis=0)) / 2
+    centered = points - target
+    width, height = plot["width"], plot["height"]
+    limit_x, limit_y = 1 - 2 * clearance / width, 1 - 2 * clearance / height
+    if min(limit_x, limit_y) <= 0:
+        raise ValueError("plot cannot contain camera clearance")
+    tangent = math.tan(0.66 / 2)
+    horizontal = tangent * width / height * limit_x
+    vertical = tangent * limit_y
+    direction = eye / np.linalg.norm(eye)
+    supports = []
+    normals = []
+    for angle in range(360) if orbit else (0,):
+        theta = math.radians(angle)
+        c, sn = math.cos(theta), math.sin(theta)
+        e = np.array(
+            [
+                c * direction[0] - sn * direction[1],
+                sn * direction[0] + c * direction[1],
+                direction[2],
+            ]
+        )
+        right = np.cross([0, 0, 1], e)
+        if np.linalg.norm(right) < 1e-10:
+            raise ValueError("camera fitting requires an eye away from the up axis")
+        right /= np.linalg.norm(right)
+        up = np.cross(e, right)
+        planes = np.array(
+            [
+                e + right / horizontal,
+                e - right / horizontal,
+                e + up / vertical,
+                e - up / vertical,
+            ]
+        )
+        support = np.einsum("ij,kj->ik", centered, planes, optimize=False).max(axis=0)
+        supports.extend(support)
+        normals.extend(planes)
+    supports, normals = np.asarray(supports), np.asarray(normals)
+
+    # Optimize one vertical target offset against the complete fixed orbit.
+    # Bounds-center fitting alone leaves this anatomy low in the perspective
+    # frame. The maximum frustum-plane support is a convex function of offset.
+    def distance_at(offset):
+        return float(np.max(supports - normals[:, 2] * offset))
+
+    low, high = points[:, 2].min() - target[2], points[:, 2].max() - target[2]
+    for _ in range(64):
+        a, b = low + (high - low) / 3, high - (high - low) / 3
+        if distance_at(a) <= distance_at(b):
+            high = b
+        else:
+            low = a
+    offset = float((low + high) / 2)
+    distance = distance_at(offset)
+    target[2] += offset
+    return {
+        "target": target.tolist(),
+        "distance": distance + 0.01,
+        "clearance_px": float(clearance),
+        "fit": "all-vertices-and-channels-360-views"
+        if orbit
+        else "all-vertices-and-channels-fixed-view",
+    }
+
+
 def slice_quad(corners_um):
     """Return a centered quad measured in physical micrometres.
 
@@ -267,8 +352,15 @@ class MediaRenderer:
         dvz = self.dvz
         state = self.controller.state
         camera = dvz.dvz_camera_desc()
-        camera.view.eye[:] = state.camera_eye
-        camera.view.target[:] = (0, 0, 0)
+        fit = getattr(self, "_camera_fit", None)
+        if fit:
+            target = np.asarray(fit["target"])
+            direction = np.asarray(state.camera_eye) / np.linalg.norm(state.camera_eye)
+            camera.view.eye[:] = target + direction * fit["distance"]
+            camera.view.target[:] = target
+        else:
+            camera.view.eye[:] = state.camera_eye
+            camera.view.target[:] = (0, 0, 0)
         # Atlas world axes are ML/AP/DV; superior is +DV.
         camera.view.up[:] = state.camera_up
         camera.projection.fov_y = 0.66
@@ -324,7 +416,6 @@ class MediaRenderer:
 
         self.left = panel("scene")
         self.right = panel("prediction") if sweep else None
-        self._set_camera()
         self.brain = self._required(dvz.dvz_mesh(self.scene, 0), "brain mesh")
         shell_positions = getattr(self.controller.data, "brain_positions_um", None)
         if shell_positions is not None:
@@ -343,6 +434,23 @@ class MediaRenderer:
             # Legacy prepared bundles can still use the regional mesh pack.
             self.brain_positions = self.mesh.positions
             normals, indices = self.mesh.normals, self.mesh.indices
+        self._camera_fit = (
+            None
+            if sweep
+            else fit_camera(
+                np.concatenate(
+                    (
+                        self.brain_positions,
+                        self.mesh.normalize_points(self.controller.data.positions_um),
+                    )
+                ),
+                self._design["plots"]["scene"],
+                self.controller.state.camera_eye,
+                orbit=True,
+                clearance=40 * self.presentation_scale,
+            )
+        )
+        self._set_camera()
         self._data(self.brain, "position", self.brain_positions)
         self._data(self.brain, "normal", normals)
         self._check(dvz.dvz_visual_set_index_data(self.brain, indices), "mesh indices")
@@ -678,6 +786,7 @@ class MediaRenderer:
             "presentation_scale": self.presentation_scale,
             "legend": dict(self._design["legend"]),
             "presentation_version": "ibl-20261111",
+            "camera_framing": self._camera_fit,
             "colorbar_text": "capture-composed-bundled-inter",
             "tick_font_px": 16 * self.presentation_scale,
             "colorbar_title_font_px": 16 * self.presentation_scale,
