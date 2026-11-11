@@ -44,6 +44,12 @@ reviewer is GPT-6.1 Sol at high effort; implementation uses GPT-6.1 Sol at mediu
 effort. One implementation writer owns each file; the main agent owns integration,
 native capture and commits. No effort above high is used.
 
+The changing AP annotation uses one fixed baseline derived from the bundled
+font's reference metrics. Do not vertically anchor changing numeric strings to
+their ink bounds: rounded digit overshoots shift the static AP/mm glyphs. The
+regression check compares those static letters pixel-for-pixel across signed
+coordinates at both 720p and 1440p; verify the encoded AP position as well.
+
 Acceptance requires settled boundary captures, fixed native plots and legend
 across feature changes, full-orbit content clearance, constant sweep camera,
 correct slice aspect, source/asset provenance, all-frame scientific/hash checks,

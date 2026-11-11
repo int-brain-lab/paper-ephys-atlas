@@ -7,7 +7,15 @@ products; selecting the final paper snapshot remains separate.
 
 ## Current video status — November 11, 2026
 
-The redesigned review exports are complete under
+The AP readout's vertical jitter is corrected in the latest sweep export:
+`build/media/ap-baseline-fix-20261111/videos/sweep.mp4`. Its current comparison
+viewer is `build/media/ap-baseline-fix-20261111/review.html`; the feature video
+continues to use the design-revision export below. Changing digits now share a
+fixed typographic baseline, instead of a string-dependent ink-top anchor.
+The current CPU suite passes 150 tests.
+
+
+The original November 11 redesigned review exports are preserved under
 `build/media/design-revision-20261111/videos/`: `features.mp4` (12s) and
 `sweep.mp4` (10s), native 2560×1440 at 30 fps. The October 26 exports remain the
 preserved comparison baseline. See `review.html` in the new run for videos,

@@ -30,11 +30,19 @@ below are historical context, not instructions to switch the shared checkout.
 
 ## Current video checklist — November 11, 2026
 
-The latest redesigned review exports are complete in
-`build/media/design-revision-20261111/videos/`: `features.mp4` (12 seconds) and
-`sweep.mp4` (10 seconds), both native 2560×1440 at 30 fps. Deterministic capture,
+The sweep AP label now uses a fixed typographic baseline, resolving the reported
+1–2px vertical movement as digits change. The latest sweep is
+`build/media/ap-baseline-fix-20261111/videos/sweep.mp4`; the feature export remains
+in the design-revision run. `baseline-verification.json` in the correction run
+records all-frame AP glyph stability and exact native/scientific continuity.
+The current CPU suite passes 150 tests, including the reproduced jitter regression
+at both 720p and 1440p. Earlier design-review runs remain comparison evidence.
+
+
+The current pair is the design-revision `features.mp4` (12 seconds) and the
+AP-baseline-fix `sweep.mp4` (10 seconds), both native 2560×1440 at 30 fps. Deterministic capture,
 fixed layout, all-frame scientific/hash checks, export metadata and full decode
-checks are complete; the recorded CPU suite passed 148 tests with zero skips.
+checks are complete; the current CPU suite passes 150 tests with zero skips.
 
 Remaining work:
 
