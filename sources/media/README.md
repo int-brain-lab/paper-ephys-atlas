@@ -1,9 +1,24 @@
 # Ephys Atlas interactive media
 
 These native Python Datoviz apps share scientific preparation and one scene
-controller. They support visual iteration before scripted recording. Their
-backgrounds are white. The current inputs are the website's immutable W39
+controller. They support visual iteration and deterministic scripted recording.
+Their backgrounds are white. The current inputs are the website's immutable W39
 products; selecting the final paper snapshot remains separate.
+
+## Current video status — November 11, 2026
+
+Both review exports are complete under `build/media/retina-short-20261026/videos/`:
+`features.mp4` (12s) and `sweep.mp4` (10s), native 2560×1440 at 30 fps. Capture,
+all-frame scientific/hash checks, export metadata and full decodes passed; the
+recorded CPU suite passed 117 tests with zero skips. Lossless PNG masters and
+provenance receipts accompany the H.264/YUV420p viewing copies.
+
+The user accepted the small WBOIT draw-order discrepancy after Mac image review
+on October 26. The strict diagnostic still fails and remains a documented
+limitation. Final normal-speed playback, scientific captions/units, immutable
+paper snapshot, presentation/delivery approval and publication remain pending.
+See [the current checklist](NEXT_STEPS.md#current-video-checklist--november-11-2026).
+Older validation counts and run descriptions below are dated evidence.
 
 ## Applications
 
@@ -272,6 +287,9 @@ switches branches or approves direnv.
 
 ## Validation and remaining work
 
+The October 13 legacy-preview validation below is historical; current recording
+profiles and completed exports are described later in this document.
+
 CPU checks cover source integrity, channel alignment, signed values, palette
 rounding, coordinate/slice alignment, envelope winding and closure, AP playback,
 panel layout, retained uploads, runtime forwarding and callback cleanup:
@@ -307,11 +325,13 @@ than ibl-datoviz's frozen package pin; this run does not establish RC3 support.
 
 ## Deterministic video previews
 
-[VIDEO_SPEC.md](VIDEO_SPEC.md) defines provisional 18-second, 30-fps, 1280×720
-shots. `timeline.py` computes absolute camera/scientific state directly from
-frame index. Feature holds are exactly 180 frames; the AP sweep includes both
-volume endpoints across frames 0–539. Production design and scientific signoff
-remain pending.
+[VIDEO_SPEC.md](VIDEO_SPEC.md) retains the original 18-second/720p storyboards
+and the current short-retina override. Recording CLI defaults are now native
+2560×1440 at 30 fps: features 360 frames/12s with 120-frame holds, sweep 300
+frames/10s including both snapped AP endpoints. `timeline.py` computes absolute
+camera/scientific state directly from frame index. The low-level historical
+540-frame default remains for old callers. Production design and scientific
+signoff remain pending.
 
 Prepare a complete frame plan without importing native bindings:
 
@@ -326,8 +346,10 @@ PYTHONPATH=sources .venv/bin/python -m media.acceptance \
 
 The acceptance manifest describes 72 real-data cases: three AP positions,
 front/back/edge camera poses, each feature/mode, and two transparent draw orders.
-Their scientific hashes and masks are prepared now; native order-reversal,
-shared-WBOIT and depth/cutout comparisons are explicitly pending.
+Their scientific hashes and masks are prepared by this CPU tool. It does not
+perform native comparisons; completed native draw-order evidence and its user
+acceptance are documented in `NEXT_STEPS.md`. Other depth acceptance remains
+separate.
 
 Generate a reviewable CPU acceptance report around those same 72 cases:
 
@@ -594,5 +616,7 @@ git diff --check
 The completed October26 investigation is under ignored
 `build/media/transparency-investigation-20261026/`. Transfer `packet.tar.gz`;
 extract and open `packet/index.html` in Safari/Chrome, or use `packet/Preview/`
-PNG sheets/crops in Preview. `REPORT.md` contains the user decision, not a renderer
-fix, threshold relaxation, baseline promotion, temporal proof or manual acceptance.
+PNG sheets/crops in Preview. `REPORT.md` records the user's acceptance of the
+small draw-order discrepancy for the current videos. The strict threshold,
+renderer and baseline are unchanged; final motion and scientific acceptance
+remain pending.

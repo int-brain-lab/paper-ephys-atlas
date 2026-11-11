@@ -1,9 +1,14 @@
 # Ephys Atlas paper videos
 
-**Status:** provisional production specification, October 13 2026. These are
-development defaults for deterministic implementation and review. They do not
-set final editorial, codec, color-management or publication settings. The current
-W39 bundle is for development; select and freeze the final paper snapshot before
+**Status (November 11, 2026):** both short-retina review exports are complete.
+The October 26 override at the end of this document governs current dimensions,
+durations and feature boundaries: native 2560×1440 at 30 fps, features 12s and
+sweep 10s. The 18s/720p storyboards and frame indices below are historical.
+Use `NEXT_STEPS.md` for the current review checklist and acceptance record.
+
+The original October 13 defaults describe deterministic implementation and
+review. They do not set final editorial, codec, color-management or publication
+settings. The current W39 bundle is for development; select and freeze the final paper snapshot before
 production.
 
 The videos use the white-background native scenes described in `README.md`.
@@ -169,4 +174,9 @@ All presentation geometry is 2×; see README for the explicit capture-side
 colorbar text composition required by the prebuilt API's fixed native font sizes.
 Primary viewing files are CRF18 slow H.264/YUV420p; retain the lossless PNG
 sequences as scientific render masters. No rescaling of prior 720p exports.
-Scientific/manual acceptance and the strict draw-order gate remain pending.
+Final motion, scientific and delivery acceptance remain pending. After Mac
+image review on October 26, the user accepted the small WBOIT draw-order
+discrepancy for these two videos. The strict numerical gate remains failed with
+unchanged tolerance as a documented limitation; further native precision work
+is optional for these exports. This acceptance does not establish other depth
+acceptance or approve publication.

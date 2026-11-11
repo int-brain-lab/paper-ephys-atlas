@@ -7,7 +7,41 @@ image review on October 26, 2026. Final scientific, production design and remain
 depth acceptance are separate. Older validation and planning sections are retained
 as historical evidence.
 
-## Active cross-repository work
+## Current video checklist — November 11, 2026
+
+The latest review exports are complete in
+`build/media/retina-short-20261026/videos/`: `features.mp4` (12 seconds) and
+`sweep.mp4` (10 seconds), both native 2560×1440 at 30 fps. Deterministic capture,
+fixed layout, all-frame scientific/hash checks, export metadata and full decode
+checks are complete; the recorded CPU suite passed 117 tests with zero skips.
+
+Remaining work:
+
+1. Review both encoded MP4s at normal speed on Mac. Check feature cuts at 4/8s,
+   orbit speed and loop boundary, sweep endpoints and linked motion, framing,
+   overlap, colorbars and text. Still-image review does not establish motion
+   acceptance. The minimum measured feature plot margin is 9px at 1440p.
+2. Approve scientific captions and units against the manuscript: bilateral
+   pooled means, learned LF RMS prediction, proximity fading, signed amplitude
+   values and µV labels, RMS dB reference, fixed ranges and palette provenance.
+3. Select and freeze the final immutable paper snapshot. W39 remains the
+   development selection; render and validate again if approved inputs change.
+4. Approve final presentation and delivery settings, then separately authorize
+   publication through ibl-media. Current MP4s are CRF18 slow H.264/YUV420p viewing
+   copies; retain the lossless scientific PNG masters and provenance receipts.
+
+The October 26 Mac image review accepted the small WBOIT draw-order discrepancy
+for these two videos. The strict numerical diagnostic remains failed, with its
+original tolerance and evidence preserved. Further native precision work is
+optional for these exports; other depth/native acceptance gates remain separate.
+
+Sections below retain dated implementation history. Their older requests to add
+timelines, synchronized capture and export, or resolve this video discrepancy,
+are superseded by the completed exports and acceptance recorded above. The
+original run packets/checklists are preserved as evidence; use this checklist
+and the acceptance entry below for current status.
+
+## Cross-repository context
 
 Continue paper production tooling on `feature/datoviz-media` and all package
 work on ibl-datoviz's single `feature/datoviz-v04` branch. Older package branch
@@ -18,7 +52,7 @@ navigation are implemented in the package. They are optional for these videos.
 The follow-up implements reproducible restored-feature examples, an
 acceptance-report runner and an isolated installed-wheel CPU check. Shared
 mesh/point/plane transparency and depth-correct sampled planes remain Datoviz
-gates. Video presentation and final scientific review remain deferred.
+gates. The current video checklist above governs remaining video review.
 
 ## User acceptance of the video draw-order discrepancy — October 26, 2026
 
@@ -130,7 +164,9 @@ are unchanged. Package remains `6a29c33`; no package/native/main or shared
 environment changes. Old original run (1,386 files) and prior presentation run
 (1,166 files) preservation hashes pass. Broad native/package suites were not
 rerun for this paper-only change. **All 36 strict real-workload WBOIT draw-order
-failures (max RGBA8 delta6) remain open** without tolerance changes. Scientific,
+comparisons (max RGBA8 delta6) remain numerically failed** without tolerance
+changes; the later October 26 user acceptance above permits this documented
+limitation for the current videos. Scientific,
 editorial, Mac playback and normal-speed motion acceptance remain with the user;
 no publication or canonical asset replacement occurred.
 
