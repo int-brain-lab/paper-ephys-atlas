@@ -3,11 +3,13 @@
 import numpy as np
 
 from .presentation import (
+    CYAN,
     FOOTER_HEIGHT_720,
     HEADER_HEIGHT_720,
     NAVY,
     OUTER_INSET_720,
     WHITE,
+    brand_font,
     font,
     logo,
 )
@@ -43,22 +45,28 @@ def annotate_frame(rgba, frame, mode, layout=None):
 
     mark = logo(round(100 * scale))
     image.paste(mark, (round(inset), round(12 * scale)), mark)
-    text(inset + 124 * scale, 38, "EPHYS ATLAS", 34, True)
+    draw.text(
+        (round(inset + 124 * scale), round(38 * scale)),
+        "Ephys Atlas",
+        font=brand_font(40 * scale),
+        fill=CYAN,
+        anchor="lt",
+    )
 
     plots = layout["plots"] if layout else {}
     scene = plots.get("scene", {"x": inset, "width": image.width - 232 * scale})
     center = scene["x"] + scene["width"] / 2
     label = frame.label if mode == "features" else "LF RMS"
     if mode == "sweep":
-        title_center = image.width / 2
+        prediction = plots.get(
+            "prediction", {"x": image.width / 2 + 12 * scale, "width": scene["width"]}
+        )
+        title_center = (scene["x"] + prediction["x"] + prediction["width"]) / 2
     else:
         title_center = center
     text(title_center, 104 if mode == "features" else 76, label, 36, True, anchor="mt")
 
     if mode == "sweep":
-        prediction = plots.get(
-            "prediction", {"x": image.width / 2 + 12 * scale, "width": scene["width"]}
-        )
         prediction_center = prediction["x"] + prediction["width"] / 2
         text(center, 116, "Recorded", 26, True, anchor="mt")
         text(prediction_center, 116, "Predicted", 26, True, anchor="mt")

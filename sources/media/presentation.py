@@ -24,6 +24,18 @@ def font(size_px, bold=False):
     return ImageFont.truetype(str(ASSET_ROOT / "fonts" / name), max(1, round(size_px)))
 
 
+@lru_cache(maxsize=16)
+def brand_font(size_px):
+    """Use the bundled Ubuntu Sans Condensed SemiBold named instance."""
+    from PIL import ImageFont
+
+    face = ImageFont.truetype(
+        str(ASSET_ROOT / "fonts" / "UbuntuSans-VF.ttf"), max(1, round(size_px))
+    )
+    face.set_variation_by_name("Condensed SemiBold")
+    return face
+
+
 @lru_cache(maxsize=8)
 def logo(width):
     """Return a proportionate raster of the original IBL Core SVG."""

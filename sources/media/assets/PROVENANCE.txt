@@ -17,3 +17,14 @@ Inkscape, without redrawing or modifying the SVG:
   inkscape assets/brand/ibl-core-logo.svg --export-type=png \
     --export-filename=assets/brand/ibl-core-logo.png --export-width=480
 The transparent 480x418 PNG avoids any SVG rendering dependency at runtime.
+
+UbuntuSans-VF.ttf was bundled unmodified on 2026-11-12 from fractal:
+/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf
+Family: Ubuntu Sans; named instance used for the brand title: Condensed SemiBold
+(width axis 75, weight axis 600). Pillow selects the original named instance;
+there is no bitmap scaling or font-file modification. Copyright 2011, 2022,
+2023 Canonical Ltd. Ubuntu Font Licence 1.0; see fonts/UBUNTU-FONT-LICENCE.txt
+and the original distribution notice fonts/UBUNTU-COPYRIGHT.txt.
+Source SHA256: 37e90bba45a2a1172d9f6078e45daebaa1b4e537943205cc1309f142a254fe40
+Brand title cyan #009FD7 is taken directly from the bundled IBL Core logo SVG.
+Measurement labels remain bundled Inter in navy #004D89.

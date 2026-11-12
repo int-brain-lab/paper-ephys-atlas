@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from media.presentation import ASSET_ROOT, asset_receipt, font, logo
+from media.presentation import ASSET_ROOT, asset_receipt, brand_font, font, logo
 
 
 def test_bundled_inter_faces_and_tabular_digits():
@@ -40,6 +40,9 @@ def test_logo_preserves_original_aspect_and_brand_colors():
 def test_asset_receipt_covers_sources_fonts_and_notices():
     receipt = {entry["path"]: entry["sha256"] for entry in asset_receipt()}
     for name in (
+        "fonts/UbuntuSans-VF.ttf",
+        "fonts/UBUNTU-FONT-LICENCE.txt",
+        "fonts/UBUNTU-COPYRIGHT.txt",
         "fonts/Inter-Regular.otf",
         "fonts/Inter-SemiBold.otf",
         "fonts/INTER-COPYRIGHT.txt",
@@ -52,3 +55,12 @@ def test_asset_receipt_covers_sources_fonts_and_notices():
             receipt["assets/" + name]
             == sha256((ASSET_ROOT / name).read_bytes()).hexdigest()
         )
+
+
+def test_brand_uses_actual_ubuntu_sans_condensed_named_instance():
+    from PIL import ImageFont
+
+    face = brand_font(80)
+    regular = ImageFont.truetype(str(ASSET_ROOT / "fonts" / "UbuntuSans-VF.ttf"), 80)
+    assert face.getname() == ("Ubuntu Sans", "Condensed SemiBold")
+    assert face.getlength("Ephys Atlas") < regular.getlength("Ephys Atlas")
