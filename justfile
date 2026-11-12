@@ -11,3 +11,8 @@ media-features *args:
 [positional-arguments]
 media-sweep *args:
     .venv/bin/python -m sources.media.launch sweep "$@"
+
+# Preview cleanup; add --apply to remove superseded videos and captures.
+[positional-arguments]
+media-clean +args:
+    .venv/bin/python -m sources.media.cleanup "$@"

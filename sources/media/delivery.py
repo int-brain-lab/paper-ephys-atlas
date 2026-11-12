@@ -158,6 +158,17 @@ def main(argv=None):
         parser.add_argument(f"--{name}", required=True, type=Path)
     args = parser.parse_args(argv)
     result = make_delivery(args.bundle, args.features, args.sweep, args.output)
+    # Local iteration retention: only prune once the new site is complete.
+    from .cleanup import BUILD_ROOT, cleanup
+
+    output = args.output.resolve()
+    if output.name == "site" and output.parent.parent == BUILD_ROOT:
+        if not all(
+            path.resolve().is_relative_to(output.parent)
+            for path in (args.features, args.sweep)
+        ):
+            raise ValueError("captures must share the delivery run before cleanup")
+        cleanup(output.parent, apply=True)
     print(json.dumps(result["sweep"], indent=2))
 
 

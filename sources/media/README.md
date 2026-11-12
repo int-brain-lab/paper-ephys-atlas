@@ -1,5 +1,18 @@
 # Ephys Atlas interactive media
 
+## Video retention
+
+Keep only the latest successful iteration. `build/media/latest/site/` points to
+the current website videos. Render both masters into a fresh
+`build/media/<run>/videos/` directory and use the `media.delivery` CLI to create
+`build/media/<run>/site/`. After successful delivery and hash verification, the
+CLI removes older MP4s and lossless capture directories automatically. The current
+masters, scientific inputs, runtime files and audit reports are retained.
+
+Manual preview: `just media-clean --keep build/media/<run>`; add `--apply` to
+delete the listed artifacts. Historical paths below describe previous work;
+superseded videos and their raw frames are no longer retained.
+
 ## Outer-shell video selection — November 12, 2026
 
 The latest website pair is `build/media/inside-shell-20261112/site/`, with
@@ -30,7 +43,7 @@ frames. Both masters and the derived loop fully decode. The loop seam is a
 normal 50µm AP step; local download hashes and constant 30fps timestamps verify.
 Encoded feature cuts and loop-seam stills were inspected at 640px. This is
 technical/still-image validation, not a claim of subjective motion acceptance.
-Earlier exports, audit evidence and raw scientific inputs remain preserved.
+Audit reports and raw scientific inputs remain preserved; earlier exports are pruned.
 
 
 ### Prepare selection identities before native recording
