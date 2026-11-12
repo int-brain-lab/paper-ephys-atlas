@@ -1,27 +1,32 @@
 # Ephys Atlas media implementation handoff
 
-## Ubuntu branding and panel-centered sweep title — November 12, 2026
+## Ubuntu typography throughout — November 12, 2026
 
-The latest successful delivery is `build/media/branding-20261112/site/` on
+The latest successful delivery is `build/media/ubuntu-typography-20261112/site/` on
 fractal; the local `build/media/latest/{features,sweep}.mp4` files are updated.
-The brand title reads “Ephys Atlas” in bundled Ubuntu Sans Condensed SemiBold
-(width 75, weight 600), 80px at 1440p, using logo cyan #009FD7. Measurement
-text remains Inter/navy. LF RMS is centered over the two scientific panels
-(x1136 at 2560px), excluding the colorbar gutter. The middle-start sweep loop
-and outer-shell channel selection are preserved.
+All presentation text uses the bundled Ubuntu Sans variable font: Condensed
+SemiBold for the brand, feature titles and panel headings; normal-width Regular
+for colorbar numbers, units and AP coordinates. Measurement labels keep tabular
+figures and navy #004D89; “Ephys Atlas” keeps logo cyan #009FD7.
 
-All 179 CPU tests pass on fractal. All 660 native RGBA frames, scientific
-states, camera/layout matrices, colorbar ramps and selection artifacts exactly
-match the preceding inside-shell run. Sampled composed pixels below the header
-are identical. Both masters and the loop fully decode; local hashes verify.
-Only the latest successful videos/captures are retained.
+LF RMS stays centered over the scientific panels (x1136 at 2560px), excluding
+the colorbar gutter. The three feature colormaps, outer-shell selection and
+middle-start 598-frame sweep loop are preserved. The videos remain 2560×1440
+at 30 fps, with durations of 12 seconds and approximately 19.93 seconds.
+
+All 179 CPU tests pass on fractal (176 pass and three skip locally). All 660
+native RGBA frames, native ramps, scientific states, camera/layout matrices and
+selection artifacts match the preceding delivery exactly. Sampled scientific
+plot/ramp pixels are also unchanged after composition. Both masters and the
+loop fully decode; downloaded hashes verify. Only the latest successful pair
+is retained locally, without screenshots or older videos.
 
 Typography in these exports is composed with Pillow in reserved canvas areas.
-This is an export-pipeline choice: generic Datoviz also has native font, text,
-overlay and video-capture APIs. These videos currently use synchronous RGBA
-capture, PNG sequences and an external FFmpeg encoder, rather than that native
-video recorder. This should not be read as a claim that custom typography is
-unsupported by generic Datoviz.
+These videos still use synchronous native RGBA capture, PNG sequences and an
+external FFmpeg encoder. Generic Datoviz already has native font, text, overlay
+and video-capture APIs; its future-work specs now separately propose colorbar
+styling, native recording ergonomics/discoverability, and cached scientific
+video with native overlays. No Datoviz implementation changed for this revision.
 
 
 ## Outer-shell video selection — November 12, 2026
