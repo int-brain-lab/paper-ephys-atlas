@@ -3,7 +3,6 @@
 import numpy as np
 
 from .presentation import (
-    CYAN,
     FOOTER_HEIGHT_720,
     HEADER_HEIGHT_720,
     NAVY,
@@ -32,60 +31,49 @@ def annotate_frame(rgba, frame, mode, layout=None):
     draw.rectangle((0, 0, image.width - 1, header - 1), fill=WHITE)
     inset = OUTER_INSET_720 * scale
 
-    def text(x, y, label, size=16, bold=False, anchor="lt", numeric=False):
+    def text(x, y, label, size=24, bold=False, anchor="lt", numeric=False, fill=NAVY):
         draw.text(
             (round(x), round(y * scale)),
             label,
             font=font(size * scale, bold),
-            fill=NAVY,
+            fill=fill,
             anchor=anchor,
             features=["tnum"] if numeric else None,
         )
 
-    text(inset, 20, "Ephys Atlas")
-    text(inset, 48, frame.label if mode == "features" else "LF RMS", 32, True)
-    # Pin the baseline, rather than the changing string's ink top: rounded
-    # digits have overshoots that otherwise shift even the static AP/mm glyphs.
-    # A fixed reference preserves the established position for ordinary digits.
-    ap = f"AP {frame.ap_um / 1000:+.2f} mm".replace("-", "−")
-    reference_top = font(16 * scale).getbbox(
-        "AP +0.00 mm", anchor="ls", features=["tnum"]
-    )[1]
-    baseline = 29 - reference_top / scale
-    text(image.width - 125 * scale, baseline, ap, anchor="rs", numeric=True)
-    mark = logo(round(60 * scale))
-    image.paste(mark, (round(image.width - 100 * scale), round(20 * scale)), mark)
+    mark = logo(round(100 * scale))
+    image.paste(mark, (round(inset), round(12 * scale)), mark)
+    text(inset + 124 * scale, 38, "EPHYS ATLAS", 34, True)
 
-    if mode == "features":
-        y = round(122 * scale)
-        radius = max(1, round(3 * scale))
-        draw.ellipse(
-            (round(inset) - radius, y - radius, round(inset) + radius, y + radius),
-            fill=CYAN,
-        )
-        text(inset + 12 * scale, 114, "Points: recorded channels")
-        x = inset + 250 * scale
-        draw.rectangle(
-            (round(x), y - radius, round(x + 6 * scale), y + radius),
-            outline=CYAN,
-            width=max(1, round(scale)),
-        )
-        text(x + 16 * scale, 114, "Plane: pooled bilateral regional means")
+    plots = layout["plots"] if layout else {}
+    scene = plots.get("scene", {"x": inset, "width": image.width - 232 * scale})
+    center = scene["x"] + scene["width"] / 2
+    label = frame.label if mode == "features" else "LF RMS"
+    if mode == "sweep":
+        title_center = image.width / 2
     else:
-        plots = layout["plots"] if layout else {}
-        left = plots.get("scene", {}).get("x", inset)
-        right = plots.get("prediction", {}).get("x", image.width / 2 + 12 * scale)
-        text(left, 104, "Recorded channels", 20, True)
-        text(right, 104, "Predicted LF RMS", 20, True)
-        text(left, 140, "Plane: pooled bilateral regional means")
-        text(right, 140, "Learned spatial prediction")
+        title_center = center
+    text(title_center, 104 if mode == "features" else 76, label, 36, True, anchor="mt")
+
+    if mode == "sweep":
+        prediction = plots.get(
+            "prediction", {"x": image.width / 2 + 12 * scale, "width": scene["width"]}
+        )
+        prediction_center = prediction["x"] + prediction["width"] / 2
+        text(center, 116, "Recorded", 26, True, anchor="mt")
+        text(prediction_center, 116, "Predicted", 26, True, anchor="mt")
+        ap = f"AP {frame.ap_um / 1000:+.2f} mm".replace("-", "−")
         if layout is not None:
             footer = round(image.height - FOOTER_HEIGHT_720 * scale)
             draw.rectangle((0, footer, image.width - 1, image.height - 1), fill=WHITE)
+            # Fixed baseline and tabular figures prevent digit-dependent jitter.
             text(
-                inset,
-                image.height / scale - 38,
-                "Point opacity indicates slice proximity, not uncertainty",
+                prediction_center,
+                (prediction["y"] + prediction["height"]) / scale + 52,
+                ap,
+                26,
+                anchor="ms",
+                numeric=True,
             )
     if layout is not None:
         compose_colorbar_text(image, frame, layout, mode)
@@ -102,7 +90,7 @@ def compose_colorbar_text(image, frame, layout, mode=None):
     x, y, width, height = (rect[k] for k in ("x", "y", "width", "height"))
     values, labels, title = scale_labels(frame)
     draw = ImageDraw.Draw(image)
-    regular = font(16 * scale)
+    regular = font(22 * scale)
     # Remove native fixed-size text from the reserved gutter, in four
     # partitions around the untouched LUT ramp. Never repaint plot pixels.
     plot_right = max(r["x"] + r["width"] for r in layout["plots"].values())
@@ -122,23 +110,11 @@ def compose_colorbar_text(image, frame, layout, mode=None):
             draw.rectangle(
                 (round(x0), round(y0), round(x1) - 1, round(y1) - 1), fill=WHITE
             )
-    # Keep the feature and its exact unit horizontal in the compact gutter.
-    feature, unit = title.rsplit(" (", 1)
-    title_x = round(x - 8 * scale)
-    if mode == "sweep":
-        draw.text(
-            (title_x, round(y - 80 * scale)),
-            "Shared scale",
-            font=regular,
-            fill=NAVY,
-            anchor="lt",
-        )
+    # Only the unit is needed here; the feature already heads the brain.
+    unit = title.rsplit(" (", 1)[1].removesuffix(")")
     draw.text(
-        (title_x, round(y - 56 * scale)), feature, font=regular, fill=NAVY, anchor="lt"
-    )
-    draw.text(
-        (title_x, round(y - 32 * scale)),
-        "(" + unit,
+        (round(x - 8 * scale), round(y - 36 * scale)),
+        unit,
         font=regular,
         fill=NAVY,
         anchor="lt",

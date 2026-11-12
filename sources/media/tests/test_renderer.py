@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sources.media.renderer import (
+from media.renderer import (
     MediaRenderer,
     UV,
     scale_labels,
@@ -133,7 +133,7 @@ def test_panel_rectangles_use_normalized_figure_coordinates():
     renderer._panel("figure", 0, 0.5)
     renderer._panel("figure", 0.5, 0.5)
     np.testing.assert_allclose(
-        rectangles, [(0, 160 / 720, 0.5, 504 / 720), (0.5, 160 / 720, 0.5, 504 / 720)]
+        rectangles, [(0, 148 / 720, 0.5, 540 / 720), (0.5, 148 / 720, 0.5, 540 / 720)]
     )
 
 
@@ -241,8 +241,8 @@ def test_upload_owns_immutable_storage_and_rejects_unknown_profile():
 
 
 def test_worst_feature_scale_lane_is_sized_once(data):
-    from sources.media.renderer import fixed_scale_layout
-    from sources.media.controller import DemoController, DemoState
+    from media.renderer import fixed_scale_layout
+    from media.controller import DemoController, DemoState
 
     width, reserve = fixed_scale_layout(data.ranges)
     for feature in FEATURES_FOR_TEST:
@@ -298,6 +298,9 @@ def test_design_rails_and_native_legend_stay_separate_at_both_sizes():
         assert sweep["plots"]["scene"]["width"] == sweep["plots"]["prediction"]["width"]
         for design in (feature, sweep):
             for rect in design["plots"].values():
-                assert rect["x"] >= 40 * scale
-                assert rect["x"] + rect["width"] <= design["legend"]["x"] - 32 * scale
-                assert rect["y"] + rect["height"] == height - 56 * scale
+                assert rect["x"] >= 28 * scale
+                assert rect["x"] + rect["width"] <= design["legend"]["x"] - 24 * scale
+                assert (
+                    rect["y"] + rect["height"]
+                    == height - (132 if design is sweep else 32) * scale
+                )

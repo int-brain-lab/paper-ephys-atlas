@@ -26,16 +26,20 @@ def design_geometry(width, height, mode):
     scale = height / 720
     inset = OUTER_INSET_720 * scale
     legend = {
-        "x": width - 160 * scale,
-        "y": 256 * scale,
+        "x": width - 148 * scale,
+        "y": 196 * scale,
         "width": 16 * scale,
-        "height": 320 * scale,
+        "height": 400 * scale,
     }
-    right = legend["x"] - 32 * scale
+    right = legend["x"] - 24 * scale
     available = right - inset
-    gap = 32 * scale
+    gap = 24 * scale
     plot_width = (available - gap) / 2 if mode == "sweep" else available
-    plot_height = height - (HEADER_HEIGHT_720 + FOOTER_HEIGHT_720) * scale
+    plot_height = (
+        height
+        - (HEADER_HEIGHT_720 + FOOTER_HEIGHT_720 + (100 if mode == "sweep" else 0))
+        * scale
+    )
     if min(plot_width, plot_height) <= 0:
         raise ValueError("capture too narrow for scientific presentation")
 
@@ -295,7 +299,7 @@ class MediaRenderer:
         self._check(self.dvz.dvz_panel_add_visual(panel, visual, None), "add visual")
         return visual
 
-    def _panel(self, figure, x, width):
+    def _panel(self, figure, x, width, *, height=None):
         dvz = self.dvz
         desc = dvz.dvz_panel_desc()
         header = round(self.height * TITLE_HEIGHT_720 / 720)
@@ -303,7 +307,11 @@ class MediaRenderer:
             x,
             header / self.height,
             width,
-            (self.height - header - FOOTER_HEIGHT_720 * self.presentation_scale)
+            (
+                height
+                if height is not None
+                else self.height - header - FOOTER_HEIGHT_720 * self.presentation_scale
+            )
             / self.height,
         )
         panel = self._required(dvz.dvz_panel(figure, ctypes.byref(desc)), "panel")
@@ -339,7 +347,7 @@ class MediaRenderer:
         desc = dvz.dvz_panel_view2d_desc()
         desc.mode = dvz.DVZ_PANEL_VIEW2D_CONTAIN
         desc.aspect = dvz.DVZ_PANEL_VIEW2D_ASPECT_EQUAL
-        desc.padding = 0.08
+        desc.padding = 0.04
         desc.domain_x[:] = (positions[:, 0].min(), positions[:, 0].max())
         desc.domain_y[:] = (positions[:, 1].min(), positions[:, 1].max())
         desc.has_domain_x = desc.has_domain_y = True
@@ -411,7 +419,10 @@ class MediaRenderer:
         def panel(name):
             rect = self._design["plots"][name]
             return self._panel(
-                figure, rect["x"] / self.width, rect["width"] / self.width
+                figure,
+                rect["x"] / self.width,
+                rect["width"] / self.width,
+                height=rect["height"],
             )
 
         self.left = panel("scene")
@@ -434,21 +445,17 @@ class MediaRenderer:
             # Legacy prepared bundles can still use the regional mesh pack.
             self.brain_positions = self.mesh.positions
             normals, indices = self.mesh.normals, self.mesh.indices
-        self._camera_fit = (
-            None
-            if sweep
-            else fit_camera(
-                np.concatenate(
-                    (
-                        self.brain_positions,
-                        self.mesh.normalize_points(self.controller.data.positions_um),
-                    )
-                ),
-                self._design["plots"]["scene"],
-                self.controller.state.camera_eye,
-                orbit=True,
-                clearance=40 * self.presentation_scale,
-            )
+        self._camera_fit = fit_camera(
+            np.concatenate(
+                (
+                    self.brain_positions,
+                    self.mesh.normalize_points(self.controller.data.positions_um),
+                )
+            ),
+            self._design["plots"]["scene"],
+            self.controller.state.camera_eye,
+            orbit=not sweep,
+            clearance=12 * self.presentation_scale,
         )
         self._set_camera()
         self._data(self.brain, "position", self.brain_positions)
@@ -792,11 +799,11 @@ class MediaRenderer:
             "colorbar_label_characters": self._label_width,
             "presentation_scale": self.presentation_scale,
             "legend": dict(self._design["legend"]),
-            "presentation_version": "ibl-20261111",
+            "presentation_version": "ibl-20261112-compact-colormaps",
             "camera_framing": self._camera_fit,
             "colorbar_text": "capture-composed-bundled-inter",
-            "tick_font_px": 16 * self.presentation_scale,
-            "colorbar_title_font_px": 16 * self.presentation_scale,
+            "tick_font_px": 22 * self.presentation_scale,
+            "colorbar_title_font_px": 22 * self.presentation_scale,
         }
 
     def component_capabilities(self):

@@ -7,9 +7,9 @@ from pathlib import Path
 WHITE = (255, 255, 255, 255)
 NAVY = (0, 77, 137, 255)
 CYAN = (0, 159, 215, 255)
-HEADER_HEIGHT_720 = 160
-FOOTER_HEIGHT_720 = 56
-OUTER_INSET_720 = 40
+HEADER_HEIGHT_720 = 148
+FOOTER_HEIGHT_720 = 32
+OUTER_INSET_720 = 28
 ASSET_ROOT = Path(__file__).with_name("assets")
 
 
