@@ -80,6 +80,14 @@ SPIKE_FEATURES = tuple(FEATURE_GROUPS["waveform"])
 # Figure height (inches); the width is the double column of the journal.
 FIG_HEIGHT_IN = 11.0
 
+# Panel a titles: what each map is and where it comes from (one line per row of the title).
+PANEL_A_TITLES = (
+    "Sparse electrophysiological\nmeasurements\n(International Brain Laboratory)",
+    "Cellular densities\n(Allen Brain Cell Atlas)",
+    "Molecular densities\n(Allen Gene\nExpression Atlas)",
+    "Dense\nelectrophysiological atlas",
+)
+
 # User-requested feature-group colors (panel d):
 GROUP_COLORS = {
     "LF": "#1b5e20",     # green
@@ -414,7 +422,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="Sparse ephys dataset",
+        title=PANEL_A_TITLES[0],
         cmap=cmap,
         vmin=rvmin,
         vmax=rvmax,
@@ -432,7 +440,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="Cellular densities",
+        title=PANEL_A_TITLES[1],
         cmap="coolwarm",
         vmin=vmin,
         vmax=vmax,
@@ -450,7 +458,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="Molecular densities",
+        title=PANEL_A_TITLES[2],
         cmap="coolwarm",
         vmin=vmin,
         vmax=vmax,
@@ -467,7 +475,7 @@ def plot_ephys_atlas_interpolation_summary(
         z_grid=z_grid,
         coord_um_actual=coord_um_actual,
         voxel_size_um=voxel_size_um,
-        title="Dense ephys map",
+        title=PANEL_A_TITLES[3],
         cmap=cmap,
         vmin=rvmin,
         vmax=rvmax,
