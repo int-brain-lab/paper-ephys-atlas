@@ -801,7 +801,7 @@ class MediaRenderer:
             "legend": dict(self._design["legend"]),
             "presentation_version": "ibl-20261112-ubuntu-typography",
             "camera_framing": self._camera_fit,
-            "colorbar_text": "capture-composed-bundled-inter",
+            "colorbar_text": "capture-composed-bundled-ubuntu-sans",
             "tick_font_px": 22 * self.presentation_scale,
             "colorbar_title_font_px": 22 * self.presentation_scale,
         }
