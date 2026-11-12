@@ -34,6 +34,7 @@ FIGURES = [
     "misaligned_probe_correction.pdf",
     "unit_alignment.pdf",
     "alignment_qc.pdf",
+    "raw_snippets.pdf",
     "dtw_cost_matrix.pdf",
 ]
 # Figures written elsewhere than FIGURES_DIR/<name>.
