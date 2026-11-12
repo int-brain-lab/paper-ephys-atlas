@@ -1,5 +1,38 @@
 # Ephys Atlas paper videos
 
+## Outer-shell video selection — November 12, 2026
+
+The latest website pair is `build/media/inside-shell-20261112/site/`, with
+full-resolution posters and `index.html` for 640/960/1280px review. Features
+is 12s; the continuous middle-start sweep is 19.933s. Both remain native
+2560×1440 / 30 fps. The one-way 10s sweep master is retained under `videos/`.
+
+At the user's request, displayed channel centers are selected geometrically
+inside/on the original outer Allen root shell, after the unchanged source QC
+selection. Two independent ML/AP ray tests agree for all 399,164 source rows:
+392,004 displayed, 7,160 excluded, matching the independent audit exactly.
+All 1,515 interior contacts in zero-labelled 50µm annotation voxels are retained.
+The shell, coordinates, source rows, region means, prediction and published
+color ranges are unchanged. Camera fitting uses the shell and retained points.
+
+The mask, source-aligned excluded `(pid, channel)` identities and selection
+receipt are hash-checked recording artifacts and accompany the website files
+in `channel-selection/`. Recording defaults to `--channel-selection inside-shell`;
+use an existing science environment to prepare `--selection-record` before
+launching the minimal native runtime. `--channel-selection all` explicitly
+reproduces the original unselected display population. Interactive controllers
+retain their original `all` default.
+
+All 173 CPU tests pass on fractal. Native boundary diagnostics pass. Independent
+all-frame checks verify original retained-channel colors, slices, planes,
+feature/AP timing, scales and native colorbar pixels across all 660 master
+frames. Both masters and the derived loop fully decode. The loop seam is a
+normal 50µm AP step; local download hashes and constant 30fps timestamps verify.
+Encoded feature cuts and loop-seam stills were inspected at 640px. This is
+technical/still-image validation, not a claim of subjective motion acceptance.
+Earlier exports, audit evidence and raw scientific inputs remain preserved.
+
+
 ## Point/shell alignment audit completed — November 12, 2026
 
 An actual GPT-6.1 Sol high Codex process on fractal and an independent SSH audit
