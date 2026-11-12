@@ -32,4 +32,4 @@ Issues = "https://github.com/int-brain-lab/paper-ephys-atlas/issues"
 where = ["sources"]
 
 [tool.setuptools.package-data]
-media = ["presets.json", "assets/fonts/*", "assets/brand/*", "assets/*.txt"]
+media = ["presets.json", "assets/fonts/*", "assets/brand/*", "assets/colormaps/*", "assets/*.txt"]

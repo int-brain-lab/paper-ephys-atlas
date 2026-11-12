@@ -522,16 +522,19 @@ class MediaRenderer:
 
     def _make_scale(self, frame):
         dvz = self.dvz
-        palette = np.asarray(self.controller.data.palette, dtype=np.uint8)
-        colors = (dvz.DvzColor * len(palette))(
-            *(dvz.DvzColor(*(int(c) for c in row[:3]), 255) for row in palette)
-        )
-        cmap = self._required(
-            dvz.dvz_colormap_custom(
-                self.scene, b"ephys_exact_lut", colors, len(palette)
-            ),
-            "colormap",
-        )
+        self._colormaps = {}
+        for feature in FEATURES:
+            palette = self.controller.palette_for_feature(feature)
+            colors = (dvz.DvzColor * len(palette))(
+                *(dvz.DvzColor(*(int(c) for c in row[:3]), 255) for row in palette)
+            )
+            self._colormaps[feature] = self._required(
+                dvz.dvz_colormap_custom(
+                    self.scene, f"ephys_{feature}".encode(), colors, len(palette)
+                ),
+                "colormap",
+            )
+        cmap = self._colormaps[frame.feature]
         desc = dvz.dvz_scale_desc()
         desc.kind = dvz.DVZ_SCALE_CONTINUOUS
         self.scale = self._required(
@@ -608,6 +611,10 @@ class MediaRenderer:
         if self.right and changed:
             self.slice_layer.update_pixels(frame.slice_rgba)
         if previous is None or previous.feature != frame.feature:
+            self._check(
+                dvz.dvz_scale_set_colormap(self.scale, self._colormaps[frame.feature]),
+                "feature scale colormap",
+            )
             self._check(
                 dvz.dvz_scale_set_domain(self.scale, *frame.color_range), "scale domain"
             )

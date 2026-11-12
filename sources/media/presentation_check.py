@@ -39,7 +39,9 @@ def run_check(bundle, output, width=2560, height=1440):
 
     for mode, count in (("features", 360), ("sweep", 300)):
         indices = boundary_indices(mode, count)
-        controller = DemoController(data, resolve_state(mode, preset="balanced")[1])
+        controller = DemoController(
+            data, resolve_state(mode, preset="balanced")[1], palette_mode="feature"
+        )
         timeline = VideoTimeline(
             controller.state, controller.ap_bounds_um, frame_count=count
         )
@@ -47,7 +49,7 @@ def run_check(bundle, output, width=2560, height=1440):
             controller, width, height, render_profile="shared-wboit"
         )
         records = []
-        first_ramp = None
+        ramps = {}
         try:
             controller.set_state(**asdict(timeline.state_at_frame(0)))
             _open(renderer)
@@ -70,10 +72,15 @@ def run_check(bundle, output, width=2560, height=1440):
                     raise RuntimeError(
                         "native LUT ramp is missing or has lost its colors"
                     )
-                if first_ramp is None:
-                    first_ramp = ramp
-                elif pixel_difference(first_ramp, ramp)["changed_pixels"]:
-                    raise RuntimeError("colorbar ramp moved or changed colors")
+                feature = controller.state.feature
+                if (
+                    feature in ramps
+                    and pixel_difference(ramps[feature], ramp)["changed_pixels"]
+                ):
+                    raise RuntimeError(
+                        "colorbar ramp moved or changed colors within feature"
+                    )
+                ramps[feature] = ramp
                 records.append({"index": index, "layout": renderer.layout_receipt()})
             plots = validate_layouts([r["layout"] for r in records])
             frozen = []
@@ -108,7 +115,7 @@ def run_check(bundle, output, width=2560, height=1440):
                 "records": records,
                 "plots": plots,
                 "settling": "pixel-exact",
-                "colorbar_ramp": "pixel-exact across all boundaries",
+                "colorbar_ramp": "pixel-exact within each feature",
                 "fixed_camera_envelope": "pixel-exact across all features"
                 if frozen
                 else "not applicable",

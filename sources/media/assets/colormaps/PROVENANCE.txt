@@ -1,0 +1,10 @@
+Plasma and Inferno sequential colormaps by Nathaniel J. Smith and Stefan van der Walt.
+Original colormap data released CC0 (public domain).
+Tables sampled from Matplotlib 3.10.3, matplotlib._cm_listed, with 256 evenly spaced
+positions and RGB round-half-up to uint8. No runtime Matplotlib dependency.
+LF RMS retains the exact hash-pinned Viridis LUT in the scientific bundle.
+These palettes change presentation only; source scalars and normalization stay fixed.
+
+Original data and public-domain dedication:
+https://github.com/BIDS/colormap/blob/master/colormaps.py
+CC0 legal code: https://creativecommons.org/publicdomain/zero/1.0/legalcode

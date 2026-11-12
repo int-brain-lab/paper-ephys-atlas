@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-from .controller import DemoController
+from .controller import FEATURES, DemoController
 from .data import load_bundle, sha256
 from .presets import load_presets, resolve_state
 from .timeline import VideoTimeline
@@ -105,6 +105,11 @@ def make_plan(controller, timeline, bundle, width, height):
         "acceptance_indices": list(timeline.acceptance_indices()),
         "bundle_manifest_sha256": sha256(bundle),
         "scientific_provenance": controller.data.provenance,
+        "palette_mode": controller.palette_mode,
+        "palette_sha256": {
+            feature: array_hash(controller.palette_for_feature(feature))
+            for feature in FEATURES
+        },
         "code": code_receipt(Path(__file__).parent),
         "python": sys.version,
         "numpy": np.__version__,
@@ -134,6 +139,7 @@ def capture_preview(renderer, timeline, plan, output):
     dependency_receipts = None
     library = os.environ.get("DATOVIZ_LIBRARY")
     library_hash = sha256(library) if library else None
+    ramp_hashes = {}
     iterator = renderer.capture_frames(timeline)
     try:
         for index, rgba in iterator:
@@ -170,8 +176,10 @@ def capture_preview(renderer, timeline, plan, output):
             ramp_hash = None
             if layout is not None and "presentation_scale" in layout:
                 ramp_hash = array_hash(colorbar_ramp(rgba, layout))
-                if records and ramp_hash != records[0]["native_ramp_sha256"]:
+                feature = actual["feature"]
+                if feature in ramp_hashes and ramp_hash != ramp_hashes[feature]:
                     raise RuntimeError(f"native colorbar ramp changed at frame {index}")
+                ramp_hashes[feature] = ramp_hash
                 if (
                     timeline.initial.mode == "sweep"
                     and records
@@ -247,13 +255,18 @@ def main(argv=None):
     parser.add_argument(
         "--render-profile", choices=RENDER_PROFILES, default="legacy-preview"
     )
+    parser.add_argument(
+        "--palette-mode", choices=("shared", "feature"), default="feature"
+    )
     parser.add_argument("--reverse-order", action="store_true")
     parser.add_argument("--capture-preview", action="store_true")
     args = parser.parse_args(argv)
     try:
         bundle = args.bundle / "manifest.json" if args.bundle.is_dir() else args.bundle
         controller = DemoController(
-            load_bundle(bundle), resolve_state(args.mode, preset=args.preset)[1]
+            load_bundle(bundle),
+            resolve_state(args.mode, preset=args.preset)[1],
+            palette_mode=args.palette_mode,
         )
         timeline = VideoTimeline(
             controller.state,

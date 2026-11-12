@@ -89,3 +89,16 @@ def test_short_packet_recomputes_last_frame_and_new_cuts(
     plan["frames"][-1]["channel_rgba_sha256"] = "corrupted endpoint"
     with pytest.raises(ValueError, match="scientific"):
         validate_plan(plan, data, bundle, mode)
+
+
+def test_review_recomputes_feature_palettes_and_rejects_modified_lut(data, tmp_path):
+    data.provenance = {}
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text("{}")
+    controller = DemoController(data, palette_mode="feature")
+    timeline = VideoTimeline(controller.state, controller.ap_bounds_um, frame_count=6)
+    plan = make_plan(controller, timeline, bundle, 1280, 720)
+    assert len(validate_plan(plan, data, bundle, "features")) == 6
+    plan["palette_sha256"]["rms_ap"] = "changed"
+    with pytest.raises(ValueError, match="palettes"):
+        validate_plan(plan, data, bundle, "features")

@@ -57,7 +57,16 @@ def validate_plan(plan, data, bundle, mode):
     boundary_indices(mode, plan["frame_count"])
     if plan["bundle_manifest_sha256"] != sha256(bundle):
         raise ValueError("review bundle differs from recording plan")
-    controller = DemoController(data, DemoState(**plan["initial_state"]))
+    controller = DemoController(
+        data,
+        DemoState(**plan["initial_state"]),
+        palette_mode=plan.get("palette_mode", "shared"),
+    )
+    if "palette_sha256" in plan and plan["palette_sha256"] != {
+        feature: array_hash(controller.palette_for_feature(feature))
+        for feature in plan["palette_sha256"]
+    }:
+        raise ValueError("recorded palettes differ from current LUTs")
     timeline = VideoTimeline(
         controller.state, controller.ap_bounds_um, plan["fps"], plan["frame_count"]
     )
@@ -123,17 +132,18 @@ def make_packet(bundle, features, sweep, output):
         if layouts[0] and "presentation_scale" in layouts[0]:
             from PIL import Image
 
-            ramp_hashes = set()
-            for path, record in zip(paths, manifest["frames"]):
+            ramp_hashes = {}
+            for path, record, frame in zip(paths, manifest["frames"], frames):
                 with Image.open(path) as image:
                     ramp_hash = array_hash(
                         colorbar_ramp(np.asarray(image), record["layout"])
                     )
                 if ramp_hash != record["native_ramp_sha256"]:
                     raise ValueError("composed ramp differs from actual native ramp")
-                ramp_hashes.add(ramp_hash)
-            if len(ramp_hashes) != 1:
-                raise ValueError("colorbar ramp moved or changed across frames")
+                feature = frame["feature"]
+                if feature in ramp_hashes and ramp_hashes[feature] != ramp_hash:
+                    raise ValueError("colorbar ramp moved or changed within feature")
+                ramp_hashes[feature] = ramp_hash
         video = directory.with_suffix(".mp4")
         receipt_path = video.with_suffix(".mp4.json")
         receipt = json.loads(receipt_path.read_text())

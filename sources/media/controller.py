@@ -123,7 +123,17 @@ def scalar_rgba(values, palette, color_range) -> np.ndarray:
 class DemoController:
     """Own one AP position and keep both panels on the same voxel center."""
 
-    def __init__(self, data: PreparedData, state: DemoState | None = None):
+    def __init__(
+        self,
+        data: PreparedData,
+        state: DemoState | None = None,
+        *,
+        palette_mode="shared",
+    ):
+        if palette_mode not in ("shared", "feature"):
+            raise ValueError("unknown palette mode")
+        self.palette_mode = palette_mode
+        self._palettes = {}
         self.data = data
         self.state = state or DemoState()
         self._elapsed = 0.0
@@ -132,6 +142,27 @@ class DemoController:
         self._frame_key = None
         self._frame = None
         self.set_state(ap_um=self.state.ap_um)
+
+    def palette_for_feature(self, feature):
+        """Resolve one immutable LUT for points, plane and native legend together."""
+        if feature not in FEATURES:
+            raise ValueError("unknown feature")
+        if self.palette_mode == "shared" or feature == "rms_lf":
+            return self.data.palette
+        if feature not in self._palettes:
+            import json
+            from .presentation import ASSET_ROOT
+
+            name = {"rms_ap": "plasma", "spike_amplitude": "inferno"}[feature]
+            payload = json.loads(
+                (ASSET_ROOT / "colormaps" / f"{name}.json").read_text()
+            )
+            palette = np.array(payload["rgb"], dtype=np.uint8)
+            if palette.shape != (256, 3):
+                raise ValueError("feature LUT must be 256x3")
+            palette.setflags(write=False)
+            self._palettes[feature] = palette
+        return self._palettes[feature]
 
     @property
     def _grid(self):
@@ -208,7 +239,9 @@ class DemoController:
         )
         values = np.full(ids.shape, np.nan, dtype=np.float32)
         values[matched] = self.data.regional_values[feature][order[safe[matched]]]
-        return scalar_rgba(values, self.data.palette, self.data.ranges[feature])
+        return scalar_rgba(
+            values, self.palette_for_feature(feature), self.data.ranges[feature]
+        )
 
     def _corners(self, index):
         shape, affine, axis = self._grid
@@ -240,7 +273,9 @@ class DemoController:
         feature = state.feature
         if feature not in self._channel_cache:
             self._channel_cache[feature] = scalar_rgba(
-                self.data.values[feature], self.data.palette, self.data.ranges[feature]
+                self.data.values[feature],
+                self.palette_for_feature(feature),
+                self.data.ranges[feature],
             )
         colors = self._channel_cache[feature]
         if state.mode == "features":
@@ -253,7 +288,7 @@ class DemoController:
             # W39 zero is the declared outside sentinel, not a measurement.
             pixels = scalar_rgba(
                 np.where(values == 0, np.nan, values),
-                self.data.palette,
+                self.palette_for_feature(feature),
                 self.data.ranges[feature],
             )
         self._frame = FrameData(

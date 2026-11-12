@@ -101,3 +101,37 @@ def test_orbit_keeps_owned_scientific_buffers(data):
 def test_invalid_states_fail_before_rendering(changes):
     with pytest.raises(ValueError):
         DemoState(**changes)
+
+
+@pytest.mark.parametrize("feature", ["rms_lf", "rms_ap", "spike_amplitude"])
+def test_feature_palettes_change_only_rgb_and_preserve_scientific_domain(data, feature):
+    state = DemoState(feature=feature, ap_um=100)
+    shared = DemoController(data, state).frame()
+    controller = DemoController(data, state, palette_mode="feature")
+    colored = controller.frame()
+    assert colored.color_range == shared.color_range
+    assert colored.ap_um == shared.ap_um
+    np.testing.assert_array_equal(colored.plane_corners_um, shared.plane_corners_um)
+    np.testing.assert_array_equal(
+        colored.channel_colors[:, 3], shared.channel_colors[:, 3]
+    )
+    np.testing.assert_array_equal(colored.slice_rgba[..., 3], shared.slice_rgba[..., 3])
+    palette = controller.palette_for_feature(feature)
+    np.testing.assert_array_equal(
+        colored.channel_colors,
+        scalar_rgba(data.values[feature], palette, data.ranges[feature]),
+    )
+    if feature == "rms_lf":
+        np.testing.assert_array_equal(colored.slice_rgba, shared.slice_rgba)
+    else:
+        assert not np.array_equal(
+            colored.channel_colors[..., :3], shared.channel_colors[..., :3]
+        )
+        # A whole-region mean and a channel with the same value share exact RGB.
+        finite = colored.slice_rgba[..., 3] > 0
+        expected = scalar_rgba(
+            data.regional_values[feature], palette, data.ranges[feature]
+        )[0]
+        np.testing.assert_array_equal(
+            colored.slice_rgba[finite], np.tile(expected, (finite.sum(), 1))
+        )
