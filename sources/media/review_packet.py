@@ -10,7 +10,7 @@ import shutil
 import numpy as np
 
 from .controller import DemoController, DemoState
-from .data import load_bundle, sha256
+from .data import checked_path, load_bundle, sha256
 from .export import _capture, _probe
 from .recording import apply_frame, array_hash
 from .renderer import colorbar_ramp, validate_layouts
@@ -61,7 +61,15 @@ def validate_plan(plan, data, bundle, mode):
         data,
         DemoState(**plan["initial_state"]),
         palette_mode=plan.get("palette_mode", "shared"),
+        channel_selection=plan.get("channel_selection", {}).get("mode", "all"),
     )
+    if (
+        "channel_selection" in plan
+        and plan["channel_selection"] != controller.selection_receipt()
+    ):
+        raise ValueError(
+            "recorded channel display selection differs from recomputed shell containment"
+        )
     if "palette_sha256" in plan and plan["palette_sha256"] != {
         feature: array_hash(controller.palette_for_feature(feature))
         for feature in plan["palette_sha256"]
@@ -120,6 +128,8 @@ def make_packet(bundle, features, sweep, output):
         manifest, capture_hash, paths = _capture(directory)
         plan = json.loads((directory / "plan.json").read_text())
         frames = validate_plan(plan, data, bundle, mode)
+        for descriptor in plan.get("channel_selection_artifacts", {}).values():
+            checked_path(directory, descriptor)
         layouts = [f.get("layout") for f in manifest["frames"]]
         if any(layout is not None for layout in layouts):
             if any(layout is None for layout in layouts):

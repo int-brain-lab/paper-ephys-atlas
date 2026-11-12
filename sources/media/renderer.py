@@ -449,7 +449,7 @@ class MediaRenderer:
             np.concatenate(
                 (
                     self.brain_positions,
-                    self.mesh.normalize_points(self.controller.data.positions_um),
+                    self.mesh.normalize_points(self.controller.display_positions_um),
                 )
             ),
             self._design["plots"]["scene"],
@@ -476,7 +476,7 @@ class MediaRenderer:
                 self.scene,
                 self.left,
                 PointCollection.from_arrays(
-                    self.controller.data.positions_um,
+                    self.controller.display_positions_um,
                     frame.channel_colors,
                     sizes_px=self.controller.state.point_size_px
                     * self.presentation_scale,

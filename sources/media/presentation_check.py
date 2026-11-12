@@ -40,7 +40,10 @@ def run_check(bundle, output, width=2560, height=1440):
     for mode, count in (("features", 360), ("sweep", 300)):
         indices = boundary_indices(mode, count)
         controller = DemoController(
-            data, resolve_state(mode, preset="balanced")[1], palette_mode="feature"
+            data,
+            resolve_state(mode, preset="balanced")[1],
+            palette_mode="feature",
+            channel_selection="inside-shell",
         )
         timeline = VideoTimeline(
             controller.state, controller.ap_bounds_um, frame_count=count

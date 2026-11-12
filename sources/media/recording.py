@@ -105,6 +105,7 @@ def make_plan(controller, timeline, bundle, width, height):
         "acceptance_indices": list(timeline.acceptance_indices()),
         "bundle_manifest_sha256": sha256(bundle),
         "scientific_provenance": controller.data.provenance,
+        "channel_selection": controller.selection_receipt(),
         "palette_mode": controller.palette_mode,
         "palette_sha256": {
             feature: array_hash(controller.palette_for_feature(feature))
@@ -231,6 +232,7 @@ def capture_preview(renderer, timeline, plan, output):
         "frame_count": plan["frame_count"],
         "frames": records,
         "plan_sha256": sha256(directory / "plan.json"),
+        "channel_selection": plan.get("channel_selection"),
         "pending": plan["pending"],
         "capture_barrier": "owner-thread updates, render_once READY, synchronous RGBA readback",
         "captions": "provisional panel identifiers and snapped AP; scientific signoff pending",
@@ -258,6 +260,12 @@ def main(argv=None):
     parser.add_argument(
         "--palette-mode", choices=("shared", "feature"), default="feature"
     )
+    parser.add_argument(
+        "--channel-selection", choices=("all", "inside-shell"), default="inside-shell"
+    )
+    identity = parser.add_mutually_exclusive_group()
+    identity.add_argument("--channel-source", type=Path)
+    identity.add_argument("--selection-record", type=Path)
     parser.add_argument("--reverse-order", action="store_true")
     parser.add_argument("--capture-preview", action="store_true")
     args = parser.parse_args(argv)
@@ -267,6 +275,7 @@ def main(argv=None):
             load_bundle(bundle),
             resolve_state(args.mode, preset=args.preset)[1],
             palette_mode=args.palette_mode,
+            channel_selection=args.channel_selection,
         )
         timeline = VideoTimeline(
             controller.state,
@@ -276,8 +285,28 @@ def main(argv=None):
             if args.frame_count is not None
             else (360 if args.mode == "features" else 300),
         )
+        if (
+            args.channel_selection == "inside-shell"
+            and args.channel_source is None
+            and args.selection_record is None
+        ):
+            raise ValueError(
+                "inside-shell recording requires --channel-source or --selection-record for excluded identities"
+            )
         plan = make_plan(controller, timeline, bundle, args.width, args.height)
         args.output.mkdir(parents=True, exist_ok=False)
+        if args.channel_source is not None:
+            from .selection import write_selection
+
+            plan["channel_selection_artifacts"] = write_selection(
+                args.output, controller, args.channel_source
+            )
+        elif args.selection_record is not None:
+            from .selection import copy_selection
+
+            plan["channel_selection_artifacts"] = copy_selection(
+                args.output, controller, args.selection_record
+            )
         (args.output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
         if args.capture_preview:
             from .renderer import MediaRenderer

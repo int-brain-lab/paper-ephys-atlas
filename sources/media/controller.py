@@ -129,12 +129,33 @@ class DemoController:
         state: DemoState | None = None,
         *,
         palette_mode="shared",
+        channel_selection="all",
     ):
         if palette_mode not in ("shared", "feature"):
             raise ValueError("unknown palette mode")
         self.palette_mode = palette_mode
         self._palettes = {}
         self.data = data
+        from .selection import outer_shell_mask
+
+        if channel_selection not in ("all", "inside-shell"):
+            raise ValueError("unknown channel selection")
+        self.channel_selection = channel_selection
+        if channel_selection == "inside-shell":
+            if getattr(data, "brain_positions_um", None) is None:
+                raise ValueError(
+                    "inside-shell selection requires a prepared outer shell"
+                )
+            self.channel_mask = outer_shell_mask(
+                data.positions_um, data.brain_positions_um, data.brain_indices
+            )
+        else:
+            self.channel_mask = np.ones(len(data.positions_um), dtype=bool)
+        if not self.channel_mask.any():
+            raise ValueError("channel display selection is empty")
+        self.display_positions_um = np.ascontiguousarray(
+            data.positions_um[self.channel_mask]
+        )
         self.state = state or DemoState()
         self._elapsed = 0.0
         self._anchor = self.state
@@ -142,6 +163,11 @@ class DemoController:
         self._frame_key = None
         self._frame = None
         self.set_state(ap_um=self.state.ap_um)
+
+    def selection_receipt(self):
+        from .selection import selection_receipt
+
+        return selection_receipt(self.data, self.channel_mask, self.channel_selection)
 
     def palette_for_feature(self, feature):
         """Resolve one immutable LUT for points, plane and native legend together."""
@@ -273,7 +299,7 @@ class DemoController:
         feature = state.feature
         if feature not in self._channel_cache:
             self._channel_cache[feature] = scalar_rgba(
-                self.data.values[feature],
+                self.data.values[feature][self.channel_mask],
                 self.palette_for_feature(feature),
                 self.data.ranges[feature],
             )
@@ -282,7 +308,7 @@ class DemoController:
             pixels = self._regional_slice(index, feature)
         else:
             colors = colors.copy()
-            distance = (self.data.positions_um[:, 1] - ap_um) / state.fade_width_um
+            distance = (self.display_positions_um[:, 1] - ap_um) / state.fade_width_um
             colors[:, 3] = np.floor(colors[:, 3] * np.exp(-0.5 * distance**2) + 0.5)
             values = self.data.prediction[:, index, :].T
             # W39 zero is the declared outside sentinel, not a measurement.
