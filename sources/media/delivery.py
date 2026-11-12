@@ -49,6 +49,9 @@ def make_delivery(bundle, features, sweep, output):
     make_packet(bundle, features, sweep, output / "review")
     manifest, capture_hash, paths = _capture(sweep)
     plan = json.loads((sweep / "plan.json").read_text())
+    feature_plan = json.loads((features / "plan.json").read_text())
+    if feature_plan.get("channel_selection") != plan.get("channel_selection"):
+        raise ValueError("feature and sweep display selections differ")
     indices = sweep_loop_indices(manifest["frame_count"])
     source_frames = manifest["frames"]
     loop_capture = output / "sweep"
@@ -90,15 +93,23 @@ def make_delivery(bundle, features, sweep, output):
     shutil.copyfile(features.with_suffix(".mp4.json"), output / "features.mp4.json")
     shutil.copyfile(features / "frames/000000.png", output / "features-poster.png")
     shutil.copyfile(paths[indices[0]], output / "sweep-poster.png")
+    selection_files = []
+    if feature_plan.get("channel_selection_artifacts"):
+        selection_dir = output / "channel-selection"
+        selection_dir.mkdir()
+        for name in feature_plan["channel_selection_artifacts"]:
+            destination = selection_dir / name
+            shutil.copyfile(features / name, destination)
+            selection_files.append(destination)
     # This proves temporal continuity of recorded scientific states, including
     # the last-to-first seam, independently of the codec's GOP structure.
     cyclic = indices + indices[:1]
     assert all(abs(b - a) == 1 for a, b in zip(cyclic, cyclic[1:]))
     positions = [plan["frames"][i]["ap_um"] for i in cyclic]
-    feature_plan = json.loads((features / "plan.json").read_text())
     feature_step = 360 / feature_plan["frame_count"]
     result = {
         "schema_version": "ephys-atlas-web-delivery-v1",
+        "channel_selection": plan.get("channel_selection"),
         "sweep": {
             "source_frame_count": len(source_frames),
             "frame_count": len(indices),
@@ -120,7 +131,10 @@ def make_delivery(bundle, features, sweep, output):
             "seam_orbit_step_degrees": feature_step,
             "seam_feature_change": "Inferno spike amplitude to Viridis LF RMS",
         },
-        "files": {p.name: sha256(p) for p in output.iterdir() if p.is_file()},
+        "files": {
+            str(p.relative_to(output)): sha256(p)
+            for p in [*[p for p in output.iterdir() if p.is_file()], *selection_files]
+        },
         "visual_motion_acceptance": "technical continuity checked; subjective playback review separate",
     }
     (output / "delivery.json").write_text(json.dumps(result, indent=2) + "\n")
