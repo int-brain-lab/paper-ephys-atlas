@@ -82,7 +82,7 @@ def panel_sweep(ax):
     ax.set_ylim(-0.3, 0.5)
     ax.set_xlabel("Gaussian kernel width σ (µm); gray, the width chosen on validation")
     ax.set_ylabel(r"Held-out $R^2$")
-    ax.set_title("Smoothing (solid) and the model (dashed)", loc="left")
+    ax.set_title("Smoothing (solid) and the context-conditioned NN (dashed)", loc="left")
     ax.legend(frameon=False, loc="lower right", ncol=2, fontsize=5.5, handlelength=1.2, columnspacing=0.8)
 
 
@@ -100,7 +100,8 @@ def panel_best(ax):
     ax.set_yticks(y)
     ax.set_yticklabels([f"{SMOOTHERS[m]}, $R^2$ {t.loc[m, 'r2']:.3f}" for m in methods])
     ax.set_ylim(-0.6, len(methods) - 0.4)
-    ax.set_xlabel(rf"Model, both ($R^2$ {t.loc[MODEL, 'r2']:.3f}) minus method, all features")
+    ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both ($R^2$ {t.loc[MODEL, 'r2']:.3f}) minus method, "
+                  "all features")
     ax.set_title("Best spatial smoothers", loc="left")
 
 
@@ -128,7 +129,7 @@ def panel_replication(ax, channels, title):
     ax.set_yticks(y)
     ax.set_yticklabels([interpolation_scores.METHODS[m] for m in FOLD_METHODS])
     ax.set_ylim(-0.6, len(FOLD_METHODS) - 0.4)
-    ax.set_xlabel(r"Model, both minus method ($R^2$), all features")
+    ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both minus method ($R^2$), all features")
     ax.set_title(title, loc="left")
 
 

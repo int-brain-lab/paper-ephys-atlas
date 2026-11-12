@@ -61,6 +61,12 @@ METHODS = [
     "Interpolation: molecular + cellular",
 ]
 COMBINED_METHOD = METHODS[-1]
+# Column titles; the text calls the model the context-conditioned neural network.
+METHOD_TITLES = {
+    "Interpolation: cellular only": "Context-conditioned NN,\ncellular only",
+    "Interpolation: molecular only": "Context-conditioned NN,\nmolecular only",
+    "Interpolation: molecular + cellular": "Context-conditioned NN,\nmolecular + cellular",
+}
 # Tokens of feature names written as abbreviations, and name suffixes the unit already states.
 _ABBREVIATIONS = {"psd": "PSD", "rms": "RMS", "lf": "LF", "ap": "AP", "csd": "CSD", "bpr": "BPR", "lfp": "LFP"}
 _UNIT_SUFFIXES = ("um", "secs", "s", "per", "m")
@@ -978,7 +984,7 @@ def plot_supplementary_view(
         last = None
         for col, (method, img) in enumerate(zip(METHODS, imgs)):
             ax = fig.add_subplot(gs[row, col])
-            title = f"{method}\n$R^2$ = {float(score_map[method][fi]):.3f}"
+            title = f"{METHOD_TITLES.get(method, method)}\n$R^2$ = {float(score_map[method][fi]):.3f}"
             last = _draw_slice_heatmap_view(
                 fig=fig,
                 brain_atlas=brain_atlas,

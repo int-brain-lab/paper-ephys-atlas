@@ -18,6 +18,9 @@ from _release import interpolation_evaluation_dir
 GROUPS = ("lf", "ap", "waveform")
 GROUP_TITLES = {"lf": "LFP features (26)", "ap": "AP-band features (4)", "waveform": "Waveform features (13)"}
 MODEL = "Interpolation: molecular + cellular"
+# The channel-level model in the figure labels; the text calls it the context-conditioned neural
+# network.
+MODEL_NAME = "Context-conditioned NN"
 CEILING = "Ceiling (other mice, same place)"
 # The methods of the channel interpolation figure's panel d, top to bottom, and their labels.
 METHODS = {
@@ -27,9 +30,9 @@ METHODS = {
     "Smoothing: one width chosen on validation (300 µm)": "Smoothing, 300 µm (val.)",
     "Smoothing: adaptive width, chosen on validation": "Smoothing, adaptive width",
     "Ridge regression": "Ridge regression",
-    "Interpolation: cellular only": "Model, cellular",
-    "Interpolation: molecular only": "Model, molecular",
-    MODEL: "Model, both",
+    "Interpolation: cellular only": f"{MODEL_NAME}, cellular",
+    "Interpolation: molecular only": f"{MODEL_NAME}, molecular",
+    MODEL: f"{MODEL_NAME}, both",
 }
 TEST = "insertion"
 CEILING_SET = "insertion, partner within 50 µm"

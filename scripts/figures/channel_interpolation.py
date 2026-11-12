@@ -263,8 +263,8 @@ def _plot_panel_d(axes):
                          f"most {interpolation_scores.SPARSE_MAX} training insertions within 500 µm",
                          fontsize=7, pad=2)
     axes[-1][0].set_xlabel(r"Held-out $R^2$ (all test channels)")
-    axes[-1][1].set_xlabel(r"Model, both minus method ($R^2$)")
-    axes[-1][2].set_xlabel(r"Model, both minus method ($R^2$)")
+    for ax in axes[-1][1:]:
+        ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both minus method ($R^2$)")
     return every, sparse
 
 
@@ -561,7 +561,7 @@ def plot_ephys_atlas_interpolation_summary(
     ax_model.text(
         0.5,
         0.5,
-        "Interpolation\nModel",
+        "Context-conditioned\nneural network",
         color="white",
         ha="center",
         va="center",
@@ -632,7 +632,7 @@ def plot_ephys_atlas_interpolation_summary(
     col_titles = [
         "Observed data",
         "Region mean baseline",
-        "Interpolation model",
+        "Context-conditioned neural network",
     ]
 
     for i, (feat_title, imgs) in enumerate(

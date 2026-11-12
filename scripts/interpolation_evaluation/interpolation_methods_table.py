@@ -25,9 +25,9 @@ ROWS = {
     "Smoothing: adaptive width, chosen on validation": "Gaussian smoothing, adaptive width$^a$",
     "Smoothing: best width per feature on the test set (oracle)": "Gaussian smoothing, width per feature$^b$",
     "Ridge regression": "Ridge regression",
-    "Interpolation: cellular only": "Interpolation, cellular only$^c$",
-    "Interpolation: molecular only": "Interpolation, molecular only$^c$",
-    "Interpolation: molecular + cellular": "Interpolation, molecular + cellular",
+    "Interpolation: cellular only": "Context-conditioned NN, cellular only$^c$",
+    "Interpolation: molecular only": "Context-conditioned NN, molecular only$^c$",
+    "Interpolation: molecular + cellular": "Context-conditioned NN, molecular + cellular",
 }
 MODEL = "Interpolation: molecular + cellular"
 
