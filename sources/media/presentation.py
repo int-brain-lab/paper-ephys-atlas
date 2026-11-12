@@ -15,25 +15,22 @@ ASSET_ROOT = Path(__file__).with_name("assets")
 
 @lru_cache(maxsize=32)
 def font(size_px, bold=False):
-    """Load the bundled Inter face, with no dependence on system fonts."""
+    """Load Ubuntu Sans: condensed headings and regular-width measurement labels."""
     from PIL import ImageFont, features
 
     if not features.check_feature("raqm"):
-        raise RuntimeError("Inter tabular labels require Pillow with RAQM support")
-    name = "Inter-SemiBold.otf" if bold else "Inter-Regular.otf"
-    return ImageFont.truetype(str(ASSET_ROOT / "fonts" / name), max(1, round(size_px)))
+        raise RuntimeError("Tabular labels require Pillow with RAQM support")
+    face = ImageFont.truetype(
+        str(ASSET_ROOT / "fonts" / "UbuntuSans-VF.ttf"), max(1, round(size_px))
+    )
+    face.set_variation_by_name("Condensed SemiBold" if bold else "Regular")
+    return face
 
 
 @lru_cache(maxsize=16)
 def brand_font(size_px):
     """Use the bundled Ubuntu Sans Condensed SemiBold named instance."""
-    from PIL import ImageFont
-
-    face = ImageFont.truetype(
-        str(ASSET_ROOT / "fonts" / "UbuntuSans-VF.ttf"), max(1, round(size_px))
-    )
-    face.set_variation_by_name("Condensed SemiBold")
-    return face
+    return font(size_px, True)
 
 
 @lru_cache(maxsize=8)

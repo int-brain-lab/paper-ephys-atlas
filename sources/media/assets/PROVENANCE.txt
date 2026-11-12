@@ -27,4 +27,7 @@ there is no bitmap scaling or font-file modification. Copyright 2011, 2022,
 and the original distribution notice fonts/UBUNTU-COPYRIGHT.txt.
 Source SHA256: 37e90bba45a2a1172d9f6078e45daebaa1b4e537943205cc1309f142a254fe40
 Brand title cyan #009FD7 is taken directly from the bundled IBL Core logo SVG.
-Measurement labels remain bundled Inter in navy #004D89.
+All presentation text uses Ubuntu Sans. Headings use Condensed SemiBold;
+measurement labels use the normal-width Regular instance (width 100, weight 400)
+with tabular figures, in navy #004D89. Inter files are retained as provenance
+for earlier exports and are no longer used by the presentation renderer.

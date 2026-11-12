@@ -5,10 +5,10 @@ from hashlib import sha256
 from media.presentation import ASSET_ROOT, asset_receipt, brand_font, font, logo
 
 
-def test_bundled_inter_faces_and_tabular_digits():
+def test_bundled_ubuntu_faces_and_tabular_digits():
     regular, bold = font(32), font(32, True)
-    assert regular.getname() == ("Inter", "Regular")
-    assert bold.getname() == ("Inter", "SemiBold")
+    assert regular.getname() == ("Ubuntu Sans", "Regular")
+    assert bold.getname() == ("Ubuntu Sans", "Condensed SemiBold")
     assert regular.getlength("111111", features=["tnum"]) == regular.getlength(
         "888888", features=["tnum"]
     )
