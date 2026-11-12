@@ -1,5 +1,103 @@
 # Ephys Atlas media implementation handoff
 
+## Point/shell alignment audit — November 12, 2026
+
+An independent GPT-6.1 Sol high Codex audit is running on fractal to trace
+channel coordinates, source identity joins, atlas/shell registration and native
+rendering transforms. Preliminary checks find 768 of the 399,164 displayed
+channel coordinates outside even the Allen shell bounding box. Another check
+finds 8,657 channel positions in zero-labelled 50µm annotation voxels, which
+includes internal unlabelled spaces and must not be interpreted as an external
+point count. These checks establish a mismatch, not its root cause. The source
+population remains unchanged; no containment mask or point hiding is applied.
+Audit evidence belongs under `build/media/alignment-audit-20261112/`.
+
+
+## Website delivery and continuous sweep loop — November 12, 2026
+
+The website-ready pair and posters are in
+`build/media/web-delivery-20261112/site/`, with `index.html` for playback at
+640/960/1280px. Features retains the 12s master. The sweep starts at the
+informative middle slice and runs forward/reverse through both anatomical
+endpoints: 598 frames / 19.933s at the original 2560×1440 / 30 fps. Its last-to-first
+AP step is 50µm, matching ordinary source steps; no scientific frames are
+interpolated. The 10s one-way scientific master remains preserved.
+
+`python -m media.delivery --bundle ... --features ... --sweep ... --output ...`
+first independently revalidates the full original capture pair, then derives
+the loop from lossless source PNGs and generates matching posters, export
+receipts, frame-order provenance and an offline playback preview. Review
+validation now honors the recorded feature palette profile and verifies native
+ramp stability within each feature. All 165 CPU tests pass on fractal; both
+outputs have constant 30fps presentation timestamps, and the sweep passes a
+full decode. Download hashes are verified. Loop seam stills were inspected at
+640px; subjective continuous-playback acceptance is separate from these checks.
+The target website is IBL Core; this delivery does not modify website files.
+
+
+## Compact layout and feature colormaps — November 12, 2026
+
+The latest review pair is `build/media/compact-colormaps-20261112/videos/`,
+rendered natively on fractal at 2560×1440 / 30 fps (features 12s, sweep 10s).
+This revision supersedes the earlier website layout and its title highlight.
+The title highlight is removed. Feature colors now use Viridis for LF RMS,
+Plasma for AP RMS and Inferno for spike amplitude, switching on the same frame
+as the title and native colorbar. The feature recording profile is explicit
+(`--palette-mode feature`); `--palette-mode shared` retains the bundle palette.
+Interactive controllers retain their shared-palette default. The new LUTs are
+bundled with attribution and included in source/asset recording receipts.
+Scientific source values, masks, fixed scalar ranges and timeline are retained.
+
+The feature brain has a tighter fixed fit across the full orbit (24px minimum
+frustum clearance), with a 296px header, 64px footer and 56px side insets.
+The scale starts at y392 and is 800px tall. The sweep uses shorter scientific
+viewports, a fixed fitted camera, full-canvas-centered 72px feature title,
+52px panel labels and a fixed AP baseline at y1280 below the prediction.
+The prediction keeps equal physical XY scale, with fixed fitting for all APs.
+
+An explicitly requested independent GPT-6.1 Sol high designer audit reviewed
+both layouts at 1440p and 640px website width and approved the final geometry.
+The audit and native boundary diagnostics are retained in the run directory.
+Its remaining recommendation is to use an informative middle-sweep poster,
+since the anterior endpoint has an empty prediction. Sampled visual acceptance
+and encoded playback evidence are recorded separately. All 153 CPU tests pass
+on fractal; both native presentation diagnostics pass. All 660 scalar/anatomical
+states, source provenance, ranges and timing match the prior pair, with only
+the requested RGB and framing changes. Per-feature native ramps and fixed
+viewport/camera fitting verify across every capture frame. Both encoded MP4s
+pass metadata/frame-count and full-decode checks; local downloads hash-match.
+The final encoded feature boundaries were reviewed independently at 640px.
+A middle-sweep `sweep-poster.png` and `designer-audit.md` accompany the videos.
+
+Earlier exports and dated specifications below remain historical evidence;
+older instructions to preserve one palette or larger camera margins are
+superseded by this user-requested revision.
+
+
+## Website readability revision — November 12, 2026
+
+The website review pair is available under
+`build/media/web-simplified-20261112/videos/`, at the existing native
+2560×1440, 30 fps, 12s features / 10s sweep settings. Presentation now uses a
+200px-wide IBL Core logo at top left beside EPHYS ATLAS, centered feature
+headings (72px in features), 44px colorbar ticks and unit-only legend headings.
+Explanatory captions and feature-view AP coordinates are removed. Sweep panels
+are labelled only Recorded / Predicted; the 52px AP readout sits below the
+coronal slice, with tabular digits and a fixed baseline.
+
+At each feature start (0/4/8s), a 0.6s navy highlight behind the feature title
+makes the cut explicit. The original Viridis palette, data, ranges, camera,
+native plot pixels and timings are preserved. The cue affects only the header;
+there is no interpolation of scientific values or colors. All earlier exports
+remain available. Source is snapshotted into the run directory on fractal so
+rendering does not modify the remote working tree. All 150 CPU tests pass on
+fractal; all 660 native RGBA frames, scientific states, ramps, plots and camera
+matrices match the preceding videos exactly. Both encoded exports pass full
+decode and retain the original resolution/frame rate/durations. Sampled frames
+were inspected at full size and 640px website width. The new MP4s and checksum
+verification are also downloaded to the corresponding local run directory.
+
+
 **Current status:** the November 11 design revision is implemented and both full
 review videos have been regenerated on `feature/datoviz-media`. Independent
 GPT-6.1 Sol high review accepted the sampled layout/readability at full size and
