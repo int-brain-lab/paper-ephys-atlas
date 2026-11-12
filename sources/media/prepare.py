@@ -85,7 +85,8 @@ def load_channels(directory, source):
     )
     if not channels.index.is_unique or not features.index.is_unique:
         raise ValueError("channel identities must be unique in both source tables")
-    # This is the exact website builder's index-join and inside population selection.
+    # Match the published index join and QC selection. This does not guarantee
+    # anatomical containment: retained contacts can have source atlas_id == 0.
     frame = features.join(
         channels.drop(columns=list(set(features.columns) & set(channels.columns))),
         how="inner",

@@ -1,17 +1,32 @@
 # Ephys Atlas interactive media
 
-## Point/shell alignment audit — November 12, 2026
+## Point/shell alignment audit completed — November 12, 2026
 
-An independent GPT-6.1 Sol high Codex audit is running on fractal to trace
-channel coordinates, source identity joins, atlas/shell registration and native
-rendering transforms. Preliminary checks find 768 of the 399,164 displayed
-channel coordinates outside even the Allen shell bounding box. Another check
-finds 8,657 channel positions in zero-labelled 50µm annotation voxels, which
-includes internal unlabelled spaces and must not be interpreted as an external
-point count. These checks establish a mismatch, not its root cause. The source
-population remains unchanged; no containment mask or point hiding is applied.
-Audit evidence belongs under `build/media/alignment-audit-20261112/`.
+An actual GPT-6.1 Sol high Codex process on fractal and an independent SSH audit
+find no evidence of a global axis, units, Bregma-offset, join-order or display
+normalization error. All 399,164 prepared coordinates exactly reproduce the
+original source coordinates after unit conversion, and all source anatomical
+IDs agree with direct queries of the original 25µm Allen annotation.
 
+Independent ML/AP mesh ray tests agree on 7,160 exterior contacts (1.79%).
+7,158 were already anatomical void (`atlas_id = 0`) in the original channel
+table. The other two share one physical coordinate only 0.758µm beyond the
+triangulated surface. Of the exterior contacts, 7,069 have QC label 0 (good).
+Thus `channel_labels != 3` is a QC-selected population, including anatomically
+void contacts; it does not establish anatomical containment. All source
+coordinates, selected rows, masks and published scalar ranges remain unchanged.
+
+The facade's real CPU conversion/upload path and pinned native shader sources
+were checked; no fresh GPU execution is claimed. Per-insertion histology
+registration is not certified: 206 insertions have exterior contacts, mostly
+contiguous end segments, with some long protrusions needing upstream review.
+Blanket void filtering would also remove internal void/fluid locations and
+change published statistics. Review original tracks and define any new
+anatomical population explicitly before changing selection or rerendering.
+
+Full reproducible evidence, per-insertion tables and real anatomy overlays:
+`build/media/alignment-audit-20261112/REPORT.md` on both machines. The dataset
+and videos have not been clipped, moved or masked to conceal the discrepancy.
 
 ## Website delivery and continuous sweep loop — November 12, 2026
 
