@@ -1,5 +1,29 @@
 # Ephys Atlas paper videos
 
+## Ubuntu branding and panel-centered sweep title — November 12, 2026
+
+The latest successful delivery is `build/media/branding-20261112/site/` on
+fractal; the local `build/media/latest/{features,sweep}.mp4` files are updated.
+The brand title reads “Ephys Atlas” in bundled Ubuntu Sans Condensed SemiBold
+(width 75, weight 600), 80px at 1440p, using logo cyan #009FD7. Measurement
+text remains Inter/navy. LF RMS is centered over the two scientific panels
+(x1136 at 2560px), excluding the colorbar gutter. The middle-start sweep loop
+and outer-shell channel selection are preserved.
+
+All 179 CPU tests pass on fractal. All 660 native RGBA frames, scientific
+states, camera/layout matrices, colorbar ramps and selection artifacts exactly
+match the preceding inside-shell run. Sampled composed pixels below the header
+are identical. Both masters and the loop fully decode; local hashes verify.
+Only the latest successful videos/captures are retained.
+
+Typography in these exports is composed with Pillow in reserved canvas areas.
+This is an export-pipeline choice: generic Datoviz also has native font, text,
+overlay and video-capture APIs. These videos currently use synchronous RGBA
+capture, PNG sequences and an external FFmpeg encoder, rather than that native
+video recorder. This should not be read as a claim that custom typography is
+unsupported by generic Datoviz.
+
+
 ## Outer-shell video selection — November 12, 2026
 
 The latest website pair is `build/media/inside-shell-20261112/site/`, with
