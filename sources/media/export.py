@@ -112,6 +112,7 @@ def _capture(capture_dir: Path):
 def _ffmpeg_command(executable, manifest, frame_dir, temporary, crf=CRF):
     return [
         executable,
+        "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
