@@ -1,17 +1,20 @@
 """The interpolation accuracy figure: how good the channel-level interpolation is, related to the
 channel interpolation figure.
 
-(a) Gaussian spatial smoothing at every kernel width, per feature group, against the model.
-(b) The best spatial smoothers (one width, a width per feature, a combination of widths, an
-    adaptive width, the test-set oracle) and ridge regression: the model minus each, all features.
-(c) Replicability ceiling: every method and the ceiling on the test channels with a training
+(a) Every interpolation method, per feature group: its held-out R² on all test channels, and the
+    method minus the full model on the channels at sparsely sampled voxels.
+(b) Gaussian spatial smoothing at every kernel width, per feature group, against the model.
+(c) The best spatial smoothers (one width, a width per feature, a combination of widths, an
+    adaptive width, the test-set oracle) and ridge regression, each minus the model, all features.
+(d) Replicability ceiling: every method and the ceiling on the test channels with a training
     recording of another mouse within 50 µm, per feature group.
-(d, e) Replication on the five folds by session: the model minus each method on the release split,
+(e, f) Replication on the five folds by session: each method minus the model on the release split,
     on the five folds pooled (every insertion predicted by the fold that held it out) and in each
-    fold, on all test channels (d) and on the sparsely sampled ones (e).
+    fold, on all test channels (e) and on the sparsely sampled ones (f).
 
-Differences are paired (every method on the same test channels), with 95% intervals over 10,000
-resamples of the test mice. Reads the outputs of scripts/interpolation_evaluation
+Differences are paired (every method on the same test channels) and drawn as the method minus the
+model, so a method worse than the model is negative; lines, 95% intervals over 10,000 resamples of
+the test mice. Reads the outputs of scripts/interpolation_evaluation
 (``_release.interpolation_evaluation_dir``); writes FIGURES_DIR/interpolation_accuracy.{pdf,png}.
 """
 import matplotlib.pyplot as plt
@@ -23,15 +26,15 @@ from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.lines import Line2D
 
 import _interpolation_scores as interpolation_scores
-from _interpolation_scores import draw_difference, paired
+from _interpolation_scores import draw_difference, method_minus_model, paired
 from _panel_labels import panel_label, place_panel_labels
 from _release import figures_dir as FIGURES_DIR
 from _release import interpolation_evaluation_dir as EVAL_DIR
-from channel_interpolation import GROUP_COLORS, PANEL_D_DIFF_XLIM
+from channel_interpolation import GROUP_COLORS
 
 # --- user-editable settings ---------------------------------------------------------------------
 SAVE_PATH = FIGURES_DIR / "interpolation_accuracy.pdf"
-FIG_HEIGHT_IN = 7.6
+FIG_HEIGHT_IN = 9.0
 # -------------------------------------------------------------------------------------------------
 
 COLORS = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"], "all": "#3a3a3a"}
@@ -39,6 +42,10 @@ GROUP_NAMES = {"all": "All features", "lf": "LFP", "ap": "AP band", "waveform": 
 # Method colors of the line plots: never a feature-group color (one meaning per color).
 SMOOTH_C, RIDGE_C = "#eb6834", "#b8860b"
 MODEL = interpolation_scores.MODEL
+MODEL_LABEL = f"{interpolation_scores.MODEL_NAME}, both"
+# The x range of the differences in panels a, e and f (one scale, so that they compare).
+DIFF_XLIM = (-0.3, 0.1)
+DIFF_TICKS = [-0.3, -0.2, -0.1, 0, 0.1]
 SMOOTHERS = {
     "Gaussian KDE 200 µm": "200 µm",
     "Gaussian KDE 500 µm": "500 µm",
@@ -49,12 +56,45 @@ SMOOTHERS = {
     "Smoothing: adaptive width, chosen on validation": "Adaptive width (val.)",
     "Ridge regression": "Ridge regression",
 }
-# Panels d, e: every method that the five folds have.
+# Panels e, f: every method that the five folds have.
 FOLD_METHODS = [m for m in interpolation_scores.METHODS if m != MODEL]
 SPLIT_STYLE = {  # split -> marker, face color, vertical offset in the method's row
     "release": ("o", None, 0.17),
     "five folds pooled": ("D", "white", -0.17),
 }
+
+
+def _tick_labels(ticks, digits):
+    """Tick labels with a minus sign, not a hyphen, and a bare 0."""
+    return [f"{t:.{digits}f}".replace("-", "−") if t else "0" for t in ticks]
+
+
+def _diff_ticks(ax):
+    ax.set_xticks(DIFF_TICKS)
+    ax.set_xticklabels(_tick_labels(DIFF_TICKS, 1))
+
+
+def panel_compare(axes):
+    """Every method, one row of ``axes`` per feature group: its held-out R² on all test channels
+    (left) and the method minus the model on the channels at sparsely sampled voxels (right)."""
+    every, sparse = interpolation_scores.draw_paired_grid(axes, COLORS, diff_xlim=DIFF_XLIM)
+    for row, g in zip(axes, interpolation_scores.GROUPS):
+        row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
+        _diff_ticks(row[1])
+    for row in axes[:-1]:
+        for ax in row:
+            ax.tick_params(labelbottom=False)
+    axes[0][1].set_title("Channels at sparsely sampled voxels", loc="left", pad=2)
+    axes[-1][0].set_xlabel("Held-out $R^2$\n(all test channels)")
+    axes[-1][1].set_xlabel(f"Method minus\n{MODEL_LABEL} ($R^2$)")
+    print("[interpolation_accuracy panel a] held-out R² on all test channels; method minus model on the "
+          "sparsely sampled ones [95% interval over test mice]:")
+    sp = sparse.set_index(["method", "group"])
+    for (method, group), r in every.set_index(["method", "group"]).iterrows():
+        if group == "all" or method == MODEL or method not in interpolation_scores.METHODS:
+            continue
+        d, lo, hi = method_minus_model(sp.loc[(method, group)])
+        print(f"  {method}, {group}: R2 {r.r2:.3f} [{r.r2_lo:.3f}, {r.r2_hi:.3f}] | {d:+.3f} [{lo:+.3f}, {hi:+.3f}]")
 
 
 def panel_ceiling(axes):
@@ -87,49 +127,51 @@ def panel_sweep(ax):
 
 
 def panel_best(ax):
-    """The model minus each of the best spatial smoothers and ridge regression, all features, all
+    """Each of the best spatial smoothers and ridge regression minus the model, all features, all
     test channels; each method's own R² in its label."""
     t = paired(channels="all").query("group == 'all'").set_index("method")
     methods = sorted(SMOOTHERS, key=lambda m: -t.loc[m, "model_minus_method"])
     y = np.arange(len(methods))
-    xlim = (-0.01, 0.085)
+    xlim = (-0.085, 0.01)
     for yi, m in zip(y, methods):
         draw_difference(ax, yi, t.loc[m], RIDGE_C if m == "Ridge regression" else SMOOTH_C, xlim)
     ax.axvline(0, color="#7a7a7a", lw=0.6, zorder=0)
     ax.set_xlim(*xlim)
+    ticks = [-0.08, -0.06, -0.04, -0.02, 0]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(_tick_labels(ticks, 2))
     ax.set_yticks(y)
     ax.set_yticklabels([f"{SMOOTHERS[m]}, $R^2$ {t.loc[m, 'r2']:.3f}" for m in methods])
     ax.set_ylim(-0.6, len(methods) - 0.4)
-    ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both ($R^2$ {t.loc[MODEL, 'r2']:.3f}) minus method, "
-                  "all features")
+    ax.set_xlabel(rf"Method minus {MODEL_LABEL} ($R^2$ {t.loc[MODEL, 'r2']:.3f}), all features")
     ax.set_title("Best spatial smoothers", loc="left")
 
 
 def panel_replication(ax, channels, title):
-    """The model minus each method, all features: release split, five folds pooled, and each fold
+    """Each method minus the model, all features: release split, five folds pooled, and each fold
     (point values, small gray ticks on the pooled row)."""
     y = np.arange(len(FOLD_METHODS))[::-1]
-    xlim = PANEL_D_DIFF_XLIM
     for split, (marker, face, dy) in SPLIT_STYLE.items():
         t = paired(split, channels).query("group == 'all'").set_index("method")
         for yi, m in zip(y, FOLD_METHODS):
-            draw_difference(ax, yi + dy, t.loc[m], "#222222", xlim, marker=marker, face=face, ms=2.4, fontsize=5)
+            draw_difference(ax, yi + dy, t.loc[m], "#222222", DIFF_XLIM, marker=marker, face=face, ms=2.4,
+                            fontsize=5)
     folds = [s for s in pd.read_csv(EVAL_DIR / "paired" / "paired.csv", usecols=["split"])["split"].unique()
              if s.startswith("fold")]
     for split in folds:
         t = paired(split, channels).query("group == 'all'").set_index("method")
         for yi, m in zip(y, FOLD_METHODS):
-            d = t.loc[m, "model_minus_method"]
-            if d <= xlim[1]:
-                ax.plot(d, yi + SPLIT_STYLE["five folds pooled"][2], marker="|", ms=4, mew=0.6, color="#a0a0a0", zorder=2)
+            d = -t.loc[m, "model_minus_method"]
+            if d >= DIFF_XLIM[0]:
+                ax.plot(d, yi + SPLIT_STYLE["five folds pooled"][2], marker="|", ms=4, mew=0.6, color="#a0a0a0",
+                        zorder=2)
     ax.axvline(0, color="#7a7a7a", lw=0.6, zorder=0)
-    ax.set_xlim(*xlim)
-    ax.set_xticks([-0.1, 0, 0.1, 0.2, 0.3])
-    ax.set_xticklabels(["−0.1", "0", "0.1", "0.2", "0.3"])
+    ax.set_xlim(*DIFF_XLIM)
+    _diff_ticks(ax)
     ax.set_yticks(y)
     ax.set_yticklabels([interpolation_scores.METHODS[m] for m in FOLD_METHODS])
     ax.set_ylim(-0.6, len(FOLD_METHODS) - 0.4)
-    ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both minus method ($R^2$), all features")
+    ax.set_xlabel(rf"Method minus {MODEL_LABEL} ($R^2$), all features")
     ax.set_title(title, loc="left")
 
 
@@ -137,33 +179,39 @@ def main():
     figure_style()
     fig = double_column_fig()
     fig.set_size_inches(fig.get_size_inches()[0], FIG_HEIGHT_IN)
-    outer = fig.add_gridspec(3, 1, height_ratios=[1.15, 1.25, 1.2], hspace=0.62)
+    outer = fig.add_gridspec(3, 1, height_ratios=[2.35, 1.0, 1.0], hspace=0.42)
 
-    gs = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[1.35, 1], wspace=0.75)
-    ax_a, ax_b = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
-    panel_sweep(ax_a)
-    panel_best(ax_b)
-    panel_label(ax_a, "a")
+    # a, every method; b, c, the smoothers beside it.
+    top = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[1.3, 1], wspace=0.85)
+    gs = GridSpecFromSubplotSpec(3, 2, subplot_spec=top[0, 0], hspace=0.34, wspace=0.22)
+    a_axes = [[fig.add_subplot(gs[i, j]) for j in range(2)] for i in range(3)]
+    panel_compare(a_axes)
+    panel_label([ax for row in a_axes for ax in row], "a")
+    gs = GridSpecFromSubplotSpec(2, 1, subplot_spec=top[0, 1], hspace=0.62)
+    ax_b, ax_c = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[1, 0])
+    panel_sweep(ax_b)
+    panel_best(ax_c)
     panel_label(ax_b, "b")
+    panel_label(ax_c, "c")
 
     gs = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[1], wspace=0.08)
-    c_axes = [fig.add_subplot(gs[0, i]) for i in range(3)]
-    panel_ceiling(c_axes)
-    panel_label(c_axes, "c")
+    d_axes = [fig.add_subplot(gs[0, i]) for i in range(3)]
+    panel_ceiling(d_axes)
+    panel_label(d_axes, "d")
 
     gs = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[2], wspace=0.3)
-    ax_d, ax_e = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+    ax_e, ax_f = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
     every = paired(channels="all").iloc[0]
     sparse = paired(channels="sparse").iloc[0]
     pooled, pooled_sparse = (paired("five folds pooled", c).iloc[0] for c in ("all", "sparse"))
-    panel_replication(ax_d, "all", "All test channels")
-    panel_replication(ax_e, "sparse", f"Sparsely sampled test channels (≤{interpolation_scores.SPARSE_MAX} nearby)")
-    ax_e.tick_params(labelleft=False)
-    panel_label(ax_d, "d")
+    panel_replication(ax_e, "all", "All test channels")
+    panel_replication(ax_f, "sparse", "Channels at sparsely sampled voxels")
+    ax_f.tick_params(labelleft=False)
     panel_label(ax_e, "e")
+    panel_label(ax_f, "f")
 
-    fig.subplots_adjust(left=0.13, right=0.965, top=0.975, bottom=0.09)
-    # The legend of d and e, under them.
+    fig.subplots_adjust(left=0.13, right=0.965, top=0.975, bottom=0.075)
+    # The legend of e and f, under them.
     handles = [Line2D([], [], color="#222222", marker="o", ms=2.6, lw=0.8,
                       label=f"Release split ({every.insertions} test insertions, {every.mice} mice; "
                             f"sparse: {sparse.test_channels:,} channels)"),
@@ -171,9 +219,9 @@ def main():
                       label=f"Five folds pooled ({pooled.insertions} insertions, {pooled.mice} mice; "
                             f"sparse: {pooled_sparse.test_channels:,} channels)"),
                Line2D([], [], color="#a0a0a0", marker="|", ms=4, mew=0.6, ls="none", label="Each fold")]
-    box_d, box_e = ax_d.get_position(), ax_e.get_position()
+    box_e, box_f = ax_e.get_position(), ax_f.get_position()
     fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=5.5, handlelength=1.6,
-               columnspacing=1.2, bbox_to_anchor=((box_d.x0 + box_e.x1) / 2, box_d.y0 - 0.045))
+               columnspacing=1.2, bbox_to_anchor=((box_e.x0 + box_f.x1) / 2, box_e.y0 - 0.04))
     place_panel_labels(fig)
     fig.savefig(SAVE_PATH, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(SAVE_PATH.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)

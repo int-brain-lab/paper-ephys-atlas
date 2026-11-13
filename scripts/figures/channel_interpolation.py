@@ -5,10 +5,8 @@
 #   1. Loads the released channel model, PCA volumes, split manifest, feature
 #      ordering, and preprocessing statistics from the Hugging Face release.
 #   2. Evaluation uses the exact test PIDs stored with the released vintage.
-#   3. Panel d compares the interpolation methods per feature group (LF green, AP purple,
-#      waveform blue): each method's held-out R², and the complete model minus each method on
-#      the same test channels, on all of them and on the sparsely sampled ones, with 95%
-#      intervals over resamples of the test mice (scripts/interpolation_evaluation/paired.py).
+#   3. The comparison of the interpolation methods is in the interpolation accuracy figure
+#      (interpolation_accuracy.py, panel a); GROUP_COLORS here are its feature-group colors.
 #
 # The rest of the layout is intentionally kept close to the
 # previous implementation.
@@ -44,7 +42,6 @@ from ephysatlas.spatial_encoder.utils import (
 )
 
 from _panel_labels import panel_label, place_panel_labels
-import _interpolation_scores as interpolation_scores
 
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
@@ -78,7 +75,7 @@ AP_FEATURES = tuple(FEATURE_GROUPS["ap"])
 SPIKE_FEATURES = tuple(FEATURE_GROUPS["waveform"])
 
 # Figure height (inches); the width is the double column of the journal.
-FIG_HEIGHT_IN = 11.0
+FIG_HEIGHT_IN = 7.7
 
 # Panel a titles: what each map is and where it comes from (one line per row of the title).
 PANEL_A_TITLES = (
@@ -227,47 +224,6 @@ def _draw_empty_matrix(ax, xy, width, height, color, rows=4, cols=7, lw=0.8):
             )
 
 
-# Panel d: the methods (Figure S3 and the interpolation-methods table compare more), and the x range
-# of both columns of differences (one scale, so that the two compare).
-PANEL_D_METHODS = (
-    "Region mean baseline",
-    "Smoothing: one width chosen on validation (300 µm)",
-    "Smoothing: adaptive width, chosen on validation",
-    "Ridge regression",
-    interpolation_scores.MODEL,
-)
-PANEL_D_DIFF_XLIM = (-0.1, 0.3)
-
-
-def _plot_panel_d(axes):
-    """Panel d: one row per feature group (LF, AP, waveform) and three columns that share the
-    methods: the held-out R² of every method on all test channels; the complete model minus each
-    method on the same channels; the same on the sparsely sampled test channels (at most
-    ``SPARSE_MAX`` training insertions within 500 µm). Lines, 95% intervals over 10,000 resamples of
-    the test mice (scripts/interpolation_evaluation, paired/paired.csv). The values are not printed
-    (too dense); the text quotes them, and the interpolation-methods table lists them."""
-    colors = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"]}
-    every, sparse = interpolation_scores.draw_paired_grid(axes, colors, methods=PANEL_D_METHODS, r2_xmax=0.6,
-                                                          diff_xlim=PANEL_D_DIFF_XLIM, values=False)
-    for row, g in zip(axes, interpolation_scores.GROUPS):
-        row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
-        for ax in row[1:]:
-            ax.set_xticks([-0.1, 0, 0.1, 0.2, 0.3])
-            ax.set_xticklabels(["−0.1", "0", "0.1", "0.2", "0.3"])
-    for row in axes[:-1]:
-        for ax in row:
-            ax.tick_params(labelbottom=False)
-    n_all, n_sparse = int(every["test_channels"].iloc[0]), int(sparse["test_channels"].iloc[0])
-    axes[0][1].set_title(f"All test channels ({n_all:,})", fontsize=7, pad=2)
-    axes[0][2].set_title(f"Sparsely sampled test channels ({n_sparse:,}), with at\n"
-                         f"most {interpolation_scores.SPARSE_MAX} training insertions within 500 µm",
-                         fontsize=7, pad=2)
-    axes[-1][0].set_xlabel(r"Held-out $R^2$ (all test channels)")
-    for ax in axes[-1][1:]:
-        ax.set_xlabel(rf"{interpolation_scores.MODEL_NAME}, both minus method ($R^2$)")
-    return every, sparse
-
-
 def plot_ephys_atlas_interpolation_summary(
     *,
     ephys,
@@ -384,10 +340,10 @@ def plot_ephys_atlas_interpolation_summary(
     fig.set_size_inches(fig.get_size_inches()[0], FIG_HEIGHT_IN)
 
     outer = fig.add_gridspec(
-        4,
+        3,
         1,
-        height_ratios=[1.05, 1.5, 2.6, 2.15],
-        hspace=0.27,
+        height_ratios=[1.05, 1.5, 2.6],
+        hspace=0.31,
     )
 
     # ------------------------------------------------------------------
@@ -712,32 +668,6 @@ def plot_ephys_atlas_interpolation_summary(
             length=2,
             pad=1,
         )
-
-    # ------------------------------------------------------------------
-    # Panel d
-    # ------------------------------------------------------------------
-    # One row per feature group: the R², and the paired differences on all and on the sparsely
-    # sampled test channels (paired/paired.csv of scripts/interpolation_evaluation).
-    gs_d = GridSpecFromSubplotSpec(
-        3,
-        3,
-        subplot_spec=outer[3],
-        wspace=0.17,
-        hspace=0.32,
-    )
-    d_axes = [[fig.add_subplot(gs_d[i, j]) for j in range(3)] for i in range(3)]
-    every, sparse = _plot_panel_d(d_axes)
-    panel_label([ax for row in d_axes for ax in row], "d")
-    print("[channel_interpolation panel d] held-out R²; model minus method [95% interval over test mice], "
-          "all | sparsely sampled test channels:")
-    sp = sparse.set_index(["method", "group"])
-    for (method, group), r in every.set_index(["method", "group"]).iterrows():
-        if group == "all" or method == interpolation_scores.MODEL or method not in PANEL_D_METHODS:
-            continue
-        s = sp.loc[(method, group)]
-        print(f"  {method}, {group}: R2 {r.r2:.3f} [{r.r2_lo:.3f}, {r.r2_hi:.3f}]; "
-              f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}] | "
-              f"{s.model_minus_method:+.3f} [{s.diff_lo:+.3f}, {s.diff_hi:+.3f}]")
 
     fig.subplots_adjust(
         left=0.035,
