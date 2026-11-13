@@ -52,7 +52,13 @@ from auto_alignment import (
     histology_result,
 )
 
-TARGET_PID = "5a4740a3-8e93-495d-b6cf-83dccba01d7a"
+# The example: an insertion the quality control marks bad at level L3 for its channel positions
+# (the depth and track tests), so the release never trained on it. ElectRA places it about 1 mm
+# deeper along its histology track than the manual alignment, at the planned insertion depth, and
+# the recording follows the prediction there: closer for 41 of the 43 features (main() prints it).
+TARGET_PID = "c3ef78d5-7c75-48a4-96b7-f8ecc91c2eca"
+# Panel a: arrows point at the track, at these fractions of the traced length from its top.
+PANEL_A_ARROWS_AT = (0.25, 0.75)
 # The runner's dataset-wide alignments (ibleatools scripts/run_alignment_dataset.py)
 DATASET_ALIGNMENTS = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
 
@@ -313,7 +319,9 @@ def _plot_two_trajectories(
 
     ax.set_title(title, pad=3)
     ax.set_aspect("equal", adjustable="box")
-    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(0.0, 1.0), fontsize=5.5)
+    # A white box keeps the legend readable over the slice outline.
+    ax.legend(frameon=True, facecolor="white", edgecolor="none", framealpha=0.9, loc="upper left",
+              bbox_to_anchor=(0.0, 1.0), fontsize=5.5)
 
 
 def depth_rows(axial_um, *arrays):
@@ -344,6 +352,15 @@ def _plot_feature_profile(ax, *, recorded, pred_aligned, pred_manual, xlabel):
     ax.plot(pred_manual, rows, color=COLOR_MANUAL, lw=0.9, label="Predicted at the manual alignment")
     ax.plot(pred_aligned, rows, color=COLOR_ELECTRA, lw=0.9, label="Predicted at the ElectRA alignment")
     ax.plot(recorded, rows, color=COLOR_RECORDED, lw=0.7, label="Recorded")
+    # The axis spans both predictions and the recording's 5th-95th percentiles, so that a few
+    # extreme rows (e.g. at the tip) do not flatten the profiles; such rows run off the axis.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        lo = np.nanmin([np.nanmin(pred_manual), np.nanmin(pred_aligned), np.nanpercentile(recorded, 5)])
+        hi = np.nanmax([np.nanmax(pred_manual), np.nanmax(pred_aligned), np.nanpercentile(recorded, 95)])
+    if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
+        pad = 0.05 * (hi - lo)
+        ax.set_xlim(lo - pad, hi + pad)
     ax.set_xlabel(xlabel, fontsize=5.5, labelpad=1)
     ax.tick_params(labelsize=5, length=2, pad=1)
     ax.tick_params(axis="y", labelleft=False, left=False)
@@ -372,6 +389,7 @@ def fit_summary(recorded, pred_aligned, pred_manual, scale) -> dict:
 def plot_misaligned_probe_correction(
     *,
     red_histology,
+    traced_xyz,
     debug,
     planned_xyz,
     model,
@@ -493,35 +511,27 @@ def plot_misaligned_probe_correction(
         s.set_visible(False)
     panel_label(ax_a, "a")
 
-    # Yellow left-pointing arrow near the top of panel a.
-    # Arrowhead ends around 2/3 of the panel width.
-    ax_a.annotate(
-        "",
-        xy=(0.6, 0.88),
-        xytext=(0.7, 0.88),
-        xycoords="axes fraction",
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color="red",
-            lw=2.0,
-            mutation_scale=14,
-        ),
-        zorder=20,
-    )
-
-    ax_a.annotate(
-        "",
-        xy=(0.6, 0.5),
-        xytext=(0.5, 0.4),
-        xycoords="axes fraction",
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color="red",
-            lw=2.0,
-            mutation_scale=14,
-        ),
-        zorder=20,
-    )
+    # Red arrows point at the track, at PANEL_A_ARROWS_AT of the traced length. The image rows are
+    # the trace samples (top of the trace at the top) and its columns the atlas ML voxels, so the
+    # trace sits at column x2i(x) of each row.
+    n_rows, n_cols = red_histology.shape
+    track_cols = brain_atlas.bc.x2i(np.asarray(traced_xyz, dtype=float)[:, 0])
+    for frac in PANEL_A_ARROWS_AT:
+        k = int(round(frac * (n_rows - 1)))
+        x_track, y_track = (track_cols[k] + 0.5) / n_cols, 1.0 - (k + 0.5) / n_rows
+        ax_a.annotate(
+            "",
+            xy=(x_track + 0.025, y_track),
+            xytext=(x_track + 0.12, y_track),
+            xycoords="axes fraction",
+            arrowprops=dict(
+                arrowstyle="-|>",
+                color="red",
+                lw=2.0,
+                mutation_scale=14,
+            ),
+            zorder=20,
+        )
 
     # ------------------------------------------------------------------
     # b. The histology trace the alignment searches along.
@@ -670,7 +680,9 @@ def panel_e_profiles(result, probe: dict, model) -> dict:
     aligned_xyz[~ok_a] = np.nan
     manual_xyz[~ok_m] = np.nan
 
-    summary = fit_summary(recorded, pred_aligned, pred_manual, np.asarray(model.e_std, dtype=float))
+    # The fit is measured on the depth rows that panel e draws.
+    _, (rec_rows, aligned_rows, manual_rows) = depth_rows(probe["axial_um"], recorded, pred_aligned, pred_manual)
+    summary = fit_summary(rec_rows, aligned_rows, manual_rows, np.asarray(model.e_std, dtype=float))
     print("[misaligned_probe_correction] recording vs prediction, per feature (r; median |error| / feature SD):")
     for feats in PANEL_E_FEATURE_GROUPS.values():
         for f in feats:
@@ -697,8 +709,8 @@ def main():
     model = ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG)
     # The recorded features are in FEATURE_LIST order, the model's in its release's.
     check_features(model.features, FEATURE_LIST)
-    # The release left the example out (it is on the misaligned list), so it is not in the model's
-    # neighbour bank and never predicts itself.
+    # The release left the example out (the quality control marks it bad), so it is not in the
+    # model's neighbour bank and never predicts itself.
     if TARGET_PID in set(map(str, model.split()["train_pids"])):
         raise RuntimeError(f"{TARGET_PID} is a training insertion of the release; pick another example.")
     probe = load_probe(TARGET_PID, VINTAGE)
@@ -722,6 +734,7 @@ def main():
             one=ONE(base_url="https://alyx.internationalbrainlab.org"),
             brain_atlas=brain_atlas,
         ),
+        traced_xyz=traced,
         debug=debug_from_result(result, probe["human_xyz"]),
         planned_xyz=probe["planned_xyz"],
         model=model,
