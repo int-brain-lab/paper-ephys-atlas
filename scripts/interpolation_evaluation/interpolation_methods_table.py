@@ -1,5 +1,5 @@
 """The interpolation-methods table of the paper (held-out R² of the interpolation methods), as LaTeX,
-from paired.py: every method's R² on the release split, and the model minus each method on the same
+from paired.py: every method's R² on the release split, and each method minus the model on the same
 test channels (all, and the sparsely sampled ones) with 95% intervals over resamples of the test
 mice, on the release split and on the five folds pooled.
 
@@ -25,9 +25,9 @@ ROWS = {
     "Smoothing: adaptive width, chosen on validation": "Gaussian smoothing, adaptive width$^a$",
     "Smoothing: best width per feature on the test set (oracle)": "Gaussian smoothing, width per feature$^b$",
     "Ridge regression": "Ridge regression",
-    "Interpolation: cellular only": "Interpolation, cellular only$^c$",
-    "Interpolation: molecular only": "Interpolation, molecular only$^c$",
-    "Interpolation: molecular + cellular": "Interpolation, molecular + cellular",
+    "Interpolation: cellular only": "Context-conditioned NN, cellular only$^c$",
+    "Interpolation: molecular only": "Context-conditioned NN, molecular only$^c$",
+    "Interpolation: molecular + cellular": "Context-conditioned NN, molecular + cellular",
 }
 MODEL = "Interpolation: molecular + cellular"
 
@@ -36,7 +36,8 @@ def diff(t, method):
     if method not in t.index or method == MODEL:
         return ""
     r = t.loc[method]
-    return f"{r.model_minus_method:+.3f} [{r.diff_lo:+.3f}, {r.diff_hi:+.3f}]"
+    # Each method minus the model, as the interpolation accuracy figure draws it.
+    return f"{-r.model_minus_method:+.3f} [{-r.diff_hi:+.3f}, {-r.diff_lo:+.3f}]"
 
 
 def main():
@@ -55,7 +56,7 @@ def main():
         (rf" & \multicolumn{{6}}{{c}}{{Release split, {n.insertions} test insertions, {n.mice} mice}} & Five folds, "
          rf"{npool.insertions} insertions \\"),
         r"\cmidrule(lr){2-7}\cmidrule(lr){8-8}",
-        r" & \multicolumn{4}{c}{$R^2$} & \multicolumn{2}{c}{Model minus method} & Model minus method \\",
+        r" & \multicolumn{4}{c}{$R^2$} & \multicolumn{2}{c}{Method minus model} & Method minus model \\",
         r"\cmidrule(lr){2-5}\cmidrule(lr){6-7}\cmidrule(lr){8-8}",
         r"Method & All (43) & LF (26) & AP (4) & Waveform (13) & All channels & Sparse channels$^d$ & All channels \\",
         r"\midrule",
