@@ -2,15 +2,15 @@
 channel interpolation figure.
 
 (a) Every interpolation method, per feature group: its held-out R² on all test channels, and the
-    method minus the full model on the channels at sparsely sampled voxels.
+    method minus the full model on the channels at sparsely sampled voxels. The top row of each
+    group is the replicability ceiling (outline) and the model (filled) on the test channels with a
+    training recording of another mouse within 50 µm, the only channels where the ceiling exists.
 (b) Gaussian spatial smoothing at every kernel width, per feature group, against the model.
 (c) The best spatial smoothers (one width, a width per feature, a combination of widths, an
     adaptive width, the test-set oracle) and ridge regression, each minus the model, all features.
-(d) Replicability ceiling: every method and the ceiling on the test channels with a training
-    recording of another mouse within 50 µm, per feature group.
-(e, f) Replication on the five folds by session: each method minus the model on the release split,
+(d, e) Replication on the five folds by session: each method minus the model on the release split,
     on the five folds pooled (every insertion predicted by the fold that held it out) and in each
-    fold, on all test channels (e) and on the sparsely sampled ones (f).
+    fold, on all test channels (d) and on the sparsely sampled ones (e).
 
 Differences are paired (every method on the same test channels) and drawn as the method minus the
 model, so a method worse than the model is negative; lines, 95% intervals over 10,000 resamples of
@@ -34,7 +34,7 @@ from channel_interpolation import GROUP_COLORS
 
 # --- user-editable settings ---------------------------------------------------------------------
 SAVE_PATH = FIGURES_DIR / "interpolation_accuracy.pdf"
-FIG_HEIGHT_IN = 9.0
+FIG_HEIGHT_IN = 7.7
 # -------------------------------------------------------------------------------------------------
 
 COLORS = {"lf": GROUP_COLORS["LF"], "ap": GROUP_COLORS["AP"], "waveform": GROUP_COLORS["Waveform"], "all": "#3a3a3a"}
@@ -43,9 +43,15 @@ GROUP_NAMES = {"all": "All features", "lf": "LFP", "ap": "AP band", "waveform": 
 SMOOTH_C, RIDGE_C = "#eb6834", "#b8860b"
 MODEL = interpolation_scores.MODEL
 MODEL_LABEL = f"{interpolation_scores.MODEL_NAME}, both"
-# The x range of the differences in panels a, e and f (one scale, so that they compare).
+CEILING_NAME = interpolation_scores.CEILING
+# The x range of the differences in panels a, d and e (one scale, so that they compare).
 DIFF_XLIM = (-0.3, 0.1)
 DIFF_TICKS = [-0.3, -0.2, -0.1, 0, 0.1]
+# Panel a: the R² axis, wide enough for the ceiling and its value; the ceiling row sits above the
+# methods, CEILING_GAP rows apart.
+R2_XMAX = 0.7
+CEILING_C = "#555555"
+CEILING_GAP = 0.35
 SMOOTHERS = {
     "Gaussian KDE 200 µm": "200 µm",
     "Gaussian KDE 500 µm": "500 µm",
@@ -56,7 +62,7 @@ SMOOTHERS = {
     "Smoothing: adaptive width, chosen on validation": "Adaptive width (val.)",
     "Ridge regression": "Ridge regression",
 }
-# Panels e, f: every method that the five folds have.
+# Panels d, e: every method that the five folds have.
 FOLD_METHODS = [m for m in interpolation_scores.METHODS if m != MODEL]
 SPLIT_STYLE = {  # split -> marker, face color, vertical offset in the method's row
     "release": ("o", None, 0.17),
@@ -74,11 +80,36 @@ def _diff_ticks(ax):
     ax.set_xticklabels(_tick_labels(DIFF_TICKS, 1))
 
 
+def _ceiling_row(row, g, ceiling, n_methods):
+    """The top row of one feature group: the ceiling as an outlined bar and, inside it, the model's
+    R² on the same channels (with its 95% interval). A gray line parts it from the methods, whose
+    R² is on all test channels; the sparse column stays empty there."""
+    ax_r2 = row[0]
+    yc = n_methods + CEILING_GAP
+    top, model = ceiling.loc[(CEILING_NAME, g), "r2"], ceiling.loc[(MODEL, g)]
+    ax_r2.barh(yc, top, height=0.8, fill=False, edgecolor=CEILING_C, lw=0.7)
+    ax_r2.barh(yc, model.r2, height=0.5, color=COLORS[g], lw=0)
+    ax_r2.plot([model.lo, model.hi], [yc, yc], color="black", lw=0.7)
+    ax_r2.text(0.008, yc, f"{model.r2:.2f}", va="center", ha="left", fontsize=5.5, color="white")
+    # Right of the ceiling and of the model's interval, into the gap between the columns.
+    ax_r2.text(max(top, model.hi) + 0.012, yc, f"ceiling {top:.2f}", va="center", ha="left", fontsize=5.5,
+               color=CEILING_C, clip_on=False)
+    labels = [t.get_text() for t in ax_r2.get_yticklabels()]
+    for ax in row:
+        ax.axhline(n_methods - 0.5 + CEILING_GAP / 2, color="#bdbdbd", lw=0.5)
+        ax.set_yticks(list(ax.get_yticks()) + [yc])
+        ax.set_ylim(-0.6, yc + 0.6)
+    ax_r2.set_yticklabels(labels + ["Within 50 µm of another mouse"])
+
+
 def panel_compare(axes):
     """Every method, one row of ``axes`` per feature group: its held-out R² on all test channels
-    (left) and the method minus the model on the channels at sparsely sampled voxels (right)."""
-    every, sparse = interpolation_scores.draw_paired_grid(axes, COLORS, diff_xlim=DIFF_XLIM)
+    (left) and the method minus the model on the channels at sparsely sampled voxels (right); on
+    top, the ceiling and the model on the channels with another mouse within 50 µm."""
+    every, sparse = interpolation_scores.draw_paired_grid(axes, COLORS, diff_xlim=DIFF_XLIM, r2_xmax=R2_XMAX)
+    ceiling = interpolation_scores.bootstrap(interpolation_scores.CEILING_SET).set_index(["method", "group"])
     for row, g in zip(axes, interpolation_scores.GROUPS):
+        _ceiling_row(row, g, ceiling, len(interpolation_scores.METHODS))
         row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
         _diff_ticks(row[1])
     for row in axes[:-1]:
@@ -95,15 +126,12 @@ def panel_compare(axes):
             continue
         d, lo, hi = method_minus_model(sp.loc[(method, group)])
         print(f"  {method}, {group}: R2 {r.r2:.3f} [{r.r2_lo:.3f}, {r.r2_hi:.3f}] | {d:+.3f} [{lo:+.3f}, {hi:+.3f}]")
-
-
-def panel_ceiling(axes):
-    scores = interpolation_scores.bootstrap(interpolation_scores.CEILING_SET)
-    interpolation_scores.draw_group_bars(axes, scores, COLORS, intervals=False, xmax=0.72)
     n = int(pd.read_csv(EVAL_DIR / "heldout" / "ceiling.csv").query("radius_um == 50").channels.iloc[0])
-    axes[0].set_xlabel(r"Held-out $R^2$")
-    axes[1].set_xlabel(rf"Held-out $R^2$ ({n:,} test channels with another mouse within 50 µm)")
-    axes[2].set_xlabel(r"Held-out $R^2$")
+    print(f"[interpolation_accuracy panel a] ceiling and model on the {n:,} test channels with another mouse "
+          "within 50 µm:")
+    for g in ("all",) + interpolation_scores.GROUPS:
+        top, model = ceiling.loc[(CEILING_NAME, g), "r2"], ceiling.loc[(MODEL, g), "r2"]
+        print(f"  {g}: ceiling {top:.3f}, model {model:.3f} ({model / top:.0%} of the ceiling)")
 
 
 def panel_sweep(ax):
@@ -179,11 +207,11 @@ def main():
     figure_style()
     fig = double_column_fig()
     fig.set_size_inches(fig.get_size_inches()[0], FIG_HEIGHT_IN)
-    outer = fig.add_gridspec(3, 1, height_ratios=[2.35, 1.0, 1.0], hspace=0.42)
+    outer = fig.add_gridspec(2, 1, height_ratios=[2.6, 1.0], hspace=0.3)
 
     # a, every method; b, c, the smoothers beside it.
     top = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[1.3, 1], wspace=0.85)
-    gs = GridSpecFromSubplotSpec(3, 2, subplot_spec=top[0, 0], hspace=0.34, wspace=0.22)
+    gs = GridSpecFromSubplotSpec(3, 2, subplot_spec=top[0, 0], hspace=0.34, wspace=0.34)
     a_axes = [[fig.add_subplot(gs[i, j]) for j in range(2)] for i in range(3)]
     panel_compare(a_axes)
     panel_label([ax for row in a_axes for ax in row], "a")
@@ -194,24 +222,19 @@ def main():
     panel_label(ax_b, "b")
     panel_label(ax_c, "c")
 
-    gs = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[1], wspace=0.08)
-    d_axes = [fig.add_subplot(gs[0, i]) for i in range(3)]
-    panel_ceiling(d_axes)
-    panel_label(d_axes, "d")
-
-    gs = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[2], wspace=0.3)
-    ax_e, ax_f = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+    gs = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[1], wspace=0.3)
+    ax_d, ax_e = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
     every = paired(channels="all").iloc[0]
     sparse = paired(channels="sparse").iloc[0]
     pooled, pooled_sparse = (paired("five folds pooled", c).iloc[0] for c in ("all", "sparse"))
-    panel_replication(ax_e, "all", "All test channels")
-    panel_replication(ax_f, "sparse", "Channels at sparsely sampled voxels")
-    ax_f.tick_params(labelleft=False)
+    panel_replication(ax_d, "all", "All test channels")
+    panel_replication(ax_e, "sparse", "Channels at sparsely sampled voxels")
+    ax_e.tick_params(labelleft=False)
+    panel_label(ax_d, "d")
     panel_label(ax_e, "e")
-    panel_label(ax_f, "f")
 
     fig.subplots_adjust(left=0.13, right=0.965, top=0.975, bottom=0.075)
-    # The legend of e and f, under them.
+    # The legend of d and e, under them.
     handles = [Line2D([], [], color="#222222", marker="o", ms=2.6, lw=0.8,
                       label=f"Release split ({every.insertions} test insertions, {every.mice} mice; "
                             f"sparse: {sparse.test_channels:,} channels)"),
@@ -219,9 +242,9 @@ def main():
                       label=f"Five folds pooled ({pooled.insertions} insertions, {pooled.mice} mice; "
                             f"sparse: {pooled_sparse.test_channels:,} channels)"),
                Line2D([], [], color="#a0a0a0", marker="|", ms=4, mew=0.6, ls="none", label="Each fold")]
-    box_e, box_f = ax_e.get_position(), ax_f.get_position()
+    box_d, box_e = ax_d.get_position(), ax_e.get_position()
     fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=5.5, handlelength=1.6,
-               columnspacing=1.2, bbox_to_anchor=((box_e.x0 + box_f.x1) / 2, box_e.y0 - 0.04))
+               columnspacing=1.2, bbox_to_anchor=((box_d.x0 + box_e.x1) / 2, box_d.y0 - 0.05))
     place_panel_labels(fig)
     fig.savefig(SAVE_PATH, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(SAVE_PATH.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
