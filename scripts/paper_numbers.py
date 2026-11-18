@@ -44,7 +44,6 @@ ALIGN = RESULTS_DIR / "alignment"
 HELDOUT = ALIGN / f"heldout_{TAG}" / "alignment_metrics.csv"
 HELDOUT_UNIT = ALIGN / f"heldout_{TAG}_unit_{TAG}" / "alignment_metrics.csv"
 DATASET = ALIGN / f"dataset_{TAG}" / "alignment_metrics.csv"
-SINGLE_MODEL = ALIGN / f"single_model_{TAG}"
 QC_DIR = RESULTS_DIR / "qc" / VINTAGE
 RETRAIN = QC_DIR / f"retrain_levels_{TAG}"  # scripts/qc_retraining
 FIGURES = RESULTS_DIR / "figures"
@@ -305,23 +304,6 @@ def main():
         put("dataset-wide", "QC pass moved > 200 um (with a typicality score)", int(masks["moved_pass"].sum()), DATASET, "{}")
         put("dataset-wide", "relocation check: flagged / of which QC bad",
             f"{int(masks['relocation'].sum())} / {int((masks['relocation'] & dtab['bad']).sum())}", DATASET, "{}")
-
-    # ----- one model for both settings -----
-    tuned = SINGLE_MODEL / "single_model_tuned_metrics.csv"
-    if current(SINGLE_MODEL / "single_model_metrics.csv") and current(HELDOUT):
-        sm = pd.concat([pd.read_csv(SINGLE_MODEL / "single_model_metrics.csv")]
-                       + ([pd.read_csv(tuned)] if tuned.exists() else []), ignore_index=True)
-        sm = sm[sm["error"].fillna("").eq("")]
-        h = scored(HELDOUT, "histology")
-        for method, g in sm.groupby("method"):
-            g = g.set_index("pid")
-            put("single model", f"{method}: n; median Cosmos; Beryl; distance",
-                f"{len(g)}; {med(g['cosmos_acc']):.3f}; {med(g['beryl_acc']):.3f}; {med(g[DISTANCE]):.0f}", SINGLE_MODEL, "{}")
-            for c in SCORES:
-                put_difference("single model", f"{method} - histology, {c}", g[c], h[c], SINGLE_MODEL, c)
-        if (SINGLE_MODEL / "prior_weight_chosen.json").exists():
-            put("single model", "validation-chosen T", json.loads((SINGLE_MODEL / "prior_weight_chosen.json").read_text())["T"],
-                SINGLE_MODEL, "{}")
 
     # ----- unit-level model -----
     if current(UNIT_SUMMARY):
