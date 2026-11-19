@@ -10,14 +10,14 @@ tags:
   - international-brain-lab
 ---
 
-# Ephys Atlas channel transformer ({vintage}, {region_map})
+# Ephys Atlas channel transformer {revision} ({region_map})
 
 Predicts the **brain region of each Neuropixels recording channel** from electrophysiological
 features alone -- no histology required. Unlike the per-channel region classifier, this model is a
 transformer that reads a **whole probe at once**: every channel attends to every other, using the
 channel's physical depth as the positional signal, so neighbouring channels inform each other.
 Trained by the [International Brain Laboratory](https://www.internationalbrainlab.com/) on the
-Ephys Atlas feature release `{vintage}`.
+Ephys Atlas feature release `{data_vintage}`.
 
 > **What you can and cannot do without IBL access.** The *model* runs for anyone. Computing
 > the *input features* from raw Neuropixels data needs `ibleatools`. To try the model immediately, use the bundled sample under
@@ -108,5 +108,5 @@ model.selftest()
 
 ## Citation
 
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`,
-feature vintage `{vintage}`.
+Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`, version `{revision}`,
+feature vintage `{data_vintage}`.

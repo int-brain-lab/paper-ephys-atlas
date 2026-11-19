@@ -19,10 +19,10 @@ Usage::
     # 1. package locally and self-test -- no network, no token
     python sources/scripts/publish_model_to_hf.py --model-dir <dir> --features <agg_full dir>
 
-    # 2. upload to a PRIVATE repo, pushing main and tagging the vintage
+    # 2. upload to a PRIVATE repo, pushing main and tagging the model version
     HF_TOKEN=... python sources/scripts/publish_model_to_hf.py --model-dir <dir> \\
         --features <agg_full dir> --repo-id int-brain-lab/ea-decoder-channel-xgboost \\
-        --revision 2026_W32 --upload
+        --revision 0.0.1 --upload
 """
 
 import argparse
@@ -77,7 +77,9 @@ def main(argv=None):
         help="target Hugging Face repo, e.g. int-brain-lab/ea-encoder-channel. "
         "Required with --upload; otherwise only used in the model card's quickstart.",
     )
-    parser.add_argument("--revision", default=None, help="branch/tag to publish under")
+    parser.add_argument(
+        "--revision", default=None, help="tag to publish under (default: the manifest's model_version)"
+    )
     parser.add_argument(
         "--upload",
         action="store_true",

@@ -98,8 +98,9 @@ def run(name: str, manifest: dict, seed: int) -> Path:
     cfg = rcm.TrainConfig()
     cfg.seed = seed
     t0 = time.time()
-    path = rcm.train(VINTAGE, torch.device(get_device()), cfg, frozen_release=str(CONTEXT_RELEASE))
-    rcm.package_and_publish(path, VINTAGE, upload=False)
+    path = rcm.train(VINTAGE, torch.device(get_device()), cfg, frozen_release=str(CONTEXT_RELEASE),
+                     release_tag=MODEL_TAG)
+    rcm.package_and_publish(path, VINTAGE, upload=False, release_tag=MODEL_TAG)
     logging.getLogger(__name__).info(f"{name}: {path} in {time.time() - t0:.0f} s")
     return path
 
@@ -113,7 +114,7 @@ def main():
     sets = manifests()
     for m in args.models:
         name = f"{m}_s{args.seed}"
-        done = HERE / name / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder" / "checksums.json"
+        done = HERE / name / "releases" / "ea-encoder-channel" / f"{MODEL_TAG}_encoder" / "checksums.json"
         if done.exists():
             print(f"{name}: already trained", flush=True)
             continue

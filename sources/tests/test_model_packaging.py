@@ -43,7 +43,8 @@ def _make_model_dir(path_models: Path, n_folds: int = 2) -> Path:
     y = np.tile(np.arange(len(CLASSES)), 90 // len(CLASSES))
     meta_template = {
         "RANDOM_SEED": 42,
-        "VINTAGE": "2026_W32",
+        "MODEL_VERSION": "0.0.1",
+        "DATA_VINTAGE": "2026_W32",
         "REGION_MAP": "Cosmos",
         "FEATURES": FEATURES,
         "CLASSES": CLASSES,
@@ -91,7 +92,8 @@ def _region_meta() -> dict:
     """The UPPER_CASE meta dict for the synthetic region model, as ``save_model`` stamps it."""
     return {
         "RANDOM_SEED": 42,
-        "VINTAGE": "2026_W32",
+        "MODEL_VERSION": "0.0.1",
+        "DATA_VINTAGE": "2026_W32",
         "REGION_MAP": "Cosmos",
         "FEATURES": FEATURES,
         "CLASSES": CLASSES,
@@ -208,6 +210,23 @@ class TestManifestContent(unittest.TestCase):
         self.assertEqual(config["classes"], CLASSES)
         self.assertEqual(len(config["class_acronyms"]), len(CLASSES))
         self.assertEqual(config["region_map"], "Cosmos")
+
+    def test_manifest_names_the_model_version_and_the_data_vintage(self):
+        index = json.loads(
+            self.path_model.joinpath(model_registry.MODEL_MANIFEST_FILE).read_text()
+        )
+        self.assertEqual(index["model_version"], "0.0.1")
+        self.assertEqual(index["data_vintage"], "2026_W32")
+        self.assertNotIn("vintage", index)
+
+    def test_versions_in_the_wrong_format_are_refused(self):
+        # A data week as the model version, or a version as the data release, is the mix-up the
+        # two keys exist to prevent.
+        for key, value in (("MODEL_VERSION", "2026_W32"), ("DATA_VINTAGE", "0.0.1")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                model_packaging.write_manifest(
+                    self.path_model, {**_region_meta(), key: value}
+                )
 
     def test_method_and_compatibility_recorded_only_when_given(self):
         # Omitted rather than guessed: an unverified probe-compatibility claim in a public

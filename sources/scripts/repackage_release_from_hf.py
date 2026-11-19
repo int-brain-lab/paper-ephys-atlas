@@ -67,7 +67,7 @@ CHANNEL_DIR_NAME = "ea-encoder-channel"
 # ----------------------------------------------------------------------------------------------
 # Pure manifest-synthesis helpers (no I/O -- unit-tested directly).
 # ----------------------------------------------------------------------------------------------
-def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
+def build_channel_meta(config: dict, features: list, vintage: str, model_version: str) -> dict:
     """Reconstruct the metadata dict a spatial-encoder publish would have carried.
 
     Maps the release's ``config.json`` onto the ``UPPER_CASE`` keys
@@ -79,7 +79,8 @@ def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
         config (dict): The release ``config.json`` (expects a ``channel_level`` block).
         features (list): Ordered ephys feature names (from the release ``features.json``); this is
             the model's *output* list, and its order is hashed into the manifest.
-        vintage (str): Release tag, e.g. ``"2026_W26"``.
+        vintage (str): Feature release the model was trained on, e.g. ``"2026_W26"``.
+        model_version (str): Version (``X.Y.Z``) to publish the restaged model under.
 
     Returns:
         dict: An ``UPPER_CASE`` metadata dict, ready to hand to ``write_manifest``.
@@ -94,7 +95,8 @@ def build_channel_meta(config: dict, features: list, vintage: str) -> dict:
     return {
         # The bare class name is what MODEL_CLASS_TASKS keys on for this family.
         "MODEL_CLASS": "NeighborInpaintingModel",
-        "VINTAGE": str(vintage),
+        "MODEL_VERSION": str(model_version),
+        "DATA_VINTAGE": str(vintage),
         "FEATURES": [str(f) for f in features],
         # Context feature dimension = cell PCs + gene PCs (advisory; buffers are authoritative).
         "F_CTX": n_cell + n_gene,
@@ -188,7 +190,7 @@ def _finalize(out_dir: Path, meta: dict, method: str) -> dict:
     return index
 
 
-def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
+def stage_channel(src: Path, out_root: Path, vintage: str, model_version: str) -> Path:
     """Emit the channel spatial-encoder directory in the per-family format.
 
     Copies the weights, confidence model and context volumes to the directory root (where the
@@ -219,7 +221,7 @@ def stage_channel(src: Path, out_root: Path, vintage: str) -> Path:
 
     config = _read_json(src.joinpath("config.json"))
     features = _read_json(src.joinpath("features.json"))["features"]
-    meta = build_channel_meta(config, features, vintage)
+    meta = build_channel_meta(config, features, vintage, model_version)
     _finalize(out, meta, method="transformer")
     return out
 
@@ -248,6 +250,7 @@ def main(argv=None):
     parser.add_argument("--out-root", type=Path, required=True, help="where the per-family dirs are written")
     parser.add_argument("--source-repo", default=DEFAULT_SOURCE_REPO, help="combined-release HF repo id")
     parser.add_argument("--revision", default=DEFAULT_REVISION, help="source tag/branch to pin")
+    parser.add_argument("--model-version", required=True, help="version (X.Y.Z) of the restaged model")
     parser.add_argument("--download-dir", type=Path, default=None,
                         help="where the source snapshot lives; default <out-root>/_source")
     parser.add_argument("--skip-download", action="store_true",
@@ -261,7 +264,7 @@ def main(argv=None):
     if not args.skip_download:
         download_release(args.revision, download_dir, args.source_repo)
 
-    stage_channel(download_dir, out_root, args.revision)
+    stage_channel(download_dir, out_root, args.revision, args.model_version)
 
     _logger.info(f"done. load with: load_pretrained('{out_root.joinpath(CHANNEL_DIR_NAME)}')")
     return 0

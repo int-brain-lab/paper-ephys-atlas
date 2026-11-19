@@ -45,11 +45,11 @@ FEATURES = ["rms_lf", "psd_lfp", "spike_count"]
 
 # ---- pure synthesis -------------------------------------------------------------------------
 def test_build_channel_meta_maps_release_config():
-    meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26")
+    meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26", "0.0.1")
     # The class name is what MODEL_CLASS_TASKS keys the spatial-encoding task on.
     assert meta["MODEL_CLASS"] == "NeighborInpaintingModel"
     assert model_packaging.MODEL_CLASS_TASKS[meta["MODEL_CLASS"]] == model_packaging.TASK_SPATIAL_ENCODING
-    assert meta["VINTAGE"] == "2026_W26"
+    assert meta["DATA_VINTAGE"] == "2026_W26" and meta["MODEL_VERSION"] == "0.0.1"
     assert meta["FEATURES"] == FEATURES
     assert meta["D_MODEL"] == 128 and meta["NHEAD"] == 8 and meta["DEPTH"] == 2
     assert meta["DROP"] == pytest.approx(0.15)
@@ -60,7 +60,7 @@ def test_build_channel_meta_maps_release_config():
 
 def test_channel_meta_defaults_are_sane_when_config_sparse():
     """A near-empty config must still yield a loadable meta (loader re-derives dims from buffers)."""
-    meta = repackage.build_channel_meta({}, FEATURES, "vX")
+    meta = repackage.build_channel_meta({}, FEATURES, "vX", "0.0.1")
     assert meta["MODEL_CLASS"] == "NeighborInpaintingModel"
     assert meta["FEATURES"] == FEATURES
     # Defaults, not crashes.
@@ -83,13 +83,13 @@ def test_channel_meta_drives_write_manifest(tmp_path):
     ):
         _touch(tmp_path.joinpath(name))
     # repackage hands its synthesized meta dict straight to write_manifest (no meta.yaml on disk).
-    meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26")
+    meta = repackage.build_channel_meta(CHANNEL_CONFIG, FEATURES, "2026_W26", "0.0.1")
 
     index = model_packaging.write_manifest(tmp_path, meta, method="transformer")
 
     assert index["task"] == model_packaging.TASK_SPATIAL_ENCODING
     assert index["model_class"] == "NeighborInpaintingModel"
-    assert index["vintage"] == "2026_W26"
+    assert index["data_vintage"] == "2026_W26" and index["model_version"] == "0.0.1"
     # This family's ordered feature list is the OUTPUT, not the input.
     assert index["outputs"]["columns"] == FEATURES
     assert index["inputs"]["columns"] == ["x", "y", "z"]

@@ -55,7 +55,11 @@ import logging
 import shutil
 from pathlib import Path
 
-from ephys_atlas.model_packaging import TASK_CHANNEL_TRANSFORMER, write_checksums
+from ephys_atlas.model_packaging import (
+    TASK_CHANNEL_TRANSFORMER,
+    check_versions,
+    write_checksums,
+)
 from ephysatlas import model_registry
 from ephysatlas.data import download_tables
 
@@ -233,7 +237,7 @@ def hparams_for_seed(
 
 
 # %% packaging
-def package_release(save_dir: Path, release_dir: Path) -> Path:
+def package_release(save_dir: Path, release_dir: Path, model_version: str) -> Path:
     """Assemble the trained SEED directories into a directory ``load_pretrained`` can open.
 
     Every seed is the same architecture trained from a different random start, so they share one
@@ -245,6 +249,7 @@ def package_release(save_dir: Path, release_dir: Path) -> Path:
     Args:
         save_dir (Path): Training output root, containing ``SEED*`` subdirectories.
         release_dir (Path): Directory to write the publishable model into.
+        model_version (str): Version of the model (``X.Y.Z``), the Hub tag it is published under.
 
     Returns:
         Path: ``release_dir``.
@@ -252,7 +257,7 @@ def package_release(save_dir: Path, release_dir: Path) -> Path:
     Raises:
         FileNotFoundError: If no ``SEED*`` directory carries a per-seed manifest.
         ValueError: If the seeds disagree on their feature list or label space, which would make
-            averaging their probabilities meaningless.
+            averaging their probabilities meaningless, or a version is not in its format.
     """
     save_dir, release_dir = Path(save_dir), Path(release_dir)
     seed_dirs = sorted(
@@ -270,6 +275,8 @@ def package_release(save_dir: Path, release_dir: Path) -> Path:
         for p in seed_dirs
     ]
     first = manifests[0]
+    data_vintage = first["preprocessing"]["data_version"]
+    check_versions(model_version, data_vintage)
     features = list(first["features"])
     # A seed trained on different features or a different label space cannot be averaged with
     # the others: the probability vectors would not describe the same classes.
@@ -294,7 +301,8 @@ def package_release(save_dir: Path, release_dir: Path) -> Path:
         "task": TASK_CHANNEL_TRANSFORMER,
         "model_class": "ProbeTransformer",
         "model_id": release_dir.name,
-        "vintage": first["preprocessing"]["data_version"],
+        "model_version": model_version,
+        "data_vintage": data_vintage,
         "granularity": "channel",
         "config": {
             "classes": first["labels"]["ids"],
@@ -355,6 +363,9 @@ def parse_args(argv=None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--vintage", required=True, help="feature vintage to train on, e.g. 2026_W39")
+    parser.add_argument(
+        "--model-version", required=True, help="version of the model (X.Y.Z), its Hub tag"
+    )
     parser.add_argument(
         "--data-dir",
         type=Path,
@@ -420,4 +431,4 @@ if __name__ == "__main__":
         # silently leaving a gap in the ensemble.
         Predictor(hparams).fit()
     logger.info("Finished %d run(s) under %s", len(args.seeds), args.out_dir)
-    package_release(args.out_dir, args.out_dir / RELEASE_NAME)
+    package_release(args.out_dir, args.out_dir / RELEASE_NAME, args.model_version)

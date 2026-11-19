@@ -125,7 +125,7 @@ class TestSpatialEncoderParity(unittest.TestCase):
         # The manifest is written straight from the in-memory meta dict,
         # exactly as scripts/run_channel_model.py does.
         meta = {
-            "VINTAGE": "2026_W26", "FEATURES": cls.features,
+            "MODEL_VERSION": "0.0.1", "DATA_VINTAGE": "2026_W26", "FEATURES": cls.features,
             "MODEL_CLASS": "NeighborInpaintingModel",
             "D_MODEL": 32, "NHEAD": 4, "DEPTH": 2, "DROP": 0.0,
             "M_MAX": cls.M_MAX, "RADIUS_UM": cls.RADIUS_UM,

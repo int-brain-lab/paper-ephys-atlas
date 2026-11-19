@@ -291,7 +291,7 @@ def _values_classifier_card(index: dict, repo_id: str, revision: str) -> dict:
     training = index.get("training") or {}
     config = index["config"]
     return dict(
-        vintage=index["vintage"],
+        data_vintage=index["data_vintage"],
         region_map=config["region_map"],
         repo_id=repo_id,
         revision=revision or "main",
@@ -315,7 +315,7 @@ def _values_encoder_card(index: dict, repo_id: str, revision: str) -> dict:
     artifacts = index.get("artifacts") or {}
     neighbourhood = config.get("neighbourhood") or {}
     return dict(
-        vintage=index["vintage"],
+        data_vintage=index["data_vintage"],
         repo_id=repo_id,
         revision=revision or "main",
         n_features=len(outputs.get("columns") or []),
@@ -326,17 +326,6 @@ def _values_encoder_card(index: dict, repo_id: str, revision: str) -> dict:
     )
 
 
-def _hub_model_name(source, default: str = "int-brain-lab/ea-encoder-channel") -> str:
-    """A model by its Hub name: a local release folder ``.../<repo>/<tag>_encoder``, as the unit
-    model's training records it, becomes ``int-brain-lab/<repo>@<tag>``."""
-    if not source:
-        return default
-    p = Path(str(source))
-    if p.name.endswith("_encoder") and p.parent.name.startswith("ea-"):
-        return f"int-brain-lab/{p.parent.name}@{p.name[: -len('_encoder')]}"
-    return str(source)
-
-
 def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
     """Placeholder values for the unit-encoding card, read off its manifest."""
     outputs = index.get("outputs") or {}
@@ -345,8 +334,7 @@ def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
     context = config.get("context") or {}
     training = index.get("training") or {}
     return dict(
-        vintage=index["vintage"],
-        data_vintage=context.get("data_vintage") or index["vintage"],
+        data_vintage=index["data_vintage"],
         repo_id=repo_id,
         revision=revision or "main",
         n_features=len(outputs.get("columns") or []),
@@ -356,7 +344,7 @@ def _values_unit_card(index: dict, repo_id: str, revision: str) -> dict:
         n_types=architecture.get("n_types", "n/a"),
         n_subtypes=architecture.get("n_subtypes", "n/a"),
         max_subtypes=architecture.get("max_subtypes_per_type", "n/a"),
-        channel_model=_hub_model_name(context.get("source_model")),
+        channel_model=context.get("source_model"),
         training_units=training.get("training_units", "n/a"),
         model_id=index["model_id"],
     )
@@ -372,7 +360,7 @@ def _values_transformer_card(index: dict, repo_id: str, revision: str) -> dict:
     inputs = index["inputs"]
     artifacts = index.get("artifacts") or {}
     return dict(
-        vintage=index["vintage"],
+        data_vintage=index["data_vintage"],
         region_map=config["region_map"],
         repo_id=repo_id,
         revision=revision or "main",
@@ -504,6 +492,20 @@ def read_index(path_model: Path, method: str = None) -> dict:
     return index
 
 
+def _publish_revision(index: dict, revision: str = None) -> str:
+    """The Hub tag a model is published under: its manifest's ``model_version``.
+
+    Raises:
+        ValueError: If ``revision`` is given and is another version.
+    """
+    version = index["model_version"]
+    if revision is not None and revision != version:
+        raise ValueError(
+            f"the manifest's model_version is {version}: publish it as {version}, not {revision!r}"
+        )
+    return version
+
+
 # Families whose example is built from positions or synthetic inputs: no feature table needed.
 _SELF_CONTAINED_EXAMPLES = (model_packaging.TASK_UNIT_ENCODING,)
 
@@ -522,7 +524,8 @@ def package_model(
         path_model (Path): Model directory holding its weights and ``ephysatlas_model.json``.
         repo_id (str, optional): Target Hugging Face repo, shown in the card's quickstart. A
             family-appropriate placeholder when omitted.
-        revision (str, optional): Tag the model will be published under, shown in the card.
+        revision (str, optional): Tag the model will be published under, shown in the card. It is
+            the manifest's ``model_version``, the default.
         features (Path, optional): An ``agg_full`` features directory to draw the golden example
             from. Required for the region classifier and the spatial encoder; the unit model builds
             its example from atlas positions and synthetic units instead.
@@ -533,9 +536,11 @@ def package_model(
 
     Raises:
         FileNotFoundError: If the directory has no manifest, or an artifact it names is missing.
+        ValueError: If ``revision`` is not the manifest's ``model_version``.
     """
     path_model = Path(path_model)
     index = read_index(path_model)
+    revision = _publish_revision(index, revision)
     task = index.get("task")
     # Fail here rather than shipping a repository that looks complete and only breaks when a
     # stranger loads it.
@@ -579,11 +584,16 @@ def publish_model(
     Args:
         path_model (Path): A directory packaged by :func:`package_model`.
         repo_id (str): Target repository, ``owner/name``.
-        revision (str, optional): Version tag (e.g. ``0.0.1``) to create on the pushed commit.
+        revision (str, optional): Version tag (e.g. ``0.0.1``) to create on the pushed commit. It
+            is the manifest's ``model_version``, the default.
         token (str, optional): Write-scoped token; defaults to ``HF_TOKEN`` or the cached login.
         message (str, optional): Commit message.
+
+    Raises:
+        ValueError: If ``revision`` is not the manifest's ``model_version``.
     """
     path_model = Path(path_model)
+    revision = _publish_revision(read_index(path_model), revision)
     model_registry.verify_checksums(path_model, missing_ok=False)
     commit = model_packaging.upload_model(
         repo_id=repo_id,

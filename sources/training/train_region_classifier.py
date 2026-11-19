@@ -106,6 +106,7 @@ def train_region_classifier(
     models_dir: Path,
     *,
     vintage: str,
+    model_version: str,
     region_map: str = REGION_MAP_DEFAULT,
     region_label: str = REGION_LABEL_DEFAULT,
     n_folds: int = N_FOLDS_DEFAULT,
@@ -123,7 +124,9 @@ def train_region_classifier(
             ``feature_list`` columns and the ``region_label`` target.
         feature_list (list): Ordered feature-column names (their order is hashed into the manifest).
         models_dir (Path): Base directory the named model directory is created under.
-        vintage (str): Release tag, e.g. ``"2025_W39"``.
+        vintage (str): Feature release the model is trained on (its ``data_vintage``), e.g.
+            ``"2025_W39"``.
+        model_version (str): Version of the model (``X.Y.Z``), the Hub tag it is published under.
         region_map (str): Region granularity, e.g. ``"Cosmos"`` (part of the model-dir name).
         region_label (str): Target column in ``df_features``.
         n_folds (int): Number of cross-validation folds over whole insertions.
@@ -166,7 +169,8 @@ def train_region_classifier(
         df_predictions.loc[test_idx, "prediction"] = rids[np.argmax(probas, axis=1)]
         meta = dict(
             RANDOM_SEED=seed,
-            VINTAGE=vintage,
+            MODEL_VERSION=model_version,
+            DATA_VINTAGE=vintage,
             REGION_MAP=region_map,
             FEATURES=list(feature_list),
             CLASSES=[int(c) for c in rids],
@@ -201,7 +205,8 @@ def train_region_classifier(
     )
     meta = dict(
         RANDOM_SEED=seed,
-        VINTAGE=vintage,
+        MODEL_VERSION=model_version,
+        DATA_VINTAGE=vintage,
         REGION_MAP=region_map,
         FEATURES=list(feature_list),
         CLASSES=[int(c) for c in rids],
@@ -236,7 +241,7 @@ def train_region_classifier(
 
 # %%
 def load_region_features(data_dir: Path, project: str, vintage: str):
-    """Download (if needed) and read a vintage's feature table, with misaligned probes dropped.
+    """Download (if needed) and read a vintage's feature table, without the QC-bad insertions.
 
     Mirrors the data-loading head of the old flat script. Kept out of
     :func:`train_region_classifier` so the training core is testable on an in-memory DataFrame
@@ -252,7 +257,7 @@ def load_region_features(data_dir: Path, project: str, vintage: str):
     """
     import ephysatlas.anatomy
     import ephysatlas.data
-    from ephysatlas.fixtures import misaligned_pids
+    from ephysatlas.fixtures import pid_qc_filter
     from one.api import ONE
 
     data_dir = Path(data_dir)
@@ -266,9 +271,10 @@ def load_region_features(data_dir: Path, project: str, vintage: str):
 
     brain_atlas = ephysatlas.anatomy.ClassifierAtlas()
     df_features = ephysatlas.data.read_features_from_disk(path_features, brain_atlas=brain_atlas)
-    # Drop the low-quality (misaligned) insertions before deriving classes, so the recorded class
-    # list matches what training actually saw.
-    df_features = df_features[~df_features.index.get_level_values(0).isin(misaligned_pids)]
+    # Drop the insertions the automatic QC marks bad on any component, as the channel-level encoder
+    # does, before deriving classes, so the recorded class list matches what training actually saw.
+    excluded = pid_qc_filter.excluded_pids()
+    df_features = df_features[~df_features.index.get_level_values(0).isin(excluded)]
     logger.info(f"loaded {len(df_features)} channels from {path_features}")
     return df_features
 
@@ -301,6 +307,9 @@ def select_present_features(feature_list, available_columns):
 def _parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vintage", required=True, help="feature vintage to train on, e.g. 2025_W39")
+    parser.add_argument(
+        "--model-version", required=True, help="version of the model (X.Y.Z), its Hub tag"
+    )
     parser.add_argument("--project", default=PROJECT_DEFAULT, help="feature project (default ea_active)")
     parser.add_argument(
         "--data-dir",
@@ -354,6 +363,7 @@ def main(argv=None) -> Path:
         feature_list,
         models_dir,
         vintage=args.vintage,
+        model_version=args.model_version,
         region_map=args.region_map,
         region_label=args.region_label,
         n_folds=args.n_folds,

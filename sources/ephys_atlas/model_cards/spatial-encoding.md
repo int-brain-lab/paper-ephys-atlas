@@ -15,7 +15,7 @@ Predicts the **electrophysiological feature vector expected at a channel's posit
 the anatomical context at that position and the recorded features of nearby channels on other
 insertions (the position selects both; the network itself is not given coordinates). Trained by the
 [International Brain Laboratory](https://www.internationalbrainlab.com/) on the feature release
-`{vintage}` of ELECTRA, the IBL Electrophysiological Reference Atlas.
+`{data_vintage}` of ELECTRA, the IBL Electrophysiological Reference Atlas.
 
 > **The input is a position, not features.** This is the inverse of the region classifier: that
 > model takes features and returns a region; this one takes a channel's `x, y, z` (Allen frame,
@@ -115,4 +115,4 @@ model.selftest()
 ## Citation
 
 Please cite ELECTRA, the IBL Electrophysiological Reference Atlas. Model `{repo_id}`, version
-`{revision}`, feature release `{vintage}`.
+`{revision}`, feature release `{data_vintage}`.

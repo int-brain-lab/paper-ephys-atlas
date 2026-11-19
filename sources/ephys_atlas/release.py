@@ -296,8 +296,8 @@ def write_unit_release(
             with ``source="local"``), carrying its dataset.
         context_dir (Path): Directory holding the frozen ``agea_vol_pca.npy`` /
             ``merfish_vol_pca.npy`` the model was trained against.
-        release_tag (str): The Hub tag of this release (the manifest's ``vintage``); the units,
-            split and context volumes are those of ``bundle.cfg.vintage``.
+        release_tag (str): The model version, the Hub tag of this release (the manifest's
+            ``model_version``).
         results (dict, optional): ``{name: json-able payload}`` written to ``results/<name>.json``.
         method (str, optional): Semantic label recorded in the manifest.
 
@@ -359,7 +359,18 @@ def write_unit_release(
 
 def unit_meta(bundle, release_tag: str) -> dict:
     """The UPPER_CASE training metadata ``_blocks_unit_encoding`` reads, from a trained bundle."""
+    from ephysatlas.data import CELLS_AGGREGATES_LABEL
+    from ephysatlas.unit_level_encoder.config import CHANNEL_MODEL_REPO_ID
+
     cfg = bundle.cfg
+    # The channel release the probe split and context volumes come from, by its Hub name; a local
+    # release directory is named by the version in its own manifest.
+    channel = Path(str(cfg.channel_model))
+    if channel.is_dir():
+        version = model_registry.read_manifest(channel)["model_version"]
+        channel_model = f"{CHANNEL_MODEL_REPO_ID}@{version}"
+    else:
+        channel_model = f"{cfg.channel_model}@{cfg.channel_model_revision}"
     data = bundle.data
     mixture = bundle.mixture
     training = {}
@@ -370,8 +381,9 @@ def unit_meta(bundle, release_tag: str) -> dict:
             training[f"{name}_units"] = int(mask.sum())
     return {
         "MODEL_CLASS": type(bundle.autoencoder).__name__,
-        "VINTAGE": release_tag,
-        "DATA_VINTAGE": cfg.vintage,
+        "MODEL_VERSION": release_tag,
+        # The release of the cells aggregates the units are read from (cells_aggregates/<label>/).
+        "DATA_VINTAGE": CELLS_AGGREGATES_LABEL,
         "RANDOM_SEED": int(cfg.seed),
         "FEATURES": list(bundle.readout.feature_names),
         "MODALITIES": list(cfg.active_modalities()),
@@ -384,7 +396,7 @@ def unit_meta(bundle, release_tag: str) -> dict:
         "N_CELL_PCS": int(cfg.n_cell_pcs),
         "N_GENE_PCS": int(cfg.n_gene_pcs),
         "PROJECT": cfg.project,
-        "CHANNEL_MODEL": str(cfg.channel_model),
+        "CHANNEL_MODEL": channel_model,
         "PREPROCESSING": {
             "waveforms": "per-unit max-abs normalized, 20 channels centred on the peak channel",
             "stats_file": model_registry.UNIT_STATS_FILE,
@@ -398,8 +410,8 @@ def unit_meta(bundle, release_tag: str) -> dict:
 def save_model(path_model, classifier, meta, subfolder="", identifier=None):
     """Save a region classifier to disk in ubj format with associated meta-data and a hash.
 
-    The model is a set of files in a folder named after the meta-data 'VINTAGE' and 'REGION_MAP'
-    fields, with the hash as suffix e.g. 2023_W41_Cosmos_dfd731f0.
+    The model is a set of files in a folder named after the meta-data 'DATA_VINTAGE' and
+    'REGION_MAP' fields, with the hash as suffix e.g. 2023_W41_Cosmos_dfd731f0.
 
     Weights-only, at every level: the model directory carries no ``meta.yaml``. The publication
     manifest (``ephysatlas_model.json``), written once by the training script via
@@ -431,7 +443,7 @@ def save_model(path_model, classifier, meta, subfolder="", identifier=None):
             hashlib.md5(yaml.dump(meta).encode("utf-8"))
         )
     path_model = path_model.joinpath(
-        f"{meta['VINTAGE']}_{meta['REGION_MAP']}_{identifier}", subfolder
+        f"{meta['DATA_VINTAGE']}_{meta['REGION_MAP']}_{identifier}", subfolder
     )
     path_model.mkdir(exist_ok=True, parents=True)
     classifier.save_model(path_model.joinpath("model.ubj"))

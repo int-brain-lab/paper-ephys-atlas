@@ -123,7 +123,7 @@ class TestUnitModelRelease(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp())
         cfg = Config(
             device="cpu",
-            vintage="2026_W39",
+            channel_model_revision="0.0.1",
             data_dir=cls.tmp.joinpath("data"),
             prepared_data_dir=cls.tmp.joinpath("data", "prepared"),
             model_dir=cls.tmp.joinpath("results", "training"),
@@ -154,12 +154,12 @@ class TestUnitModelRelease(unittest.TestCase):
         context_dir.mkdir()
         for name in ("agea_vol_pca.npy", "merfish_vol_pca.npy"):
             np.save(context_dir.joinpath(name), np.zeros((2, 2, 2, 2), np.float32))
-        cls.release = cls.tmp.joinpath("results", "releases", "2026_W42_unit")
+        cls.release = cls.tmp.joinpath("results", "releases", "0.0.1_unit")
         cls.index = write_unit_release(
             cls.release,
             cls.bundle,
             context_dir=context_dir,
-            release_tag="2026_W42",
+            release_tag="0.0.1",
             results={"summary": cls.metrics},
         )
 
@@ -178,7 +178,7 @@ class TestUnitModelRelease(unittest.TestCase):
             mock.patch.object(publishing, "atlas_positions", lambda n, seed=0: positions),
         ):
             return publishing.package_model(
-                self.release, repo_id="int-brain-lab/ea-encoder-unit", revision="2026_W42"
+                self.release, repo_id="int-brain-lab/ea-encoder-unit", revision="0.0.1"
             )
 
     def test_manifest_describes_the_model(self):
@@ -187,9 +187,16 @@ class TestUnitModelRelease(unittest.TestCase):
         index = self.index
         self.assertEqual(index["task"], model_packaging.TASK_UNIT_ENCODING)
         self.assertEqual(index["model_class"], "UnitAutoencoder")
-        # The release tag, and the data release the model was trained on.
-        self.assertEqual(index["vintage"], "2026_W42")
-        self.assertEqual(index["config"]["context"]["data_vintage"], "2026_W39")
+        # The model version (its Hub tag); the data release of the cells aggregates it was
+        # trained on; and the channel release its probe split and context volumes come from.
+        from ephysatlas.data import CELLS_AGGREGATES_LABEL
+
+        self.assertEqual(index["model_version"], "0.0.1")
+        self.assertEqual(index["data_vintage"], CELLS_AGGREGATES_LABEL)
+        self.assertNotIn("vintage", index)
+        context = index["config"]["context"]
+        self.assertEqual(context["source_model"], "int-brain-lab/ea-encoder-channel@0.0.1")
+        self.assertNotIn("data_vintage", context)
         self.assertEqual(index["outputs"]["columns"], FEATURES)
         self.assertEqual(index["outputs"]["latent_dim"], 9)
         architecture = index["config"]["architecture"]

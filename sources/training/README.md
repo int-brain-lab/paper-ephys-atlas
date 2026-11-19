@@ -31,9 +31,9 @@ probe split.
 - **Authenticated ONE** for the feature tables. The trainers download each vintage's `ea_active`
   aggregate tables from IBL S3 via a `ONE()` client, so you need working Alyx credentials
   (`one.api.ONE` configured). The region and spatial trainers do this for you from `--vintage`.
-- **`--vintage`** selects both the data and the release tag, e.g. `2026_W26`. It is the same string
-  used as the Hugging Face revision at publish time, so a figure or downstream run can pin exactly
-  the model+data pair it was trained on.
+- **`--vintage`** selects the data, the feature release (`YYYY_Www`, e.g. `2026_W42`), recorded as
+  the manifest's `data_vintage`. **`--model-version`** (`X.Y.Z`, e.g. `0.0.1`) is the version of
+  the model, recorded as `model_version` and used as the Hugging Face tag at publish time.
 - **Run each family in its own process.** The region classifier imports `xgboost` at module scope
   and the encoders import `torch`; the two segfault together on macOS arm64. One trainer per
   `python …` invocation avoids it.
@@ -47,11 +47,13 @@ global model, and writes the folds, `split.json` and the manifest.
 
 ```bash
 python sources/training/train_region_classifier.py \
-    --vintage 2026_W26 \
+    --vintage 2026_W42 --model-version 0.0.1 \
     --data-dir ~/ea_active
 ```
 
-Required: `--vintage`, `--data-dir` (where the feature tables are cached / downloaded). The model
+Required: `--vintage`, `--model-version`, `--data-dir` (where the feature tables are cached /
+downloaded). The insertions the automatic QC marks bad (`ephysatlas.fixtures.pid_qc_filter`) are
+left out. The model
 directory is created under `<data-dir>/models` by default (override with `--models-dir`). Common
 extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help`.
 
@@ -59,13 +61,13 @@ extras: `--n-folds`, `--feature-set`, `--device cpu|cuda`, `--seed`. See `--help
 
 ```bash
 python scripts/refresh_alignments.py  # once per vintage: channel and unit positions from the current Alyx alignments
-python scripts/run_channel_model.py --mode train --vintage 2026_W42     --frozen-release int-brain-lab/ea-encoder-channel --frozen-revision 2026_W41 [--no-upload]
-python scripts/run_unit_model.py --mode train --vintage 2026_W41 --release-tag 2026_W42 [--no-upload]
+python scripts/run_channel_model.py --mode train --vintage 2026_W42 --release-tag 0.0.1 [--no-upload]
+python scripts/run_unit_model.py --mode train --channel-model-revision 0.0.1 --release-tag 0.0.1 [--no-upload]
 ```
 
-The 2026_W42 channel release is trained on the 2026_W42 feature tables with the probe split and
-context volumes of the 2026_W41 release (`--frozen-release`, `--frozen-revision`). The 2026_W42 unit
-release, trained on the 2026_W41 units, split and context volumes, therefore stays consistent with it.
+The channel release `0.0.1` is trained on the 2026_W42 feature tables. The unit release `0.0.1`
+reuses its probe split and context volumes (`--channel-model-revision`), so the two stay
+consistent; its units are the cells aggregates of `ephysatlas.data.CELLS_AGGREGATES_LABEL`.
 
 ## 3. Unit-level region decoder (Point Transformer, figure 4)
 
@@ -121,11 +123,11 @@ python sources/training/make_train_val_test_split.py \
 
 # b. train the seeds and package the release (needs a GPU)
 python sources/training/train_probe_transformer.py \
-    --vintage 2026_W39 \
+    --vintage 2026_W39 --model-version 0.0.1 \
     --data-dir ~/data/ephys-atlas/features
 ```
 
-Required: `--vintage`, `--data-dir` (features root; tables are read from, or downloaded to,
+Required: `--vintage`, `--model-version`, `--data-dir` (features root; tables are read from, or downloaded to,
 `<data-dir>/ea_active/<vintage>/agg_full`). `--split-dir` defaults to
 `sources/training/splits/<vintage>`; the trainer stops with the command to run if it is missing.
 Output goes to `--out-dir` (default `<data-dir>/models/<vintage>_probe_transformer`): one
@@ -143,10 +145,10 @@ golden example and checksums. Packaging is offline and always safe to run; uploa
 python sources/scripts/publish_model_to_hf.py \
     --model-dir <model_dir> --features <agg_full dir>
 
-# upload to a PRIVATE repo, tagging the vintage as the revision
+# upload to a PRIVATE repo, tagged with the manifest's model_version
 HF_TOKEN=... python sources/scripts/publish_model_to_hf.py \
     --model-dir <model_dir> --features <agg_full dir> \
-    --method <label> --repo-id int-brain-lab/<repo> --revision 2026_W26 --upload
+    --method <label> --repo-id int-brain-lab/<repo> --upload
 ```
 
 Uploads always go to a **private** repo; make it public in the Hugging Face web UI once it has been

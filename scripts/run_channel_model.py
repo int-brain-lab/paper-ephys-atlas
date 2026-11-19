@@ -16,10 +16,10 @@ Two modes:
     Downloads the vintage's channel feature tables into ``DATA_DIR`` (needs ONE credentials for the
     IBL S3 bucket), trains the encoder and its probe-confidence model, evaluates them on the
     held-out insertions, and writes the publish-ready release to
-    ``RESULTS_DIR/releases/ea-encoder-channel/<vintage>``: weights, context volumes, neighbour bank,
+    ``RESULTS_DIR/releases/ea-encoder-channel/<release tag>_encoder``: weights, context volumes, neighbour bank,
     training-data statistics, split, evaluation results, golden example (the expected output of
     ``selftest``), model card and ``ephysatlas_model.json``. The release is then pushed to
-    ``int-brain-lab/ea-encoder-channel`` and tagged ``<vintage>`` (private repository; needs a write
+    ``int-brain-lab/ea-encoder-channel`` and tagged ``<release tag>`` (private repository; needs a write
     token, see below) unless ``--no-upload`` is given.
 
 Usage::
@@ -156,7 +156,7 @@ def train(
     *,
     frozen_release: str = None,
     frozen_revision: str = None,
-    release_tag: str = None,
+    release_tag: str = RELEASE_TAG,
     split_manifest_path: Path = None,
 ) -> Path:
     """Train the channel-level model from scratch and write its publish-ready release directory.
@@ -168,9 +168,10 @@ def train(
         frozen_release (str, optional): A published release (Hub repo id or local directory)
             whose probe split and context PCA volumes are reused instead of being regenerated --
             retraining then stays compatible with the unit-level model built on it.
-        frozen_revision (str, optional): Hub tag of ``frozen_release``; defaults to ``vintage``.
-        release_tag (str, optional): Hub tag and release directory name of the new model;
-            defaults to ``vintage`` (a model retrained on the same features gets a new tag).
+        frozen_revision (str, optional): Hub tag (model version) of ``frozen_release``; ignored for
+            a local release directory.
+        release_tag (str, optional): Model version of the new model: its Hub tag and release
+            directory name.
         split_manifest_path (Path, optional): JSON with ``train_pids``, ``validation_pids`` and
             ``test_pids`` (and optional provenance: ``source``, ``seed``), used instead of a
             random split or the frozen release's split (whose context volumes are still reused).
@@ -208,7 +209,6 @@ def train(
     start = time.time()
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
-    release_tag = release_tag or vintage
     path_model = results_dir.joinpath("releases", REPO_ID.split("/")[-1], f"{release_tag}_encoder")
     if path_model.exists():
         shutil.rmtree(path_model)
@@ -222,7 +222,7 @@ def train(
     split_manifest = None
     ctx_cfg = AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs)
     if frozen_release:
-        split_manifest, context_dir = _frozen_split(frozen_release, frozen_revision or vintage)
+        split_manifest, context_dir = _frozen_split(frozen_release, frozen_revision)
         for name in model_registry.ENCODER_CONTEXT_FILES:
             shutil.copy2(Path(context_dir).joinpath(name), path_model.joinpath(name))
     if split_manifest_path is not None:
@@ -368,7 +368,8 @@ def train(
     # ----- the publish-ready release -----
     meta = dict(
         RANDOM_SEED=cfg.seed,
-        VINTAGE=vintage,
+        MODEL_VERSION=release_tag,
+        DATA_VINTAGE=vintage,
         MODEL_CLASS="NeighborInpaintingModel",
         FEATURES=list(FEATURE_LIST),
         F_CTX=f_ctx,
@@ -453,16 +454,15 @@ def train(
     return path_model
 
 
-def package_and_publish(path_model: Path, vintage: str, *, upload: bool, release_tag: str = None) -> None:
+def package_and_publish(path_model: Path, vintage: str, *, upload: bool, release_tag: str = RELEASE_TAG) -> None:
     """Card, golden example + selftest, checksums; then optionally upload to the Hub, tagged
-    ``release_tag`` (default: ``vintage``)."""
+    ``release_tag``, the model version."""
     from ephys_atlas.publishing import package_model, publish_model
 
     features_dir = data_dir.joinpath("ea_active", vintage, "agg_full")
-    tag = release_tag or vintage
-    package_model(path_model, repo_id=REPO_ID, revision=tag, features=features_dir)
+    package_model(path_model, repo_id=REPO_ID, revision=release_tag, features=features_dir)
     if upload:
-        publish_model(path_model, repo_id=REPO_ID, revision=tag)
+        publish_model(path_model, repo_id=REPO_ID, revision=release_tag)
     else:
         _logger.info(f"not uploaded (--no-upload). Publish later with --mode publish --model-dir {path_model}")
 
@@ -470,15 +470,15 @@ def package_and_publish(path_model: Path, vintage: str, *, upload: bool, release
 # %% ---------------------------------------------------------------------------------------------
 # Inference example
 # ------------------------------------------------------------------------------------------------
-def inference(vintage: str, device, model_id: str = None) -> Path:
+def inference(release_tag: str, device, model_id: str = None) -> Path:
     """Load the published model, self-test it and predict features along a synthetic probe."""
     import matplotlib.pyplot as plt
     from ephys_atlas.anatomy import synthetic_probe
     from ephysatlas import load_pretrained
 
-    out_dir = results_dir.joinpath("channel_model_inference", vintage)
+    out_dir = results_dir.joinpath("channel_model_inference", release_tag)
     out_dir.mkdir(parents=True, exist_ok=True)
-    model = load_pretrained(model_id or REPO_ID, revision=vintage, device=device)
+    model = load_pretrained(model_id or REPO_ID, revision=release_tag, device=device)
     model.selftest()
     _logger.info(f"loaded {model.index['model_id']} ({len(model.features)} features); selftest passed")
 
@@ -533,8 +533,8 @@ def main(argv=None):
     parser.add_argument(
         "--frozen-revision",
         default=None,
-        help="train: the Hub tag of --frozen-release (default: --vintage), e.g. 2026_W41 to train "
-        "2026_W42 on the 2026_W41 split and context volumes",
+        help="train: the Hub tag (model version) of --frozen-release, e.g. 0.0.1; ignored for a "
+        "local release directory",
     )
     parser.add_argument(
         "--model",
@@ -543,7 +543,7 @@ def main(argv=None):
     )
     parser.add_argument("--model-dir", type=Path, default=None, help="publish: a packaged release directory")
     parser.add_argument("--release-tag", default=RELEASE_TAG,
-                        help="train/publish: Hub tag and release name (default: --vintage)")
+                        help="inference/train/publish: model version, the Hub tag and release name")
     parser.add_argument("--split-manifest", type=Path, default=SPLIT_MANIFEST,
                         help="train: JSON split (train_pids, validation_pids, test_pids) to use")
     args = parser.parse_args(argv)
@@ -554,7 +554,7 @@ def main(argv=None):
 
     device = torch.device(args.device) if args.device else get_device()
     if args.mode == "inference":
-        inference(args.vintage, device, model_id=args.model)
+        inference(args.release_tag, device, model_id=args.model)
     elif args.mode == "train":
         cfg = TrainConfig()
         cfg.epochs = args.epochs if args.epochs is not None else cfg.epochs
@@ -574,7 +574,7 @@ def main(argv=None):
 
         if args.model_dir is None:
             parser.error("--mode publish needs --model-dir")
-        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.release_tag or args.vintage)
+        publish_model(args.model_dir, repo_id=REPO_ID, revision=args.release_tag)
     return 0
 
 

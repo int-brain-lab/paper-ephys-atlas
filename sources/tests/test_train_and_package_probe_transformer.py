@@ -173,8 +173,10 @@ def test_overrides_reach_predictor(script):
 
 
 def test_cli_derives_split_and_output_dirs_from_the_vintage(script):
-    """Only --vintage and --data-dir are needed; the split and output folders follow from them."""
-    args = script.parse_args(["--vintage", "2026_W39", "--data-dir", "/tmp/features"])
+    """--vintage, --model-version and --data-dir suffice; the split and output folders follow."""
+    args = script.parse_args(
+        ["--vintage", "2026_W39", "--model-version", "0.0.1", "--data-dir", "/tmp/features"]
+    )
     assert args.split_dir == SCRIPT_PATH.parent / "splits" / "2026_W39"
     assert args.out_dir == Path("/tmp/features") / "models" / "2026_W39_probe_transformer"
     assert args.seeds == script.SEEDS
@@ -211,7 +213,7 @@ def test_check_split_dir_points_at_the_split_script_when_missing(script, tmp_pat
 
 def test_package_release_writes_the_public_manifest(script, trained_runs, tmp_path):
     """The root manifest carries what load_pretrained dispatches on and predicts with."""
-    release = script.package_release(trained_runs, tmp_path / "release")
+    release = script.package_release(trained_runs, tmp_path / "release", "0.0.1")
     index = json.loads((release / "ephysatlas_model.json").read_text())
 
     assert index["model_class"] == "ProbeTransformer"
@@ -220,7 +222,9 @@ def test_package_release_writes_the_public_manifest(script, trained_runs, tmp_pa
     assert index["config"]["class_acronyms"] == ACRONYMS
     assert index["inputs"]["features"] == FEATURES
     assert index["inputs"]["position_column"] == "axial_um"
-    assert index["vintage"] == "2026_W37"
+    assert index["model_version"] == "0.0.1"
+    assert index["data_vintage"] == "2026_W37"
+    assert "vintage" not in index
     assert index["training"]["seeds"] == [42, 43]
 
     # Weights and scaler are copied; training diagnostics are not published.
@@ -234,7 +238,7 @@ def test_packaged_checksums_verify(script, trained_runs, tmp_path):
     """checksums.json covers the release and passes the loader's own verification."""
     from ephysatlas import model_registry
 
-    release = script.package_release(trained_runs, tmp_path / "release")
+    release = script.package_release(trained_runs, tmp_path / "release", "0.0.1")
     assert model_registry.verify_checksums(release, missing_ok=False) is True
 
 
@@ -246,13 +250,13 @@ def test_package_release_rejects_seeds_with_different_label_spaces(script, tmp_p
         save_dir / "SEED01", 43, labels={"ids": [315, 549], "acronyms": ["Isocortex", "TH"]}
     )
     with pytest.raises(ValueError, match="cannot form one ensemble"):
-        script.package_release(save_dir, tmp_path / "release")
+        script.package_release(save_dir, tmp_path / "release", "0.0.1")
 
 
 def test_package_release_needs_trained_seeds(script, tmp_path):
     """An empty output directory is a clear error, not an empty release."""
     with pytest.raises(FileNotFoundError, match="train first"):
-        script.package_release(tmp_path / "empty", tmp_path / "release")
+        script.package_release(tmp_path / "empty", tmp_path / "release", "0.0.1")
 
 
 @pytest.fixture(scope="module")
@@ -277,11 +281,11 @@ def test_transformer_task_is_registered_for_publishing(publish):
 
 def test_write_card_renders_the_transformer_card(script, publish, trained_runs, tmp_path):
     """Renders with every placeholder supplied -- an unsupplied one raises KeyError by design."""
-    release = script.package_release(trained_runs, tmp_path / "release")
+    release = script.package_release(trained_runs, tmp_path / "release", "0.0.1")
     index = json.loads((release / "ephysatlas_model.json").read_text())
 
     publish.write_card(
-        release, index, "int-brain-lab/ea-decoder-channel-transformer", "2026_W37"
+        release, index, "int-brain-lab/ea-decoder-channel-transformer", "0.0.1"
     )
     card = (release / "README.md").read_text()
 
@@ -297,7 +301,7 @@ def test_packaged_release_loads_and_predicts(script, trained_runs, tmp_path):
     """End-to-end: what paper packages, ibleatools loads and predicts from."""
     from ephysatlas import load_pretrained
 
-    release = script.package_release(trained_runs, tmp_path / "release")
+    release = script.package_release(trained_runs, tmp_path / "release", "0.0.1")
     model = load_pretrained(release)
     df = _features_frame()
 

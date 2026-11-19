@@ -76,6 +76,7 @@ class TestTrainRegionClassifier(unittest.TestCase):
             FEATURES,
             self.tmp,
             vintage="2025_W39",
+            model_version="0.0.1",
             n_folds=3,
             device="cpu",
         )
@@ -100,6 +101,8 @@ class TestTrainRegionClassifier(unittest.TestCase):
         index = model_registry.read_manifest(path_model)
         self.assertEqual(index["task"], model_packaging.TASK_REGION_CLASSIFICATION)
         self.assertEqual(index["method"], "xgboost")
+        self.assertEqual(index["model_version"], "0.0.1")
+        self.assertEqual(index["data_vintage"], "2025_W39")
         self.assertEqual(index["artifacts"]["folds"], ["FOLD00", "FOLD01", "FOLD02"])
         self.assertEqual(index["config"]["classes"], CLASSES)
         self.assertTrue(model_packaging.validate_artifacts(path_model, index))
@@ -111,6 +114,24 @@ class TestTrainRegionClassifier(unittest.TestCase):
         self.assertEqual(len(out), len(self.df))
         self.assertIn("predicted_acronym", out.columns)
         self.assertFalse(np.isnan(out["fold_agreement"]).all())
+
+    def test_insertions_the_qc_marks_bad_are_dropped(self):
+        # The decoders leave out the insertions the automatic QC marks bad on any component, as
+        # the encoders do (ephysatlas.fixtures.pid_qc_filter), not the older misaligned list.
+        from unittest import mock
+
+        from ephysatlas.fixtures import misaligned_pids, pid_qc_filter
+
+        bad = next(p for p in pid_qc_filter.excluded_pids() if p not in misaligned_pids)
+        index = pd.MultiIndex.from_tuples([(bad, 0), ("good", 0)], names=["pid", "channel"])
+        df = pd.DataFrame({"rms_ap": [1.0, 2.0]}, index=index)
+        self.tmp.joinpath("ea_active", "2026_W42", "agg_full").mkdir(parents=True)
+        with (
+            mock.patch("ephysatlas.anatomy.ClassifierAtlas"),
+            mock.patch("ephysatlas.data.read_features_from_disk", return_value=df),
+        ):
+            out = self.trainer.load_region_features(self.tmp, "ea_active", "2026_W42")
+        self.assertEqual(out.index.get_level_values(0).tolist(), ["good"])
 
 
 class TestSelectPresentFeatures(unittest.TestCase):

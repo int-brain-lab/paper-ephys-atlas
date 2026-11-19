@@ -19,6 +19,7 @@ import ephysatlas.regionclassifier  # viterbi()
 
 PROJECT = 'ea_active'
 VINTAGE = '2025_W39'
+MODEL_VERSION = '0.0.1'  # version of the trained model, its Hub tag
 LOWQ = ephysatlas.fixtures.misaligned_pids
 
 
@@ -136,7 +137,8 @@ for i in range(n_folds):
     df_predictions.loc[test_idx, 'prediction'] = rids[np.argmax(probas, axis=1)]
     meta = dict(
         RANDOM_SEED=rs,
-        VINTAGE=VINTAGE,
+        MODEL_VERSION=MODEL_VERSION,
+        DATA_VINTAGE=VINTAGE,
         REGION_MAP="Cosmos",
         FEATURES=x_list,
         CLASSES=[int(c) for c in rids],
@@ -157,7 +159,8 @@ sklearn.metrics.ConfusionMatrixDisplay.from_predictions(df_features[TRAIN_LABEL]
 _, classifier, _, _ = train(test_idx=np.zeros(df_features.shape[0], dtype=bool))
 meta = dict(
     RANDOM_SEED=rs,
-    VINTAGE=VINTAGE,
+    MODEL_VERSION=MODEL_VERSION,
+    DATA_VINTAGE=VINTAGE,
     REGION_MAP="Cosmos",
     FEATURES=x_list,
     CLASSES=[int(c) for c in rids],
