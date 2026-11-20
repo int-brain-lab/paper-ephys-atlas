@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpecFromSubplotSpec
+from matplotlib.ticker import MaxNLocator
 import numpy.ma as ma
 import pandas as pd
 
@@ -49,8 +50,8 @@ ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"heldout_{CHANNEL_MODEL_TAG}"
 TARGET_PID = None
 EXAMPLE_COSMOS_TOL = 0.08  # |Cosmos accuracy - median| below this
 EXAMPLE_DISTANCE_TOL = 0.3  # |distance - median| / median below this
-# Panel c: probes whose channel distance exceeds this are not drawn (the median includes them).
-PANEL_C_DISTANCE_MAX_UM = 1000.0
+# Panel c: every probe is drawn, on log-spaced bins of the channel distance from 5 µm to 5 mm.
+PANEL_C_DISTANCE_BINS_UM = np.geomspace(5.0, 5000.0, 19)  # 6 per decade: coarser bins leave gaps (20 µm channel steps)
 # The channel distance of an insertion: the median distance of its channels (ephysatlas.alignment.metrics).
 DISTANCE = "median_distance_um"
 
@@ -230,9 +231,14 @@ def plot_auto_alignment_figure(
     alignment_distance_um=None,
     acc_good=None,
     acc_suspicious=None,
+    example_summary=None,
+    overlap=None,
 ):
     """
     The auto-alignment figure.
+
+    ``example_summary`` (optional) is printed under the title of the panel-b cost matrix: the
+    example insertion's alignment scores.
 
     Panel a is a compact overview cartoon:
       histological trace -> predicted RMS LF -> recorded RMS LF
@@ -262,12 +268,12 @@ def plot_auto_alignment_figure(
     rec_rms_lf_trace = recorded_on_trace_internal_filled[:, rms_lf_idx]
 
     fig = double_column_fig()
-    fig.set_size_inches(fig.get_size_inches()[0], 8.4)
+    fig.set_size_inches(fig.get_size_inches()[0], 8.4 if overlap is None else 10.3)
 
     outer = fig.add_gridspec(
-        nrows=3,
+        nrows=3 if overlap is None else 4,
         ncols=1,
-        height_ratios=[1.15, 1.35, 1.0],
+        height_ratios=[1.15, 1.35, 1.0] if overlap is None else [1.15, 1.35, 1.0, 1.0],
         hspace=0.32,
     )
 
@@ -384,6 +390,10 @@ def plot_auto_alignment_figure(
 
     ax_cost = fig.add_subplot(gs_b[0, 0])
     im_cost = _plot_cost_matrix(ax_cost, out["cost_matrix"], out["path"])
+    if example_summary:
+        ax_cost.set_title("Alignment cost matrix", pad=9)
+        ax_cost.text(0.5, 1.012, example_summary, transform=ax_cost.transAxes, ha="center", va="bottom",
+                     fontsize=5.5)
     cbar_cost = fig.colorbar(im_cost, cax=fig.add_subplot(gs_b[0, 1]))
     cbar_cost.set_label("Cost (squared distance of the\nstandardized features)", fontsize=5.5)
     cbar_cost.ax.tick_params(labelsize=5, length=2, pad=1)
@@ -492,11 +502,100 @@ def plot_auto_alignment_figure(
     )
     panel_label(ax_c1, "c")
 
+    # ==============================================================
+    # Panel d: quality control and automated alignment over the dataset
+    # ==============================================================
+    if overlap is not None:
+        gs_d = GridSpecFromSubplotSpec(1, 3, subplot_spec=outer[3], width_ratios=[1, 1, 1.1], wspace=0.15)
+        ax_d = [fig.add_subplot(gs_d[0, k]) for k in range(2)]
+        for ax, (name, counts) in zip(ax_d, overlap.items()):
+            _plot_overlap_donut(ax, counts, name)
+        ax_key = fig.add_subplot(gs_d[0, 2])
+        _overlap_legend(ax_key)
+        panel_label(ax_d[0], "d")
+
     fig.subplots_adjust(left=0.05, right=0.985, top=0.965, bottom=0.06)
     place_panel_labels(fig)
 
     fig.savefig(save_path, dpi=dpi, bbox_inches="tight", pad_inches=0.02)
+    fig.savefig(Path(save_path).with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)
     plt.close(fig)
+
+
+# Panel d: the insertions the quality control marks bad (L3) and those the automated alignment of the
+# whole dataset (scripts/run_alignment_dataset.py) places FAR_UM or more from their recorded
+# positions, for every insertion of the release and for the Brain-Wide Map ones (Alyx tag).
+FAR_UM = 500.0
+QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
+DATASET_ALIGNMENTS = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
+PUBLIC_RELEASES = RESULTS_DIR / "paper_numbers" / "public_release_insertions_2026_11_12.json"
+OVERLAP_STYLE = {  # wedge: (label, face color, hatch color or None)
+    "bad": ("Marked bad by the quality control only", "#eb6834", None),
+    "both": ("Both", "#eb6834", "#2e8b57"),
+    "far": (f"Automated alignment ≥ {FAR_UM:.0f} µm away only", "#2e8b57", None),
+    "neither": ("Neither", "#e4e2dc", None),
+}
+
+
+def misplacement_overlap() -> dict:
+    """``{dataset: {group: count}}``: the insertions marked bad at L3, aligned FAR_UM or more from
+    their recorded positions, both, or neither; for the whole release and for the Brain-Wide Map."""
+    import json
+
+    bad = pd.read_parquet(QC_TABLE)["L3_bad"].astype(bool)
+    m = pd.read_csv(DATASET_ALIGNMENTS / "alignment_metrics.csv")
+    m = m[m["method"].eq("histology") & m["error"].isna()].set_index("pid")[DISTANCE]
+    if not bad.index.isin(m.index).all():
+        raise RuntimeError("an insertion of the QC table has no dataset-wide alignment")
+    far = m.reindex(bad.index) >= FAR_UM
+    bwm = set(json.loads(PUBLIC_RELEASES.read_text())["Brainwidemap"])
+    out = {}
+    for name, keep in (("ElectRA dataset", np.ones(len(bad), bool)), ("Brain-Wide Map", bad.index.isin(bwm))):
+        b, f = bad[keep], far[keep]
+        out[name] = {"bad": int((b & ~f).sum()), "both": int((b & f).sum()), "far": int((~b & f).sum()),
+                     "neither": int((~b & ~f).sum())}
+    return out
+
+
+def _plot_overlap_donut(ax, counts, title):
+    keys = ["far", "both", "bad", "neither"]  # "both" between the two groups it belongs to
+    vals = np.array([counts[k] for k in keys], float)
+    total = vals.sum()
+    # The three small groups centered on the right, where their labels have room.
+    start = 180.0 * vals[:3].sum() / total
+    wedges, _ = ax.pie(vals, colors=[OVERLAP_STYLE[k][1] for k in keys], startangle=start, counterclock=False,
+                       wedgeprops=dict(width=0.36, edgecolor="white", lw=0.8))
+    for w, k in zip(wedges, keys):
+        hatch = OVERLAP_STYLE[k][2]
+        if hatch:
+            w.set_hatch("//////")
+            w.set_edgecolor(hatch)
+            w.set_linewidth(0.0)
+        ang = np.deg2rad((w.theta1 + w.theta2) / 2)
+        label = f"{counts[k]} ({100 * counts[k] / total:.0f}%)"
+        if k == "neither":
+            ax.text(-1.12, 0, label, ha="right", va="center", fontsize=5.6, color="#222222")
+        else:
+            ax.text(1.1 * np.cos(ang), 1.1 * np.sin(ang), label, ha="left", va="center", fontsize=5.6,
+                    color="#222222")
+    ax.text(0, 0, f"{int(total):,}\ninsertions", ha="center", va="center", fontsize=6.0)
+    ax.set_title(title, fontsize=7, pad=2)
+    ax.set_aspect("equal")
+    ax.set_xlim(-1.9, 1.9)
+    ax.set_ylim(-1.2, 1.2)
+
+
+def _overlap_legend(ax):
+    from matplotlib.patches import Patch
+
+    handles = []
+    for k in ("bad", "both", "far", "neither"):
+        label, face, hatch = OVERLAP_STYLE[k]
+        handles.append(Patch(facecolor=face, edgecolor=hatch or "white", hatch="//////" if hatch else None,
+                             lw=0.0, label=label))
+    ax.legend(handles=handles, loc="center left", frameon=False, fontsize=6.0, handlelength=1.6,
+              handleheight=1.2, labelspacing=0.9)
+    ax.set_axis_off()
 
 
 def _plot_histology_trace(ax, xyz_trace_m, brain_atlas):
@@ -647,14 +746,19 @@ def _plot_heldout_histograms(
         ax_acc.set_yticks([])
 
     if alignment_distance_um.size:
-        # The median is over all probes; the few beyond PANEL_C_DISTANCE_MAX_UM are not drawn.
+        # Every probe, on a log axis: the tail of large distances is drawn with the rest.
         m_dist = float(np.nanmedian(alignment_distance_um))
-        shown = alignment_distance_um[alignment_distance_um <= PANEL_C_DISTANCE_MAX_UM]
-        ax_dist.hist(shown, bins=np.linspace(0, PANEL_C_DISTANCE_MAX_UM, 21))
+        bins = PANEL_C_DISTANCE_BINS_UM
+        assert alignment_distance_um.min() >= bins[0] and alignment_distance_um.max() <= bins[-1]
+        ax_dist.hist(alignment_distance_um, bins=bins)
         ax_dist.axvline(m_dist, color="black", lw=1.0, label=f"Median ({m_dist:.0f} µm)")
         ax_dist.legend(frameon=False, fontsize=5.5, loc="upper right", handlelength=1.8)
-        ax_dist.set_xlim(0, PANEL_C_DISTANCE_MAX_UM)
-        ax_dist.set_xlabel("Channel distance (µm)")
+        ax_dist.set_xscale("log")
+        ax_dist.set_xlim(bins[0], bins[-1])
+        ax_dist.set_xticks([10, 100, 1000])
+        ax_dist.set_xticklabels(["10", "100", "1,000"])
+        ax_dist.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax_dist.set_xlabel("Channel distance (µm, log scale)")
         ax_dist.set_ylabel("Number of probes")
     else:
         ax_dist.text(0.5, 0.5, "Alignment distance\nnot provided", ha="center", va="center")
@@ -732,7 +836,14 @@ def main():
         f"Beryl {row.beryl_acc:.3f}, {row[DISTANCE]:.0f} um"
     )
     debug = debug_from_result(histology_result(ALIGNMENT_DIR, pid), load_probe(pid, VINTAGE)["human_xyz"])
+    overlap = misplacement_overlap()
+    for name, c in overlap.items():
+        n = sum(c.values())
+        print(f"[auto_alignment] panel d, {name} ({n}): QC bad {c['bad'] + c['both']} ({100 * (c['bad'] + c['both']) / n:.1f}%), "
+              f">= {FAR_UM:.0f} um {c['far'] + c['both']} ({100 * (c['far'] + c['both']) / n:.1f}%), both {c['both']}, "
+              f"QC bad only {c['bad']}, far only {c['far']}, neither {c['neither']}")
     plot_auto_alignment_figure(
+        overlap=overlap,
         debug=debug,
         model=ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_TAG),
         feature_list=[str(f) for f in FEATURE_LIST],
@@ -742,6 +853,8 @@ def main():
         alignment_distance_um=metrics[DISTANCE].to_numpy(),
         acc_good=metrics["cosmos_acc_high_conf"].dropna().to_numpy(),
         acc_suspicious=metrics["cosmos_acc_low_conf"].dropna().to_numpy(),
+        example_summary=(f"Cosmos accuracy {100 * row.cosmos_acc:.0f}%, "
+                         f"channel distance {row[DISTANCE]:.0f} µm"),
     )
     print("all done")
 

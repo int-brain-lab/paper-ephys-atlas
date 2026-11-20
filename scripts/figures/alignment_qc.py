@@ -5,10 +5,11 @@ a-c. Agreement between the auto-alignment along the reconstructed histology trac
      QC and those it marks bad: Cosmos accuracy, Beryl accuracy and channel distance (median over
      the channels of each insertion).
 d-f. The same for the insertions that pass and fail the QC, as box plots.
-g.   How much more typical of other insertions' recordings each recording is at its auto-aligned
-     positions than at its recorded ones, for the insertions the auto-alignment moves by more than
-     200 um: those that pass the QC, and those a relocation check flags (post hoc, not part of the
-     QC: the auto-alignment lands far, and the recording is much more typical there).
+g.   How much better each recording fits its regions at its auto-aligned positions than at its
+     recorded ones (the QC's fit), for the insertions the auto-alignment places less than 500 um
+     from their recorded positions and for the potential misplacements (500 um or more), by QC:
+     pass, bad for the channel positions, bad for another reason. Dashed, the 95th percentile of
+     the held-out insertions that pass the QC (the threshold of the misplacement estimate).
 
 Inputs (outside the repository): the dataset-wide auto-alignment of ibleatools
 ``scripts/run_alignment_dataset.py`` (``RESULTS_DIR/alignment/dataset_<tag>``), the QC table
@@ -36,9 +37,8 @@ QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
 SPLIT_ALL = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}_all.json"  # the automatic split, before the QC
 LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
-MOVED_UM = 200.0  # panel g: insertions the auto-alignment moves by more than this
-RELOCATION_DISTANCE_Z = 1.0  # relocation check: the auto-alignment lands farther than this (robust z)
-RELOCATION_GAIN_Z = 2.5  # ... and the recording is more typical there by more than this (robust z)
+FAR_UM = 500.0  # panel g: a potential misplacement, the auto-alignment 500 um or more from the recorded positions
+GAIN_REFERENCE_QUANTILE = 0.95  # panel g: dashed line, this quantile of the gain of held-out insertions that pass the QC
 DISTANCE_MAX_UM = 2000.0
 TYPICALITY_CACHE = FIGURES_DIR / f"alignment_qc_typicality_{CHANNEL_MODEL_TAG}.csv"
 SAVE_PATH = FIGURES_DIR / "alignment_qc.pdf"
@@ -51,12 +51,6 @@ SETS = ("test", "validation", "train")
 
 def style_axes(ax):
     ax.spines[["top", "right"]].set_visible(False)
-
-
-def robust_z(x: pd.Series, ref: pd.Series) -> pd.Series:
-    med = ref.median()
-    mad = 1.4826 * (ref - med).abs().median()
-    return (x - med) / (mad if mad > 0 else ref.std())
 
 
 def typicality(d: pd.DataFrame) -> pd.Series:
@@ -99,7 +93,9 @@ def load_table() -> pd.DataFrame:
     m = pd.read_csv(ALIGNMENT_DIR / "alignment_metrics.csv")
     m = m[m["method"].eq("histology") & m["error"].isna()].set_index("pid")
     q = pd.read_parquet(QC_TABLE)
-    d = m[[DISTANCE, "cosmos_acc", "beryl_acc"]].join(q[[f"{LEVEL}_bad"]].rename(columns={f"{LEVEL}_bad": "bad"}), how="inner")
+    d = m[[DISTANCE, "cosmos_acc", "beryl_acc"]].join(
+        q[[f"{LEVEL}_bad", f"{LEVEL}_alignment"]].rename(columns={f"{LEVEL}_bad": "bad", f"{LEVEL}_alignment": "bad_positions"}),
+        how="inner")
     split = json.loads(SPLIT_ALL.read_text())
     which = {p: s for s in SETS for p in split[f"{s}_pids"]}
     d["set"] = [which.get(p, "") for p in d.index]
@@ -143,45 +139,48 @@ def plot_by_qc(ax, d, column, ylabel, fmt, clip=None):
     style_axes(ax)
 
 
-def relocation_groups(d: pd.DataFrame):
-    """``(gain, {name: mask})``: the typicality gain of every insertion, the insertions that pass the
-    QC and that the auto-alignment moves by more than MOVED_UM (``moved_pass``), and those the
-    relocation check flags (``relocation``; post hoc, not part of the QC). The check: distance z on
-    the held-out insertions (training insertions on their own, in-sample, reference) beyond
-    RELOCATION_DISTANCE_Z, and gain z, on those insertions, beyond RELOCATION_GAIN_Z."""
+def typicality_groups(d: pd.DataFrame):
+    """``(gain, groups, reference)``: the typicality gain of every insertion; the groups of panel g,
+    ``(label, mask, color)``: the insertions the auto-alignment places less than FAR_UM from their
+    recorded positions, and the potential misplacements (FAR_UM or more) that pass the QC, that it
+    marks bad for their channel positions, and that it marks bad for another reason; and the
+    GAIN_REFERENCE_QUANTILE of the gain of the held-out insertions that pass the QC."""
     gain = typicality(d).reindex(d.index)
-    dist = d[DISTANCE]
-    trained = d["set"].eq("train") & ~d["bad"]
-    dz = robust_z(dist, dist[d["set"].eq("test")]).where(~trained, robust_z(dist, dist[trained]))
-    far = dz > RELOCATION_DISTANCE_Z
-    gz = robust_z(gain, gain[far])
-    has_gain = gain.notna()
-    return gain, {"moved_pass": (dist > MOVED_UM) & ~d["bad"] & has_gain,
-                  "relocation": far & (gz > RELOCATION_GAIN_Z) & has_gain}
+    far = d[DISTANCE] >= FAR_UM
+    has = gain.notna()
+    groups = [
+        (f"< {FAR_UM:.0f}", ~far & has, GREY),
+        (f"≥ {FAR_UM:.0f}\nQC pass", far & ~d["bad"] & has, BLUE),
+        (f"≥ {FAR_UM:.0f}\nQC bad\n(positions)", far & d["bad_positions"] & has, ORANGE),
+        (f"≥ {FAR_UM:.0f}\nQC bad\n(other)", far & d["bad"] & ~d["bad_positions"] & has, ORANGE),
+    ]
+    held_pass = d["set"].isin(["test", "validation"]) & ~d["bad"] & has
+    return gain, groups, float(gain[held_pass].quantile(GAIN_REFERENCE_QUANTILE))
 
 
 def plot_typicality(ax, d):
-    gain, masks = relocation_groups(d)
-    groups = [
-        (f"QC pass,\ndistance > {MOVED_UM:.0f} µm", masks["moved_pass"], BLUE),
-        ("Relocation check\n(post hoc)", masks["relocation"], AQUA),
-    ]
-    data = [gain[m].dropna().to_numpy() for _, m, _ in groups]
-    bp = ax.boxplot(data, positions=range(len(groups)), widths=0.5, patch_artist=True, showfliers=False,
+    gain, groups, reference = typicality_groups(d)
+    data = [gain[m].to_numpy() for _, m, _ in groups]
+    bp = ax.boxplot(data, positions=range(len(groups)), widths=0.55, patch_artist=True, showfliers=False,
                     medianprops=dict(color=INK, lw=0.9), whiskerprops=dict(lw=0.6), capprops=dict(lw=0.6))
     rng = np.random.default_rng(2)
     for k, ((label, mask, c), v, patch) in enumerate(zip(groups, data, bp["boxes"])):
         patch.set(facecolor=c, alpha=0.35, edgecolor=c, lw=0.6)
-        ax.scatter(k + rng.uniform(-0.15, 0.15, len(v)), v, s=2, color=c, lw=0, alpha=0.7, zorder=3)
-        extra = f"\n{int((mask & d['bad']).sum())} QC bad" if k == 1 else ""
-        ax.text(k, 1.0, f"n = {len(v)}{extra}", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
-                fontsize=4.8, color=MUTED)
+        ax.scatter(k + rng.uniform(-0.17, 0.17, len(v)), v, s=1.2 if len(v) > 300 else 2, color=c, lw=0,
+                   alpha=0.5 if len(v) > 300 else 0.7, zorder=3)
+        ax.text(k, 1.0, f"n = {len(v)}\n{np.median(v):+.2f}", transform=ax.get_xaxis_transform(),
+                ha="center", va="bottom", fontsize=4.6, color=MUTED)
     ax.axhline(0, color=GREY, lw=0.6)
-    ax.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=5)
+    # Dashed: the threshold of the misplacement estimate (explained in the caption).
+    ax.axhline(reference, color=GREY, lw=0.6, ls=(0, (3, 2)))
+    ax.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=4.8)
     ax.set_xlim(-0.6, len(groups) - 0.4)
-    ax.set_ylabel("More typical at the auto-alignment\n(gain in the fit to the regions)")
+    ax.set_xlabel("Channel distance (µm)")
+    # The QC's fit is a correlation (recording vs regional reference, mean over features and bands),
+    # so the gain is a difference of correlations.
+    ax.set_ylabel("Gain in fit at the auto-alignment\n(Δ correlation with the regional reference)")
     style_axes(ax)
-    return groups
+    return groups, reference
 
 
 def make_figure(save_path: Path = SAVE_PATH):
@@ -203,7 +202,7 @@ def make_figure(save_path: Path = SAVE_PATH):
     plot_ecdf(ax_c, d, DISTANCE, "Channel distance (µm)", "{:.0f} µm", clip=DISTANCE_MAX_UM)
     ax_c.set_xlim(0, DISTANCE_MAX_UM)
     ax_c.set_xticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", "≥2000"])
-    gs2 = GridSpecFromSubplotSpec(1, 4, subplot_spec=outer[1], wspace=0.75, width_ratios=[1.0, 1.0, 1.0, 1.25])
+    gs2 = GridSpecFromSubplotSpec(1, 4, subplot_spec=outer[1], wspace=0.75, width_ratios=[1.0, 1.0, 1.0, 2.0])
     ax_d, ax_e, ax_f, ax_g = (fig.add_subplot(gs2[i]) for i in range(4))
     plot_by_qc(ax_d, d, "cosmos_acc", "Cosmos accuracy", "{:.2f}")
     ax_d.set_ylim(0, 1.02)
@@ -212,9 +211,13 @@ def make_figure(save_path: Path = SAVE_PATH):
     plot_by_qc(ax_f, d, DISTANCE, "Channel distance (µm)", "{:.0f}", clip=DISTANCE_MAX_UM)
     ax_f.set_ylim(0, DISTANCE_MAX_UM * 1.02)
     ax_f.set_yticks([0, 500, 1000, 1500, 2000], ["0", "500", "1000", "1500", "≥2000"])
-    groups = plot_typicality(ax_g, d)
-    print("[alignment_qc] typicality groups:",
-          {g[0].split(chr(10))[0]: (int(g[1].sum()), int((g[1] & d["bad"]).sum())) for g in groups})
+    groups, reference = plot_typicality(ax_g, d)
+    gain = typicality(d).reindex(d.index)
+    print(f"[alignment_qc] panel g reference line: {reference:.3f}")
+    for label, mask, _ in groups:
+        g = gain[mask]
+        print(f"[alignment_qc] panel g {label.replace(chr(10), ' '):32s} n={len(g):4d} median gain {g.median():+.3f} "
+              f"positive {int((g > 0).sum())} above reference {int((g > reference).sum())}")
     for ax, lab in zip((ax_a, ax_b, ax_c, ax_d, ax_e, ax_f, ax_g), "abcdefg"):
         panel_label(ax, lab)
     place_panel_labels(fig)
