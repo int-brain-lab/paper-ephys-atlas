@@ -94,7 +94,8 @@ class TestSpatialReleaseLayout(unittest.TestCase):
 
         self.meta = dict(
             RANDOM_SEED=0,
-            VINTAGE="2026_W26",
+            MODEL_VERSION="0.0.1",
+            DATA_VINTAGE="2026_W26",
             MODEL_CLASS="NeighborInpaintingModel",
             FEATURES=FEATURES,
             F_CTX=f_ctx,
@@ -305,7 +306,8 @@ class TestSpatialReleaseLoadsAndPredicts(unittest.TestCase):
         self.query = slice_.loc[:, ["x", "y", "z"]].head(16)
         self.meta = dict(
             RANDOM_SEED=0,
-            VINTAGE="2026_W26",
+            MODEL_VERSION="0.0.1",
+            DATA_VINTAGE="2026_W26",
             MODEL_CLASS="NeighborInpaintingModel",
             FEATURES=features,
             F_CTX=f_ctx,

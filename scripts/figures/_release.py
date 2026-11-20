@@ -200,7 +200,7 @@ def legacy_channel_config(wrapper) -> dict:
         "data": {
             "project": data.get("project", "ea_active"),
             "agg": data.get("agg", "agg_full"),
-            "vintage": wrapper.index.get("vintage"),
+            "vintage": wrapper.index["data_vintage"],
         },
         "context": {
             "n_cell_pcs": int(context.get("n_cell_pcs", 50)),
@@ -217,12 +217,12 @@ def legacy_channel_config(wrapper) -> dict:
     }
 
 
-def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=CHANNEL_MODEL_TAG, *, device="cpu"):
+def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, revision=CHANNEL_MODEL_TAG, *, device="cpu"):
     """Everything the channel-level figures read off a released model.
 
     Args:
         repo_id (str): Hub repo id, or a local release directory.
-        vintage (str): Hub tag to pin.
+        revision (str): Hub tag (model version) to pin.
         device: torch device the models are moved to.
 
     Returns:
@@ -235,7 +235,7 @@ def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=CHANNEL_MODEL_TAG, *,
     """
     from ephysatlas import load_pretrained
 
-    wrapper = load_pretrained(repo_id, revision=vintage, device=str(device))
+    wrapper = load_pretrained(repo_id, revision=revision, device=str(device))
     try:
         conf_model = wrapper.load_confidence_model()
     except ValueError as err:
@@ -255,7 +255,7 @@ def channel_release(repo_id=CHANNEL_MODEL_REPO_ID, vintage=CHANNEL_MODEL_TAG, *,
         wrapper=wrapper,
         predict=wrapper.predict,
     )
-    logger.info(f"channel model {repo_id}@{vintage}: {len(release.features)} features, dir {release.dir}")
+    logger.info(f"channel model {repo_id}@{revision}: {len(release.features)} features, dir {release.dir}")
     return release
 
 
@@ -266,7 +266,7 @@ def unit_release(repo_id=UNIT_MODEL, revision=UNIT_MODEL_REVISION, *, prepared_d
     data are not published with it: they are prepared from the IBL cells aggregates (downloaded
     under ``data_dir`` on first use, needs ONE credentials) with the release's own context volumes
     and probe split, and cached in ``prepared_data_dir``, which is re-prepared automatically if it
-    was made for another vintage.
+    was made for another channel release.
 
     ``repo_id`` may also be a local release directory (for example one written by
     ``scripts/run_unit_model.py --mode train --no-upload``), to check the figures before publishing.
@@ -277,7 +277,7 @@ def unit_release(repo_id=UNIT_MODEL, revision=UNIT_MODEL_REVISION, *, prepared_d
     from ephysatlas.unit_level_encoder import Config, load_unit_model
 
     cfg = Config(
-        vintage=UNIT_DATA_VINTAGE,
+        channel_model_revision=CHANNEL_MODEL_TAG,
         data_dir=Path(data_dir),
         # One prepared-data directory per release (as scripts/run_unit_model.py): the cached arrays
         # do not record which insertions were left out.

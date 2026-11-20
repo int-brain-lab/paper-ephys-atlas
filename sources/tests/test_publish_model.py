@@ -37,7 +37,8 @@ def _make_model_dir(path_models: Path, n_folds: int = 2) -> Path:
     y = np.tile(np.arange(len(CLASSES)), 90 // len(CLASSES))
     meta_template = dict(
         RANDOM_SEED=42,
-        VINTAGE="2026_W32",
+        MODEL_VERSION="0.0.1",
+        DATA_VINTAGE="2026_W32",
         REGION_MAP="Cosmos",
         FEATURES=FEATURES,
         CLASSES=CLASSES,
@@ -107,7 +108,8 @@ def _make_encoder_dir(path_models: Path) -> Path:
     path_model.mkdir(parents=True)
     meta = dict(
         RANDOM_SEED=42,
-        VINTAGE="2026_W26",
+        MODEL_VERSION="0.0.1",
+        DATA_VINTAGE="2026_W26",
         MODEL_CLASS="NeighborInpaintingModel",
         FEATURES=FEATURES,
         D_MODEL=128,
@@ -134,8 +136,9 @@ def _make_unit_dir(path_models: Path) -> Path:
     path_model.mkdir(parents=True)
     meta = dict(
         RANDOM_SEED=0,
-        VINTAGE="2026_W42",
-        DATA_VINTAGE="2026_W41",
+        MODEL_VERSION="0.0.1",
+        DATA_VINTAGE="2026_W42",
+        CHANNEL_MODEL="int-brain-lab/ea-encoder-channel@0.0.1",
         MODEL_CLASS="UnitAutoencoder",
         FEATURES=["depolarisation_slope", "tip_val", "polarity"],
         LATENT_DIM=60,
@@ -206,6 +209,26 @@ class TestPublishScriptPackaging(unittest.TestCase):
         self.assertIn("packaging only", result.stderr)
 
 
+class TestRevisionIsTheModelVersion(unittest.TestCase):
+    """A model is published under the Hub tag its manifest names as ``model_version``."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.path_model = _make_model_dir(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_packaging_under_another_tag_is_refused(self):
+        with self.assertRaises(ValueError):
+            publishing.package_model(self.path_model, revision="0.0.2")
+
+    def test_publishing_under_another_tag_is_refused(self):
+        # Refused before anything is uploaded: no token, no network.
+        with self.assertRaises(ValueError):
+            publishing.publish_model(self.path_model, repo_id="org/repo", revision="0.0.2")
+
+
 class TestEncoderCard(unittest.TestCase):
     """``write_card`` must render a spatial-encoder card, not raise NotImplementedError.
 
@@ -226,14 +249,14 @@ class TestEncoderCard(unittest.TestCase):
 
     def test_encoder_card_renders_without_raising(self):
         self.script.write_card(
-            self.path_model, self.index, "int-brain-lab/ea-encoder-channel", "2026_W26"
+            self.path_model, self.index, "int-brain-lab/ea-encoder-channel", "0.0.1"
         )
         self.assertTrue(self.path_model.joinpath("README.md").exists())
         self.assertTrue(self.path_model.joinpath("LICENSE").exists())
 
     def test_encoder_card_states_the_defining_facts(self):
         self.script.write_card(
-            self.path_model, self.index, "int-brain-lab/ea-encoder-channel", "2026_W26"
+            self.path_model, self.index, "int-brain-lab/ea-encoder-channel", "0.0.1"
         )
         card = self.path_model.joinpath("README.md").read_text().lower()
         # The inversion that defines this family: input is a position, output is features.
@@ -252,7 +275,7 @@ class TestEncoderCard(unittest.TestCase):
         path_clf = _make_model_dir(self.tmp)
         idx = model_registry.read_manifest(path_clf)
         self.script.write_card(
-            path_clf, idx, "int-brain-lab/ea-decoder-channel-xgboost", "2026_W32"
+            path_clf, idx, "int-brain-lab/ea-decoder-channel-xgboost", "0.0.1"
         )
         self.assertIn("predicted_acronym", path_clf.joinpath("README.md").read_text())
 
@@ -293,12 +316,13 @@ class TestCardTemplates(unittest.TestCase):
             with self.subTest(builder=build.__name__):
                 path_model = build(self.tmp)
                 index = model_registry.read_manifest(path_model)
-                self.script.write_card(path_model, index, repo, index["vintage"])
+                self.script.write_card(path_model, index, repo, index["model_version"])
                 card = path_model.joinpath("README.md").read_text()
                 # The YAML frontmatter the Hub reads for licence and tags.
                 self.assertTrue(card.startswith("---\n"), card[:40])
                 self.assertIn("license: cc-by-4.0", card)
-                self.assertIn(index["vintage"], card)
+                self.assertIn(index["model_version"], card)
+                self.assertIn(index["data_vintage"], card)
                 shutil.rmtree(path_model)
 
     def test_an_unregistered_task_raises_not_implemented(self):

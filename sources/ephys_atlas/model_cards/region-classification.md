@@ -9,12 +9,12 @@ tags:
   - international-brain-lab
 ---
 
-# Ephys Atlas region classifier ({vintage}, {region_map})
+# Ephys Atlas region classifier {revision} ({region_map})
 
 Predicts the **brain region of each Neuropixels recording channel** from electrophysiological
 features alone -- no histology required. Trained by the
 [International Brain Laboratory](https://www.internationalbrainlab.com/) on the Ephys Atlas
-feature release `{vintage}`.
+feature release `{data_vintage}`.
 
 > **What you can and cannot do without IBL access.** The *model* runs for anyone. Computing
 > the *input features* from raw Neuropixels data needs `ibllib` / `ibl-neuropixel`, and the
@@ -57,7 +57,7 @@ two modes disagree on a small fraction of channels, so pick one per analysis.
 - **{n_features} features**, listed in `ephysatlas_model.json` under `inputs.features`. Every
   one must be present; `predict` raises and names anything missing.
 - Indexed by `(pid, channel)`, one row per recording channel.
-- **Must be the denoised aggregated features of vintage `{vintage}`** -- that is, the
+- **Must be the denoised aggregated features of vintage `{data_vintage}`** -- that is, the
   `raw_ephys_features_denoised.pqt` table produced by the Ephys Atlas aggregation pipeline,
   as loaded by `ephysatlas.data.read_features_from_disk`. Units are baked into that table by
   the pipeline (RMS features in dB, `spike_count` in log2), so feeding raw features, or
@@ -101,5 +101,5 @@ which the feature transformer relies on).
 
 ## Citation
 
-Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`,
-feature vintage `{vintage}`.
+Please cite the International Brain Laboratory Ephys Atlas. Model id `{model_id}`, version `{revision}`,
+feature vintage `{data_vintage}`.

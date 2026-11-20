@@ -24,6 +24,7 @@ import fnmatch
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -306,10 +307,9 @@ def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
     and summary statistics are published.
 
     Args:
-        meta (dict): Training metadata -- ``VINTAGE`` (the release tag), ``DATA_VINTAGE``,
-            ``FEATURES`` (the phenotype features), ``LATENT_DIM``, ``N_TYPES``, ``N_SUBTYPES``,
-            ``PROJECT`` and, when available, the ``CHANNEL_MODEL`` the context volumes and split
-            come from.
+        meta (dict): Training metadata -- ``FEATURES`` (the phenotype features), ``LATENT_DIM``,
+            ``N_TYPES``, ``N_SUBTYPES``, ``PROJECT`` and the ``CHANNEL_MODEL`` (``repo@version``)
+            the context volumes and split come from.
         path_model (Path): Model directory, scanned for the artifacts actually present.
 
     Returns:
@@ -361,7 +361,6 @@ def _blocks_unit_encoding(meta: dict, path_model: Path) -> dict:
                 "and covariances are global"
             ),
             "source_model": meta.get("CHANNEL_MODEL"),
-            "data_vintage": meta.get("DATA_VINTAGE"),
         },
         "readout": {
             "method": "members",
@@ -407,6 +406,21 @@ TASK_BUILDERS = {
 }
 
 
+def check_versions(model_version: str, data_vintage: str) -> None:
+    """Refuse a model version that is not ``X.Y.Z`` or a data vintage that is not ``YYYY_Www``.
+
+    The model version is the Hub tag a model is published under; the data vintage is the feature
+    release it was trained on. Their formats keep the two from being swapped.
+
+    Raises:
+        ValueError: Naming the value that is not in its format.
+    """
+    if not re.fullmatch(r"\d+\.\d+\.\d+", str(model_version)):
+        raise ValueError(f"model version {model_version!r} is not X.Y.Z, e.g. 0.0.1")
+    if not re.fullmatch(r"\d{4}_W\d{2}", str(data_vintage)):
+        raise ValueError(f"data vintage {data_vintage!r} is not YYYY_Www, e.g. 2026_W42")
+
+
 def write_manifest(
     path_model: Path,
     meta: dict,
@@ -432,7 +446,8 @@ def write_manifest(
         path_model (Path): Model directory to write the manifest into, and to scan for
             artifacts. Optionally holds a ``folds/`` subdirectory.
         meta (dict): Training metadata in the UPPER_CASE ``meta.yaml``-style shape (``MODEL_CLASS``,
-            ``VINTAGE``, ``FEATURES`` ...) that the ``_blocks_*`` task builders read from.
+            ``MODEL_VERSION``, ``DATA_VINTAGE``, ``FEATURES`` ...) that the ``_blocks_*`` task
+            builders read from.
         task (str, optional): Task discriminator. Inferred from ``MODEL_CLASS`` if omitted.
         method (str, optional): Semantic label for the approach -- ``"xgboost"``,
             ``"transformer"``, ``"ridge"``, ``"regionmean"``, ``"hierarchical_gmm"``. Distinct from
@@ -449,9 +464,11 @@ def write_manifest(
         dict: The manifest, also written to ``path_model/ephysatlas_model.json``.
 
     Raises:
-        ValueError: If the task cannot be inferred, or has no registered builder.
+        ValueError: If the task cannot be inferred, or has no registered builder, or a version is
+            not in its format (see :func:`check_versions`).
     """
     path_model = Path(path_model)
+    check_versions(meta["MODEL_VERSION"], meta["DATA_VINTAGE"])
 
     model_class = meta.get("MODEL_CLASS")
     task = task or MODEL_CLASS_TASKS.get(model_class)
@@ -469,7 +486,8 @@ def write_manifest(
         "model_id": path_model.name,
         "task": task,
         "model_class": model_class,
-        "vintage": meta["VINTAGE"],
+        "model_version": meta["MODEL_VERSION"],
+        "data_vintage": meta["DATA_VINTAGE"],
         # `artifacts` is supplied by the task builder below -- its roles differ per family.
         "training": {
             "random_seed": meta.get("RANDOM_SEED"),
@@ -837,8 +855,8 @@ def upload_model(
 
     Creates the repository (private) if it does not exist, pushes the folder to ``main``, then tags
     that commit with ``revision``. Uploading to ``main`` and tagging on top is deliberate: ``main``
-    always holds the recommended model, while each vintage tag is an immutable revision a paper can
-    cite. Pushing straight to a vintage branch would leave ``main`` empty, so ``load_pretrained``
+    always holds the recommended model, while each version tag is an immutable revision a paper can
+    cite. Pushing straight to a version branch would leave ``main`` empty, so ``load_pretrained``
     without an explicit revision would find nothing.
 
     The repository is created **private** and stays private -- make it public in the Hugging Face
@@ -847,7 +865,7 @@ def upload_model(
     Args:
         repo_id (str): Target repository, ``owner/name``.
         path_model (Path): Local model directory to upload.
-        revision (str, optional): Vintage tag to create, e.g. ``"2026_W32"``.
+        revision (str, optional): Version tag to create, e.g. ``"0.0.1"``.
         message (str, optional): Commit message.
         token (str, optional): Write-scoped access token.
         ignore_patterns (Iterable[str], optional): Glob patterns kept out of the upload.
@@ -856,7 +874,7 @@ def upload_model(
             commit every remote file the new release does not contain (the Hub never deletes
             ``.gitattributes``). Without it, files of the previous release that the new one no
             longer ships -- e.g. an old ``meta.yaml`` or training checkpoints -- stay on ``main``
-            and end up inside the new vintage tag.
+            and end up inside the new version tag.
 
     Returns:
         The value returned by ``HfApi.upload_folder``.

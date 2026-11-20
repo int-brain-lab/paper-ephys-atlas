@@ -25,8 +25,9 @@ Three modes:
     ``ephysatlas_model.json``. It is then pushed to ``int-brain-lab/ea-encoder-unit`` and tagged
     ``<release tag>`` unless ``--no-upload`` is given.
 
-    The unit model reuses the frozen context volumes and probe split of the channel-level model of
-    the data vintage, so train and publish that one first (``scripts/run_channel_model.py``), or
+    The unit model reuses the frozen context volumes and probe split of the channel-level release
+    ``CHANNEL_MODEL`` at ``CHANNEL_MODEL_REVISION``, so train and publish that one first
+    (``scripts/run_channel_model.py``), or
     point ``--channel-model`` at its local release directory. With ``AUTOENCODER_FROM`` set, the
     autoencoder and the probe split of that earlier unit release are reused and only the mixture,
     the context networks and the readout are fitted.
@@ -64,18 +65,19 @@ _logger = logging.getLogger("run_unit_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W41"  # data release: units, probe split and context volumes (channel model tag)
 RELEASE_TAG = "0.0.1"  # Hub tag (model version) of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
+CHANNEL_MODEL_REVISION = "0.0.1"  # Hub tag (model version) of CHANNEL_MODEL; ignored for a directory
 # Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
 # directory, and its tag), trained on the same data; None trains a new autoencoder.
 AUTOENCODER_FROM = None
 # The probe split to train on (make_release_split.py: insertions the QC marks bad for their
 # alignment, AP band or waveforms left out); None: the channel-level release's split.
 SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"
-# Unit tables under DATA_DIR: the cells aggregates whose unit positions follow the alignments of
-# VINTAGE (scripts/refresh_alignments.py derives them from the previous release's aggregates).
-UNIT_PROJECT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"
+# Unit tables under DATA_DIR/UNIT_PROJECT/cells_aggregates/<ephysatlas.data.CELLS_AGGREGATES_LABEL>/:
+# the cells aggregates whose unit positions follow the 2026_W41 alignments
+# (scripts/refresh_alignments.py derives them from the previous release's aggregates).
+UNIT_PROJECT = "ibl_neuropixel_brainwide_01_2026_W41"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: cuda if available, else cpu
 
@@ -85,12 +87,12 @@ data_dir = DATA_DIR
 results_dir = RESULTS_DIR
 
 
-def make_config(vintage: str, channel_model: str, release_tag: str, device=None):
+def make_config(channel_model_revision: str, channel_model: str, release_tag: str, device=None):
     """The unit-model configuration, with every path under data_dir / results_dir."""
     from ephysatlas.unit_level_encoder import Config
 
     cfg = Config(
-        vintage=vintage,
+        channel_model_revision=channel_model_revision,
         channel_model=str(channel_model),
         project=UNIT_PROJECT,
         data_dir=data_dir,
@@ -110,6 +112,8 @@ def make_config(vintage: str, channel_model: str, release_tag: str, device=None)
 # ------------------------------------------------------------------------------------------------
 def summary(bundle, test_metrics: dict, release_tag: str) -> dict:
     """The compact summary of a trained unit model, published as ``results/summary.json``."""
+    from ephysatlas.data import CELLS_AGGREGATES_LABEL
+
     cfg = bundle.cfg
     data = bundle.data
     mixture = bundle.mixture
@@ -121,8 +125,8 @@ def summary(bundle, test_metrics: dict, release_tag: str) -> dict:
     (n_train, p_train), (n_val, p_val), (n_test, p_test) = (_count(c) for c in (0, 1, 2))
     return {
         "model_name": f"hierarchical_gmm_{mixture.n_types}_types_{mixture.n_subtypes}_subtypes",
-        "release_tag": release_tag,
-        "data_vintage": cfg.vintage,
+        "model_version": release_tag,
+        "data_vintage": CELLS_AGGREGATES_LABEL,
         "architecture": {
             "modalities": list(cfg.active_modalities()),
             "modality_latent_dim": int(cfg.modality_latent_dim),
@@ -228,13 +232,13 @@ def train(
     return path_model
 
 
-def package_and_publish(path_model: Path, vintage: str, *, upload: bool) -> None:
+def package_and_publish(path_model: Path, release_tag: str, *, upload: bool) -> None:
     """Card, golden example + selftest, checksums; then optionally upload to the Hub."""
     from ephys_atlas.publishing import package_model, publish_model
 
-    package_model(path_model, repo_id=REPO_ID, revision=vintage)
+    package_model(path_model, repo_id=REPO_ID, revision=release_tag)
     if upload:
-        publish_model(path_model, repo_id=REPO_ID, revision=vintage)
+        publish_model(path_model, repo_id=REPO_ID, revision=release_tag)
     else:
         _logger.info(f"not uploaded (--no-upload). Publish later with --mode publish --model-dir {path_model}")
 
@@ -298,7 +302,8 @@ def main(argv=None):
     global data_dir, results_dir
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=("inference", "train", "publish"), default=MODE)
-    parser.add_argument("--vintage", default=VINTAGE, help="data release the model is trained on")
+    parser.add_argument("--channel-model-revision", default=CHANNEL_MODEL_REVISION,
+                        help="train: Hub tag (model version) of --channel-model")
     parser.add_argument("--release-tag", default=RELEASE_TAG, help="Hub tag of the unit-level release")
     parser.add_argument("--channel-model", default=CHANNEL_MODEL,
                         help="train: channel-level release (repo id or directory) providing context and split")
@@ -323,7 +328,7 @@ def main(argv=None):
     if args.mode == "inference":
         inference(args.release_tag, args.device, model_id=args.model)
     elif args.mode == "train":
-        cfg = make_config(args.vintage, args.channel_model, args.release_tag, device=args.device)
+        cfg = make_config(args.channel_model_revision, args.channel_model, args.release_tag, device=args.device)
         path_model = train(cfg, args.release_tag, reuse_checkpoints=args.reuse_checkpoints,
                            split_manifest_path=args.split_manifest)
         package_and_publish(path_model, args.release_tag, upload=args.upload)

@@ -29,7 +29,7 @@ from train_levels import HERE, MODEL_TAG, QC_TABLE, manifests  # noqa: E402
 VINTAGE = "2026_W42"
 # The clipping percentiles of the targets, the same for every model: those of the released model.
 PUBLISHED = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"
-REL = Path("releases") / "ea-encoder-channel" / f"{VINTAGE}_encoder"
+REL = Path("releases") / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"
 LEVELS = ("L1", "L2", "L3", "L4", "L5")
 MODELS = {m: HERE / f"{m}_s0" / REL for m in ("none",) + LEVELS}
 N_BOOT = 2000

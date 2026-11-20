@@ -2,8 +2,8 @@
 Build train / val / test PID split files for the reference training scripts.
 
 Draws a plain random 70/15/15 split over the probe insertions (PIDs) present in
-an ephys-atlas features vintage, after excluding the known misaligned probes
-(``ephysatlas.fixtures.misaligned_pids``) and any probe carrying NaN/Inf in a
+an ephys-atlas features vintage, after excluding the probes the automatic QC marks bad
+(``ephysatlas.fixtures.pid_qc_filter.excluded_pids()``) and any probe carrying NaN/Inf in a
 feature the trainers read (--no-drop_nan_features keeps them). Splitting is by
 PID, never by channel, so no probe insertion straddles two sets.
 
@@ -130,7 +130,7 @@ def pids_with_nan_features(path_features: Path) -> set[str]:
 
 
 def read_pids(path_features: Path, drop_nan_features: bool = True) -> np.ndarray:
-    """Return the unique PIDs of a features vintage, excluding misaligned probes.
+    """Return the unique PIDs of a features vintage, excluding the probes the QC marks bad.
 
     Only the (pid, channel) index is read -- columns=[] keeps the ~60 feature
     columns off the wire. We deliberately avoid
@@ -144,13 +144,13 @@ def read_pids(path_features: Path, drop_nan_features: bool = True) -> np.ndarray
     pids = df_index.index.get_level_values("pid").unique().to_numpy()
     _logger.info("%i PIDs in %s", pids.size, file_features)
 
-    # Same blocklist filter as ephysatlas/spatial_encoder/utils.py:270-275
-    misaligned = set(ephysatlas.fixtures.misaligned_pids)
-    keep = np.array([pid not in misaligned for pid in pids])
+    # The insertions the automatic QC marks bad on any component, as the channel-level encoder.
+    excluded = set(ephysatlas.fixtures.pid_qc_filter.excluded_pids())
+    keep = np.array([pid not in excluded for pid in pids])
     _logger.info(
-        "excluded %i misaligned PIDs (of %i in the fixture), %i remain",
+        "excluded %i QC-bad PIDs (of %i in the filter), %i remain",
         np.sum(~keep),
-        len(misaligned),
+        len(excluded),
         np.sum(keep),
     )
     pids = pids[keep]
