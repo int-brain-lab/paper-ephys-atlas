@@ -58,6 +58,7 @@ class FigureConfig:
     panel_b_regions: tuple[str, ...] = ("Isocortex", "HB")
     panel_b_max_units_per_region: int = 6_000
     panel_b_axis_quantiles: tuple[float, float] = (0.005, 0.995)
+    panel_b_marginal_bins: int = 40
 
     panel_d_regions: tuple[str, ...] = ("Isocortex", "TH", "MB", "HB", "CB")
     panel_d_samples_per_unit: int = 4
@@ -456,14 +457,13 @@ def draw_panel_b(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
     height with panel a.
     """
     panel_bbox = spec.get_position(fig)
-    ax = fig.add_axes(
-        [
-            panel_bbox.x0,
-            panel_bbox.y0 + 0.08 * panel_bbox.height,
-            panel_bbox.width,
-            0.82 * panel_bbox.height,
-        ]
-    )
+    # Scatter with the marginal density of each feature per region: spike width on top, peak/trough
+    # ratio on the right.
+    x0, y0, w, h = panel_bbox.x0, panel_bbox.y0 + 0.08 * panel_bbox.height, panel_bbox.width, 0.82 * panel_bbox.height
+    main_w, main_h, gap = 0.78 * w, 0.76 * h, 0.015 * h
+    ax = fig.add_axes([x0, y0, main_w, main_h])
+    ax_top = fig.add_axes([x0, y0 + main_h + gap, main_w, h - main_h - gap], sharex=ax)
+    ax_right = fig.add_axes([x0 + main_w + gap, y0, w - main_w - gap, main_h], sharey=ax)
 
     region_data, names = _panel_b_raw_data(
         data,
@@ -514,9 +514,39 @@ def draw_panel_b(fig, spec, data, cfg, fig_cfg, ba, negative_mask):
     ax.set_xlim(float(xlo), float(xhi))
     ax.set_ylim(float(ylo), float(yhi))
 
-    legend = ax.legend(
+    # Marginal densities of each region (all its negative-dominant units shown in the scatter).
+    x_bins = np.linspace(float(xlo), float(xhi), fig_cfg.panel_b_marginal_bins + 1)
+    y_bins = np.linspace(float(ylo), float(yhi), fig_cfg.panel_b_marginal_bins + 1)
+    for acronym in fig_cfg.panel_b_regions:
+        pts, color = region_data[acronym]["points"], region_data[acronym]["color"]
+        dx, _ = np.histogram(pts[:, 0], bins=x_bins, density=True)
+        dy, _ = np.histogram(pts[:, 1], bins=y_bins, density=True)
+        ax_top.stairs(dx, x_bins, color=color, lw=1.0, fill=True, alpha=0.25)
+        ax_top.stairs(dx, x_bins, color=color, lw=1.0)
+        ax_right.stairs(dy, y_bins, color=color, lw=1.0, fill=True, alpha=0.25, orientation="horizontal")
+        ax_right.stairs(dy, y_bins, color=color, lw=1.0, orientation="horizontal")
+    for marginal in (ax_top, ax_right):
+        marginal.spines[["top", "right"]].set_visible(False)
+    ax_top.tick_params(axis="x", labelbottom=False)
+    ax_right.tick_params(axis="y", labelleft=False)
+    ax_top.set_yticks([])
+    ax_right.set_xticks([])
+    ax_top.spines["left"].set_visible(False)
+    ax_right.spines["bottom"].set_visible(False)
+    ax_top.set_ylim(0, 1.08 * ax_top.get_ylim()[1])
+    ax_right.set_xlim(0, 1.08 * ax_right.get_xlim()[1])
+
+    legend = ax_top.legend(
+        handles=[
+            plt.Line2D([0], [0], color=region_data[a]["color"], lw=2.0,
+                       label=display_region_names.get(a, a))
+            for a in fig_cfg.panel_b_regions
+        ],
         frameon=False,
-        loc="upper right",
+        loc="upper left",
+        bbox_to_anchor=(1.0, 1.08),
+        handlelength=1.0,
+        borderaxespad=0.0,
     )
 
     for legend_text, acronym in zip(
@@ -576,10 +606,43 @@ def _arrow(ax, start, end, color="black", lw=0.72):
 
 
 
-def draw_panel_c(fig, ax, mixture, seed=0):
-    """Cartoon of the unit-level model: encoders, latent, hierarchical GMM, members readout."""
+def example_unit(bundle, region: str = "Isocortex") -> dict:
+    """The panel-c example: a typical neuron of the most common putative type of ``region``.
+
+    Among the TRAIN units recorded in ``region``, the type most of them belong to (top-down
+    assignment) is taken, and the example is its member there whose standardized latent is closest
+    to the type's mean (Mahalanobis distance under the type's covariance).
+    """
+    data, mixture = bundle.data, bundle.mixture
+    region_id = BrainRegions().acronym2id(region)[0]
+    units = np.flatnonzero((data.split == 0) & (np.asarray(data.cosmos_ids) == region_id)
+                           & negative_dominant_mask(data.waveforms))
+    types, _ = mixture.assign(bundle.z_scaled[units])
+    k = int(np.bincount(types, minlength=mixture.n_types).argmax())
+    members = units[types == k]
+    diff = bundle.z_scaled[members].astype(np.float64) - mixture.types.means_[k]
+    d2 = np.einsum("nd,de,ne->n", diff, np.linalg.inv(mixture.types.covariances_[k]), diff)
+    unit = int(members[np.argmin(d2)])
+    times_path = Path(bundle.cfg.prepared_data_dir) / "stpc_times_ms.npy"
+    stpc_ms = np.load(times_path) if times_path.exists() else np.linspace(-80.0, 80.0, data.stpc.shape[1])
+    print(f"[unit_level_atlas] panel c example: unit {unit} (pid {data.pids[unit]}), type T{k}, "
+          f"{len(members)} of the {len(units)} TRAIN units of {region} in that type")
+    return {
+        "index": unit, "type": k, "pid": str(data.pids[unit]),
+        "waveform": np.asarray(data.waveforms[unit], np.float32),
+        "acg": np.asarray(data.acgs[unit], np.float32),
+        "stpc": np.asarray(data.stpc[unit], np.float32),
+        "stpc_ms": np.asarray(stpc_ms, np.float32),
+    }
+
+
+def draw_panel_c(fig, ax, bundle, seed=0):
+    """The unit-level model: encoders (inputs of a real TRAIN unit), latent, hierarchical GMM,
+    members readout."""
     ax.axis("off")
     rng = np.random.default_rng(int(seed) + 100)
+    mixture = bundle.mixture
+    unit = example_unit(bundle)
 
     modality_colors = ["tab:blue", "tab:orange", "tab:green"]
     names = ["waveform", "ACG", "pop. coupling"]
@@ -597,46 +660,28 @@ def draw_panel_c(fig, ax, mixture, seed=0):
         inset = ax.inset_axes([x0, y - h / 2, w, h])
 
         if name == "waveform":
-            t = np.linspace(-1.0, 1.0, 96)
-            channels = np.arange(20)
-            center = 9.5
-            amp = np.exp(-0.5 * ((channels - center) / 3.2) ** 2)
-
-            waveform = np.empty((20, len(t)), dtype=float)
-            for ch in range(20):
-                trough = -amp[ch] * np.exp(
-                    -0.5 * ((t + 0.10 + 0.008 * (ch - center)) / 0.12) ** 2
-                )
-                rebound = 0.43 * amp[ch] * np.exp(
-                    -0.5 * ((t - 0.24 - 0.004 * (ch - center)) / 0.18) ** 2
-                )
-                waveform[ch] = trough + rebound
-            waveform += 0.012 * rng.normal(size=waveform.shape)
-
-            lim = max(float(np.max(np.abs(waveform))), 1e-8)
+            # The unit's mean waveform on the 20 channels the encoder reads (rows, by depth), within
+            # 1 ms of the trough of the channel of largest peak-to-peak amplitude, as a heatmap in the
+            # colormap of the ACG, from the trough (dark) to the largest rebound (yellow).
+            wf = unit["waveform"]
+            main = int(np.argmax(np.ptp(wf, axis=1)))
+            trough = int(np.argmin(wf[main]))
+            half = int(round(1e-3 * bundle.cfg.waveform_sampling_rate_hz))
+            wf = wf[:, max(trough - half, 0): trough + half + 1]
             inset.imshow(
-                waveform,
+                wf,
                 aspect="auto",
                 origin="lower",
                 interpolation="nearest",
-                cmap="RdBu_r",
-                vmin=-lim,
-                vmax=lim,
+                cmap="viridis",
+                vmin=float(wf.min()),
+                vmax=float(wf.max()),
             )
 
         elif name == "ACG":
-            lag = np.linspace(-3.0, 3.0, 120)
-            rows = []
-            for r in range(10):
-                width = 0.45 + 0.06 * r
-                profile = np.exp(-0.5 * (lag / width) ** 2)
-                refractory = 1.0 - 0.88 * np.exp(-0.5 * (lag / 0.18) ** 2)
-                row = profile * refractory
-                row += 0.025 * rng.normal(size=len(lag))
-                rows.append(np.clip(row, 0.0, None))
-
+            # The 3D ACG: one autocorrelogram per firing-rate decile (rows), on log-spaced lags.
             inset.imshow(
-                np.asarray(rows),
+                unit["acg"],
                 aspect="auto",
                 origin="lower",
                 interpolation="nearest",
@@ -644,14 +689,9 @@ def draw_panel_c(fig, ax, mixture, seed=0):
             )
 
         else:
-            x = np.linspace(0, 1, 161)
-            stpc = (
-                0.48 * np.sin(4 * np.pi * x)
-                + 0.24 * np.sin(9 * np.pi * x + 0.3)
-                + 0.10 * np.cos(15 * np.pi * x)
-            )
-            stpc += 0.035 * rng.normal(size=len(x))
-            inset.plot(x, stpc, color=color, lw=1.0)
+            inset.axhline(0.0, color="0.75", lw=0.5)
+            inset.plot(unit["stpc_ms"], unit["stpc"], color=color, lw=1.0)
+            inset.set_xlim(float(unit["stpc_ms"][0]), float(unit["stpc_ms"][-1]))
 
         inset.set_xticks([])
         inset.set_yticks([])
@@ -704,7 +744,7 @@ def draw_panel_c(fig, ax, mixture, seed=0):
     ax.text(
         0.637,
         0.37,
-        f"{mixture.n_types} types, {mixture.n_subtypes} sub-types\n"
+        f"{mixture.n_types} phenotypes, {mixture.n_subtypes} variants\n"
         + r"global $\mu_{kj},\Sigma_{kj}$" + "\n"
         + r"context-conditioned $\gamma_k(x)\,\gamma_{j|k}(x)$",
         transform=ax.transAxes,
@@ -748,7 +788,7 @@ def _hierarchy_cartoon(ax, rng):
                                  edgecolor=color, lw=0.6, zorder=2))
             pts = np.c_[sx + 0.02 * rng.normal(size=5), sy + 0.014 * rng.normal(size=5)]
             ax.scatter(pts[:, 0], pts[:, 1], s=4, color=color, edgecolors="white", linewidths=0.25, zorder=3)
-        ax.text(cx - w / 2 + 0.01, cy + h / 2 - 0.02, f"type {k + 1}", fontsize=4.8, color=color,
+        ax.text(cx - w / 2 + 0.01, cy + h / 2 - 0.02, f"phenotype {k + 1}", fontsize=4.8, color=color,
                 fontweight="bold", ha="left", va="bottom", zorder=5)
     (cx, cy), _, _, _ = CARTOON_TYPES[2]
     sx, sy = cx + CARTOON_SUBTYPES[2][1][0], cy + CARTOON_SUBTYPES[2][1][1]
@@ -756,16 +796,16 @@ def _hierarchy_cartoon(ax, rng):
     ax.scatter([sx], [sy], s=16, c="red", edgecolors="black", linewidths=0.6, zorder=8)
     ax.text(0.5, 0.0, r"$p(z\mid x)=\sum_{k,j}\gamma_k(x)\,\gamma_{j|k}(x)\,\mathcal{N}(z;\mu_{kj},\Sigma_{kj})$",
             fontsize=5.0, ha="center", va="bottom")
-    ax.text(0.5, 1.0, "Global types and sub-types", fontsize=6.4, ha="center", va="bottom", transform=ax.transAxes)
+    ax.text(0.5, 1.0, "Global phenotypes and variants", fontsize=6.4, ha="center", va="bottom", transform=ax.transAxes)
     handles = [
         Line2D([0], [0], marker="o", ls="None", markerfacecolor="0.85", markeredgecolor="0.4", markersize=6.5,
-               label="type k"),
+               label="phenotype k"),
         Line2D([0], [0], marker="o", ls="None", markerfacecolor="0.6", markeredgecolor="0.3", markersize=4,
-               label="sub-type k.j"),
+               label="variant k.j"),
         Line2D([0], [0], marker="o", ls="None", markerfacecolor="red", markeredgecolor="black", markersize=4.5,
                label=r"draw from $\gamma_k(x)\,\gamma_{j|k}(x)$"),
         Line2D([0], [0], marker="o", ls="None", markerfacecolor="none", markeredgecolor="red", markersize=6,
-               label="phenotype: one of the\nsub-type's training units"),
+               label="sample: one of the\nvariant's training units"),
     ]
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=2, frameon=False, fontsize=4.6,
               handletextpad=0.3, columnspacing=0.8)
@@ -1206,7 +1246,7 @@ def make_figure(fig_cfg=FigureConfig()):
     drawn("b", draw_panel_b, fig, first[1], data, cfg, fig_cfg, ba, negative_mask)
 
     ax_c = fig.add_subplot(outer[1])
-    drawn("c", draw_panel_c, fig, ax_c, bundle.mixture, seed=fig_cfg.seed)
+    drawn("c", draw_panel_c, fig, ax_c, bundle, seed=fig_cfg.seed)
     panels["c"] = [ax_c] + panels["c"]
     drawn("d", draw_panel_d, fig, outer[2], bundle, fig_cfg)
 

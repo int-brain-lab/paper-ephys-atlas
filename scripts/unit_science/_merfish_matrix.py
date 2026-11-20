@@ -74,12 +74,12 @@ def draw(ax, fig, highlight=None, shrink_units=1000, order_by="region", size=260
     for k, col in (highlight or {}).items():
         lbl = ax.get_xticklabels()[int(np.flatnonzero(order == k)[0])]
         lbl.set_color(col); lbl.set_fontweight("bold")
-    ax.set_xlabel("putative cell type / main region / median spike width (ms)", fontsize=6)
+    ax.set_xlabel("electrophysiological phenotype / main region / median spike width (ms)", fontsize=6)
     ax.set_ylabel("MERFISH class", labelpad=10)
-    cb = fig.colorbar(im, ax=ax, fraction=0.02, pad=0.06); cb.set_label("enrichment, log2 P(type | class) / P(type)", fontsize=5.5)
+    cb = fig.colorbar(im, ax=ax, fraction=0.02, pad=0.06); cb.set_label("enrichment, log2 P(phenotype | class) / P(phenotype)", fontsize=5.5)
     for v in (0.05, 0.2, 0.4):
         ax.scatter([], [], s=size * v, color="0.5", lw=0, label=f"{v:g}")
-    leg = ax.legend(title="P(type | class)", fontsize=5, title_fontsize=5, frameon=False, loc="upper left", bbox_to_anchor=(1.13, 0.0),
+    leg = ax.legend(title="P(phenotype | class)", fontsize=5, title_fontsize=5, frameon=False, loc="upper left", bbox_to_anchor=(1.13, 0.0),
                     labelspacing=1.0, ncol=3, columnspacing=0.6)
     ax.add_artist(leg)
     ax.legend([Rectangle((0, 0), 1, 1, color=c) for c in DCOL.values()], DCOL.keys(), loc="lower center", ncol=7, frameon=False, fontsize=5.5,
