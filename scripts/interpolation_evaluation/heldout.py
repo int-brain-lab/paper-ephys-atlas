@@ -225,22 +225,31 @@ def main():
     train_xyz, train_y, train_ctx, train_pid = channel_arrays(conf_train_loader, e_mean, e_std, bilateral, pid_names)
     print(f"[data] channels: train {len(train_y)}, validation {len(val_y)}, test {len(test_y)} "
           f"({len(np.unique(test_pid))} insertions)", flush=True)
+    cached = dict(np.load(OUT / "predictions.npz")) if (OUT / "predictions.npz").exists() else {}
+    if cached and (OUT / "arrays.npz").exists():
+        # Cached predictions are per test channel: the channels must be the ones they were made on.
+        saved = np.load(OUT / "arrays.npz", allow_pickle=True)
+        assert np.array_equal(saved["test_pid"].astype(str), test_pid.astype(str)) and np.allclose(
+            saved["test_xyz"], test_xyz), "the test channels differ from those of predictions.npz: delete it"
     np.savez(OUT / "arrays.npz", test_xyz=test_xyz, test_y=test_y, test_pid=test_pid, val_xyz=val_xyz, val_y=val_y,
              val_pid=val_pid, train_xyz=train_xyz, train_y=train_y, train_pid=train_pid)
 
-    base_methods = ["Region mean baseline", "Ridge regression", "Interpolation: molecular + cellular",
-                    "Interpolation: cellular only", "Interpolation: molecular only"]
-    cached = dict(np.load(OUT / "predictions.npz")) if (OUT / "predictions.npz").exists() else {}
-    if all(m in cached for m in base_methods):
-        print("[cache] region, ridge and neural predictions from predictions.npz", flush=True)
-        preds = {m: cached[m] for m in base_methods}
-    else:
-        preds = {}
-        brain_atlas = AllenAtlas()
-        preds["Region mean baseline"] = ablation.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
+    neural_methods = ["Interpolation: molecular + cellular", "Interpolation: cellular only",
+                      "Interpolation: molecular only"]
+    base_methods = ["Region mean baseline", "Region mean baseline (Beryl)", "Ridge regression"] + neural_methods
+    # Only what predictions.npz does not hold yet is computed (a baseline added later, say).
+    preds = {m: cached[m] for m in base_methods if m in cached}
+    if preds:
+        print(f"[cache] from predictions.npz: {', '.join(preds)}", flush=True)
+    for name, mapping in (("Region mean baseline", "Cosmos"), ("Region mean baseline (Beryl)", "Beryl")):
+        if name not in preds:
+            preds[name] = ablation.RegionMeanPredictor(train_xyz, train_y, AllenAtlas(), mapping).predict(test_xyz)
+    if "Ridge regression" not in preds:
         preds["Ridge regression"] = ablation.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
+    if not all(m in preds for m in neural_methods):
         print("[neural]", flush=True)
         preds.update(neural_predictions(cfg, release, bilateral, loaders, test_xyz))
+    preds = {m: preds[m] for m in base_methods}
     print("[smoothing] test", flush=True)
     test_kde = smoothing(train_xyz, train_y, test_xyz, "test")
     print("[smoothing] validation", flush=True)
@@ -269,7 +278,8 @@ def main():
 
     print("[ceiling]", flush=True)
     test_subj, train_subj = subject_of(test_pid), subject_of(train_pid)
-    keep = ["Region mean baseline", "Ridge regression", "Gaussian KDE 200 µm", "Gaussian KDE 500 µm",
+    keep = ["Region mean baseline", "Region mean baseline (Beryl)", "Ridge regression", "Gaussian KDE 200 µm",
+            "Gaussian KDE 500 µm",
             f"Smoothing: one width chosen on validation ({one} µm)", "Smoothing: multi-scale combination, fitted on validation",
             "Smoothing: adaptive width, chosen on validation",
             "Interpolation: molecular only", "Interpolation: molecular + cellular"]

@@ -53,8 +53,9 @@ from _panel_labels import panel_label, place_panel_labels
 
 METHODS = [
     "Region mean baseline",
-    "Gaussian KDE 200 µm",
-    "Gaussian KDE 500 µm",
+    "Region mean baseline (Beryl)",
+    "Gaussian KDE 300 µm",
+    "Gaussian KDE, adaptive width",
     "Ridge regression",
     "Interpolation: cellular only",
     "Interpolation: molecular only",
@@ -63,6 +64,9 @@ METHODS = [
 COMBINED_METHOD = METHODS[-1]
 # Column titles; the text calls the model the context-conditioned neural network.
 METHOD_TITLES = {
+    "Region mean baseline": "Cosmos region average",
+    "Region mean baseline (Beryl)": "Beryl region average",
+    "Gaussian KDE, adaptive width": "Gaussian KDE,\nadaptive width",
     "Interpolation: cellular only": "Context-conditioned NN,\ncellular only",
     "Interpolation: molecular only": "Context-conditioned NN,\nmolecular only",
     "Interpolation: molecular + cellular": "Context-conditioned NN,\nmolecular + cellular",
@@ -244,8 +248,12 @@ class Predictor:
 
 
 class RegionMeanPredictor(Predictor):
-    def __init__(self, xyz_m, y, brain_atlas):
-        rid = brain_atlas.get_labels(xyz_m, mapping="Cosmos", mode="clip")
+    """The mean of the training channels in each region of ``mapping`` (Cosmos, or the finer Beryl);
+    a region without training channels takes the mean of all of them."""
+
+    def __init__(self, xyz_m, y, brain_atlas, mapping="Cosmos"):
+        self.mapping = mapping
+        rid = brain_atlas.get_labels(xyz_m, mapping=mapping, mode="clip")
         self.brain_atlas = brain_atlas
         self.global_mean = np.nanmean(y, axis=0)
         self.means = {}
@@ -255,7 +263,7 @@ class RegionMeanPredictor(Predictor):
                 self.means[int(r)] = np.nanmean(vals, axis=0)
 
     def predict(self, xyz_m, ctx_raw=None):
-        rid = self.brain_atlas.get_labels(xyz_m, mapping="Cosmos", mode="clip")
+        rid = self.brain_atlas.get_labels(xyz_m, mapping=self.mapping, mode="clip")
         return np.stack([self.means.get(int(r), self.global_mean) for r in rid]).astype(np.float32)
 
 
@@ -288,6 +296,100 @@ class GaussianKDEPredictor(Predictor):
                 den = np.sum(good * w[:, None], axis=0)
                 pred = np.divide(num, den, out=self.global_mean.copy(), where=den > 0)
                 out[i] = pred
+        return out
+
+
+class GridSmoother:
+    """Kernel regression from the training channels on a grid, so that wide kernels stay fast: the
+    training channels and the queries are binned at a quarter of the kernel width (25 to 250 um) and
+    the kernel is the Gaussian truncated to a 3-sigma ball, as in GaussianKDEPredictor; a query with
+    no training channel in its ball takes the nearest channel, as there. Against that exact version,
+    on 4,000 test channels: R2 0.3318 vs 0.3317 at 200 um, 0.3492 vs 0.3496 at 500 um.
+    (Also the smoother of scripts/interpolation_evaluation, which imports it from here.)"""
+
+    def __init__(self, xyz_m, y):
+        self.xyz = np.asarray(xyz_m, np.float64) * 1e6
+        self.y = np.asarray(y, np.float64)
+        self.tree = KDTree(self.xyz)
+
+    def predict(self, xyz_m, sigma_um, truncate=3.0):
+        from scipy.signal import fftconvolve
+
+        q_um = np.asarray(xyz_m, np.float64) * 1e6
+        step = float(np.clip(sigma_um / 4.0, 25.0, 250.0))
+        r = int(np.ceil(truncate * sigma_um / step))
+        g = np.arange(-r, r + 1) * step
+        X, Y, Z = np.meshgrid(g, g, g, indexing="ij")
+        d2 = X ** 2 + Y ** 2 + Z ** 2
+        kernel = np.where(d2 <= (truncate * sigma_um) ** 2, np.exp(-0.5 * d2 / sigma_um ** 2), 0.0)
+        pad = (r + 2) * step
+        origin = np.minimum(self.xyz.min(0), q_um.min(0)) - pad
+        shape = tuple(np.ceil((np.maximum(self.xyz.max(0), q_um.max(0)) + pad - origin) / step).astype(int) + 1)
+        flat = np.ravel_multi_index(np.floor((self.xyz - origin) / step + 0.5).astype(int).T, shape)
+        qi = tuple(np.floor((q_um - origin) / step + 0.5).astype(int).T)
+        size = int(np.prod(shape))
+        out = np.empty((len(q_um), self.y.shape[1]), np.float32)
+        empty = np.zeros(len(q_um), bool)
+        dens = {}
+        for j in range(self.y.shape[1]):
+            good = np.isfinite(self.y[:, j])
+            key = good.tobytes() if not good.all() else "all"
+            if key not in dens:
+                dens[key] = fftconvolve(np.bincount(flat[good], minlength=size).astype(float).reshape(shape),
+                                        kernel, mode="same")[qi]
+            den = dens[key]
+            num = fftconvolve(np.bincount(flat[good], self.y[good, j], minlength=size).reshape(shape),
+                              kernel, mode="same")[qi]
+            ok = den > 1e-6
+            out[:, j] = np.where(ok, num / np.where(ok, den, 1.0), np.nan)
+            empty |= ~ok
+        if empty.any():
+            _, nearest = self.tree.query(q_um[empty], k=1)
+            sub = out[empty]
+            out[empty] = np.where(np.isfinite(sub), sub, self.y[nearest[:, 0]])
+        return out
+
+
+# The adaptive-width smoother of Figure S3 (scripts/interpolation_evaluation/common.adaptive_smoothing):
+# at each location, the narrowest of these widths whose radius sigma holds at least ADAPTIVE_MIN_CHANNELS
+# training channels (the widest if none does). The 100 channels are those the validation insertions
+# chose (heldout.py; among 3 to 10,000). Widths up to ADAPTIVE_EXACT_BELOW_UM use the exact smoother,
+# wider ones the grid, as in heldout.py.
+ADAPTIVE_SIGMAS_UM = (25, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000)
+ADAPTIVE_MIN_CHANNELS = 100
+ADAPTIVE_EXACT_BELOW_UM = 500
+
+
+class AdaptiveKDEPredictor(Predictor):
+    def __init__(self, xyz_m, y, sigmas_um=ADAPTIVE_SIGMAS_UM, min_channels=ADAPTIVE_MIN_CHANNELS,
+                 exact_below_um=ADAPTIVE_EXACT_BELOW_UM):
+        self.xyz = np.asarray(xyz_m, np.float64)
+        self.y = np.asarray(y, np.float64)
+        self.sigmas = sorted(sigmas_um)
+        self.min_channels = int(min_channels)
+        self.exact_below_um = exact_below_um
+        self.tree = KDTree(self.xyz)
+
+    def width_index(self, q):
+        """Index into self.sigmas of the width each query uses."""
+        counts = np.stack([self.tree.query_radius(q, r=s * 1e-6, count_only=True) for s in self.sigmas], axis=1)
+        enough = counts >= self.min_channels
+        return np.where(enough.any(axis=1), enough.argmax(axis=1), len(self.sigmas) - 1)
+
+    def predict(self, xyz_m, ctx_raw=None):
+        q = np.asarray(xyz_m, np.float64)
+        idx = self.width_index(q)
+        out = np.empty((len(q), self.y.shape[1]), dtype=np.float32)
+        grid = None
+        for k, sigma in enumerate(self.sigmas):
+            sel = idx == k
+            if not sel.any():
+                continue
+            if sigma <= self.exact_below_um:
+                out[sel] = GaussianKDEPredictor(self.xyz, self.y, sigma).predict(q[sel])
+            else:
+                grid = grid or GridSmoother(self.xyz, self.y)
+                out[sel] = grid.predict(q[sel], sigma)
         return out
 
 
@@ -946,7 +1048,7 @@ def plot_supplementary_view(
                 None,
             )
 
-    fig = plt.figure(figsize=(15.5, 6.8))
+    fig = plt.figure(figsize=(17.5, 6.8))
     gs = fig.add_gridspec(
         len(display_features),
         len(METHODS) + 2,
@@ -1292,23 +1394,29 @@ def main():
             train_y,
             brain_atlas,
         ),
-        METHODS[1]: GaussianKDEPredictor(
+        METHODS[1]: RegionMeanPredictor(
             train_xyz,
             train_y,
-            200,
+            brain_atlas,
+            mapping="Beryl",
         ),
+        # The single width the validation insertions chose (300 um; heldout.py), and the adaptive width.
         METHODS[2]: GaussianKDEPredictor(
             train_xyz,
             train_y,
-            500,
+            300,
         ),
-        METHODS[3]: RidgePredictor(
+        METHODS[3]: AdaptiveKDEPredictor(
+            train_xyz,
+            train_y,
+        ),
+        METHODS[4]: RidgePredictor(
             train_ctx,
             train_xyz,
             train_y,
             cfg.ridge_alpha,
         ),
-        METHODS[4]: NeuralPredictor(
+        METHODS[5]: NeuralPredictor(
             merfish_model,
             bilateral_ctx_manager,
             bank_xyz,
@@ -1322,7 +1430,7 @@ def main():
             radius_um=cfg.radius_um,
             m_max=cfg.m_max,
         ),
-        METHODS[5]: NeuralPredictor(
+        METHODS[6]: NeuralPredictor(
             agea_model,
             bilateral_ctx_manager,
             bank_xyz,
@@ -1336,7 +1444,7 @@ def main():
             radius_um=cfg.radius_um,
             m_max=cfg.m_max,
         ),
-        METHODS[6]: NeuralPredictor(
+        METHODS[7]: NeuralPredictor(
             released_combined,
             base_ctx_manager,
             release_bank_xyz,
@@ -1357,11 +1465,11 @@ def main():
     # ================================================================
     score_map = {}
 
-    for method in METHODS[:4]:
+    for method in METHODS[:5]:
         print(f"Evaluating {method}")
         pred = predictors[method].predict(
             test_xyz,
-            test_ctx if method == METHODS[3] else None,
+            test_ctx if method == METHODS[4] else None,
         )
         score_map[method] = r2_per_feature(
             test_y,
@@ -1373,8 +1481,8 @@ def main():
 
     # Bilateral modality-ablation models.
     for method, model in {
-        METHODS[4]: merfish_model,
-        METHODS[5]: agea_model,
+        METHODS[5]: merfish_model,
+        METHODS[6]: agea_model,
     }.items():
         print(f"Evaluating {method} on the bilateral context, as the release predicts")
         score_map[method] = r2_per_feature(
@@ -1397,7 +1505,7 @@ def main():
 
     # Canonical released combined model: exact release test loader.
     print(
-        f"Evaluating {METHODS[6]} using released model "
+        f"Evaluating {METHODS[7]} using released model "
         f"revision={cfg.vintage}"
     )
     release_xyz, release_y, _ = loader_arrays(
@@ -1406,12 +1514,12 @@ def main():
         release_e_std,
         base_ctx_manager,
     )
-    score_map[METHODS[6]] = r2_per_feature(
+    score_map[METHODS[7]] = r2_per_feature(
         release_y,
         release.wrapper.predict_xyz(release_xyz),
     )
     print(
-        f"  mean R2 = {np.nanmean(score_map[METHODS[6]]):.4f}"
+        f"  mean R2 = {np.nanmean(score_map[METHODS[7]]):.4f}"
     )
 
     save_scores(

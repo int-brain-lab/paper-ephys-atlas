@@ -17,6 +17,7 @@ from _release import interpolation_evaluation_dir as EVAL_DIR  # noqa: E402
 # Method -> row label.
 ROWS = {
     "Region mean baseline": "Region mean (Cosmos)",
+    "Region mean baseline (Beryl)": "Region mean (Beryl)",
     "Gaussian KDE 200 µm": r"Gaussian smoothing, 200\,$\mu$m",
     "Gaussian KDE 500 µm": r"Gaussian smoothing, 500\,$\mu$m",
     "Smoothing: one width chosen on validation (300 µm)": r"Gaussian smoothing, one width (300\,$\mu$m)$^a$",

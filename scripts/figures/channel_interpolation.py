@@ -20,7 +20,7 @@ from typing import Optional
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle, ConnectionPatch
+from matplotlib.patches import ConnectionPatch, FancyBboxPatch, Rectangle
 from matplotlib.gridspec import GridSpecFromSubplotSpec
 from matplotlib.lines import Line2D
 
@@ -80,8 +80,8 @@ FIG_HEIGHT_IN = 7.7
 # Panel a titles: what each map is and where it comes from (one line per row of the title).
 PANEL_A_TITLES = (
     "Sparse electrophysiological\nmeasurements\n(International Brain Laboratory)",
-    "Cellular densities\n(Allen Brain Cell Atlas)",
-    "Molecular densities\n(Allen Gene\nExpression Atlas)",
+    "Cell type densities\n(Allen Brain Cell Atlas)",
+    "Gene expression densities\n(Allen Gene\nExpression Atlas)",
     "Dense\nelectrophysiological atlas",
 )
 
@@ -222,6 +222,76 @@ def _draw_empty_matrix(ax, xy, width, height, color, rows=4, cols=7, lw=0.8):
                     lw=lw,
                 )
             )
+
+
+def _round_box(ax, x0, y0, w, h, text="", *, edgecolor="black", facecolor="white", textcolor="black",
+               fontsize=6.0, lw=0.9, zorder=2, va="center", text_y=None):
+    """A rounded box in axes coordinates, with centred text."""
+    ax.add_patch(
+        FancyBboxPatch(
+            (x0, y0), w, h, transform=ax.transAxes,
+            boxstyle="round,pad=0.0,rounding_size=0.03",
+            facecolor=facecolor, edgecolor=edgecolor, lw=lw, zorder=zorder,
+        )
+    )
+    if text:
+        ax.text(x0 + w / 2, y0 + h / 2 if text_y is None else text_y, text, transform=ax.transAxes,
+                ha="center", va=va, color=textcolor, fontsize=fontsize, zorder=zorder + 1)
+
+
+def _cartoon_arrow(ax, start, end, color="black", lw=0.9):
+    ax.annotate("", xy=end, xytext=start, xycoords="axes fraction",
+                arrowprops=dict(arrowstyle="-|>", lw=lw, color=color, mutation_scale=7,
+                                shrinkA=0, shrinkB=0))
+
+
+# Panel b model cartoon: where the input arrows land (axes fraction of the model axes).
+MODEL_QUERY_IN = (0.0, 0.70)
+MODEL_NEIGHBOR_IN = (0.0, 0.30)
+MODEL_OUT = (1.0, 0.50)
+
+
+def _draw_model_cartoon(ax):
+    """The context-conditioned neural network of panel b: the query token (molecular/cellular
+    context) attends to the neighbour tokens (their recorded features) in two cross-attention
+    blocks, and a prediction head reads out the features at the query voxel."""
+    ax.axis("off")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    # Token embeddings (two-layer MLPs).
+    _round_box(ax, 0.00, 0.62, 0.21, 0.16, "Query\nencoder", edgecolor="red", textcolor="red", fontsize=4.8)
+    _round_box(ax, 0.00, 0.22, 0.21, 0.16, "Neighbor\nencoder", edgecolor="green", textcolor="green",
+               fontsize=4.8)
+    # Cross-attention block, applied twice.
+    bx0, by0, bw, bh = 0.26, 0.08, 0.49, 0.84
+    _round_box(ax, bx0, by0, bw, bh, edgecolor="0.25", facecolor="0.95", lw=0.9, zorder=1)
+    ax.text(bx0 + bw / 2, by0 + bh - 0.03, "Cross-attention block", transform=ax.transAxes, ha="center",
+            va="top", fontsize=5.6, zorder=3)
+    ax.text(bx0 + bw - 0.02, by0 + 0.025, r"$\times$2", transform=ax.transAxes, ha="right", va="bottom",
+            fontsize=6.4, fontweight="bold", zorder=3)
+    # Inside: the query token attends to the neighbour tokens (line width ~ attention weight), and the
+    # attended values pass through a feed-forward layer.
+    q_xy = (bx0 + 0.07, 0.70)
+    k_x, k_y = bx0 + 0.22, np.linspace(0.26, 0.56, 5)
+    weights = np.array([0.15, 0.55, 1.0, 0.35, 0.10])
+    for y, w in zip(k_y, weights):
+        ax.plot([q_xy[0], k_x], [q_xy[1], y], transform=ax.transAxes, color="0.3", lw=0.25 + 1.3 * w,
+                alpha=0.3 + 0.65 * w, zorder=3, solid_capstyle="round")
+    ax.scatter([q_xy[0]], [q_xy[1]], s=14, color="red", transform=ax.transAxes, zorder=4,
+               edgecolors="white", linewidths=0.4)
+    ax.scatter(np.full(len(k_y), k_x), k_y, s=9, color="green", transform=ax.transAxes, zorder=4,
+               edgecolors="white", linewidths=0.3)
+    ax.text(q_xy[0], q_xy[1] + 0.06, "query", transform=ax.transAxes, fontsize=4.8, va="bottom",
+            ha="center", color="red", zorder=4)
+    ax.text(k_x, k_y[0] - 0.05, "neighbors", transform=ax.transAxes, fontsize=4.8, va="top",
+            ha="center", color="green", zorder=4)
+    _round_box(ax, bx0 + 0.32, 0.40, 0.155, 0.20, "Feed-\nforward", fontsize=5.0, zorder=4)
+    _cartoon_arrow(ax, (k_x + 0.02, 0.50), (bx0 + 0.32, 0.50), lw=0.7)
+    # Prediction head (two-layer MLP).
+    _round_box(ax, 0.81, 0.39, 0.19, 0.22, "Prediction\nhead", fontsize=5.2)
+    _cartoon_arrow(ax, (0.21, 0.70), (bx0, 0.70), color="red")
+    _cartoon_arrow(ax, (0.21, 0.30), (bx0, 0.30), color="green")
+    _cartoon_arrow(ax, (bx0 + bw, 0.50), (0.81, 0.50))
 
 
 def plot_ephys_atlas_interpolation_summary(
@@ -446,7 +516,7 @@ def plot_ephys_atlas_interpolation_summary(
         1,
         5,
         subplot_spec=outer[1],
-        width_ratios=[1.45, 0.86, 0.16, 0.72, 0.92],
+        width_ratios=[1.40, 0.80, 0.08, 1.30, 0.62],
         wspace=0.10,
     )
 
@@ -473,7 +543,7 @@ def plot_ephys_atlas_interpolation_summary(
     ax_in.text(
         0.5,
         0.78,
-        "Molecular/cellular PCs\nat the query voxel",
+        "Cell type and gene expression\nPCs at the query voxel",
         ha="center",
         va="center",
         color="red",
@@ -504,28 +574,12 @@ def plot_ephys_atlas_interpolation_summary(
 
     ax_arr.axis("off")
 
-    ax_model.axis("off")
-    ax_model.add_patch(
-        Rectangle(
-            (0.06, 0.28),
-            0.88,
-            0.44,
-            transform=ax_model.transAxes,
-            facecolor="black",
-        )
-    )
-    ax_model.text(
-        0.5,
-        0.5,
-        "Context-conditioned\nneural network",
-        color="white",
-        ha="center",
-        va="center",
-    )
+    _draw_model_cartoon(ax_model)
+    ax_model.set_title("Context-conditioned neural network", pad=2)
 
     ax_out.axis("off")
     ax_out.text(
-        0.64,
+        0.56,
         0.72,
         "Predicted ephys\nat the query voxel",
         ha="center",
@@ -533,40 +587,40 @@ def plot_ephys_atlas_interpolation_summary(
         color="red",
     )
 
-    for y_src, y_dst in (
-        (0.70, 0.60),
-        (0.30, 0.40),
+    for y_src, xy_dst, color in (
+        (0.66, MODEL_QUERY_IN, "red"),
+        (0.20, MODEL_NEIGHBOR_IN, "green"),
     ):
         fig.add_artist(
             ConnectionPatch(
                 xyA=(0.92, y_src),
                 coordsA=ax_in.transAxes,
-                xyB=(0.06, y_dst),
+                xyB=xy_dst,
                 coordsB=ax_model.transAxes,
                 arrowstyle="->",
-                lw=1.25,
-                color="black",
-                mutation_scale=10,
+                lw=1.1,
+                color=color,
+                mutation_scale=9,
             )
         )
 
     fig.add_artist(
         ConnectionPatch(
-            xyA=(0.94, 0.50),
+            xyA=MODEL_OUT,
             coordsA=ax_model.transAxes,
-            xyB=(0.30, 0.50),
+            xyB=(0.12, 0.47),
             coordsB=ax_out.transAxes,
             arrowstyle="->",
-            lw=1.25,
+            lw=1.1,
             color="black",
-            mutation_scale=10,
+            mutation_scale=9,
         )
     )
 
     _draw_empty_vector(
         ax_out,
-        (0.38, 0.42),
-        0.52,
+        (0.16, 0.42),
+        0.80,
         0.10,
         "red",
     )
