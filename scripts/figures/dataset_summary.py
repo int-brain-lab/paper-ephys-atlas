@@ -1227,18 +1227,21 @@ def _draw_panel_g_spike_count(ax):
     trace = noise / noise.std()
     tk = np.arange(-30, 31) / fs * 1e3  # +-1 ms
     shape = -np.exp(-0.5 * (tk / 0.12) ** 2) + 0.35 * np.exp(-0.5 * ((tk - 0.35) / 0.2) ** 2)
-    detected = [9, 31, 52, 70, 88]  # ms
-    small = [20, 61]  # below the threshold: not counted
+    detected = [8, 36, 56, 74, 92]  # ms; no spike from 9 to 35 ms, where the threshold label sits
+    small = [46, 83]  # below the threshold: not counted
     for t0, amp in [(d, rng.uniform(7.0, 9.5)) for d in detected] + [(s, rng.uniform(2.2, 2.8)) for s in small]:
         i0 = int(t0 * fs / 1e3)
         trace[i0 - 30:i0 + 31] += amp * shape
     ax.plot(t_ms, trace, color="0.2", lw=0.3)
     ax.axhline(-thr, color="0.45", lw=0.7, ls=(0, (3, 2)))
-    ax.text(34.0, -thr - 0.5, "threshold, 4 × RMS", fontsize=5.6, ha="left", va="top", color="0.35")
+    ax.text(22.0, -thr - 0.5, "threshold\n4 × RMS", fontsize=5.0, ha="center", va="top", color="0.35",
+            linespacing=1.0)
     ymax = trace.max() + 1.5
     ax.scatter(detected, np.full(len(detected), ymax), marker="|", s=28, lw=0.9, color="black", zorder=5)
-    ax.text(0, ymax + 1.4, f"{len(detected)} detected spikes in {1000 * dur_s:.0f} ms\n"
-            f"= {len(detected) / dur_s:.0f} spikes/s", fontsize=6.0, ha="left", va="bottom", linespacing=1.1)
+    # Centered over the trace, clear of the y axis.
+    ax.text(t_ms[-1] / 2, ymax + 1.4, f"{len(detected)} detected spikes in {1000 * dur_s:.0f} ms\n"
+            f"= {len(detected) / dur_s:.0f} spikes/s", fontsize=5.0, ha="center", va="bottom",
+            multialignment="center", linespacing=1.1)
     ax.set_xlim(0, t_ms[-1])
     ax.set_ylim(trace.min() - 1.0, ymax + 7.0)
     ax.set_xlabel("Time (ms)")
