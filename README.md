@@ -33,7 +33,6 @@ types and their sub-types, whose weights depend on the molecular context at the 
 | `scripts/make_release_split.py` | the automatic split of a release (before and after the QC) |
 | `scripts/interpolation_evaluation/` | held-out accuracy of the interpolation: ceiling, smoothing, sampling density, five-fold cross-validation, the interpolation-methods table |
 | `scripts/qc_retraining/` | the channel-level model retrained per QC level (STAR Methods, Choice of the level) |
-| `scripts/single_model/` | one model for both localization settings (STAR Methods) |
 | `scripts/unit_models/ae_dim_sweep/` | reconstruction against the autoencoders' code size |
 | `scripts/mouse_cohort.py` | the mice of the release and the sex checks (STAR Methods, Mice) |
 | `scripts/dataset_numbers.py`, `scripts/paper_numbers.py` | every number of the text, from the outputs above |
