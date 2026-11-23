@@ -62,7 +62,7 @@ Clone the repository
 git clone https://github.com/int-brain-lab/paper-ephys-atlas.git
 ```
 
-Activate your environment of choice (usually a conda `iblenv` as described here: https://github.com/int-brain-lab/iblenv).
+Activate your environment of choice (usually a conda `iblenv` as described here: https://github.com/int-brain-lab/iblenv). It needs Python 3.12 or newer, as ibleatools does.
 ```bash
 conda activate iblenv
 ```

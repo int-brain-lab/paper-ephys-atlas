@@ -12,7 +12,6 @@ summary (mean and SD over seeds of the mean held-out R2, overall and per feature
 are cached next to interpolation_ablation's ablations. About 10 minutes per training on a laptop GPU.
 """
 import csv
-import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +39,7 @@ def main():
     cfg = ablation.Config()
     release, release_dir, release_config, split_manifest, stats = ablation._resolve_verified_release(cfg)
     ablation._apply_release_settings(cfg, release_config)
-    cfg.release_tag = hashlib.sha1(Path(release_dir).joinpath("checksums.json").read_bytes()).hexdigest()[:12]
+    cfg.release_tag = ablation.release_training_key(release_dir)
     cfg.use_positions = bool(ablation.load_released_combined_model(release_dir=release_dir, preprocessing_stats=stats, device=cfg.device).use_positions)
 
     base = ContextAtlasManager(

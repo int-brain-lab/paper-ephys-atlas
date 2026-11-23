@@ -51,8 +51,27 @@ EVAL = RESULTS_DIR / "interpolation_evaluation" / TAG  # scripts/interpolation_e
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
 DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{TAG}.json"
 OUT = RESULTS_DIR / "paper_numbers" / f"paper_numbers_{TAG}.json"
+CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
+
+
+def release_time() -> float:
+    """When the channel-level release ``TAG`` was made (seconds since the epoch): the local release
+    directory it was published from, when there is one, else its commit on the Hugging Face Hub.
+    Without either (offline, no local release), 0: no output is treated as stale."""
+    local = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{TAG}_encoder" / "checksums.json"
+    if local.exists():
+        return local.stat().st_mtime
+    try:
+        from huggingface_hub import HfApi
+
+        return HfApi().list_repo_commits(CHANNEL_MODEL_REPO_ID, revision=TAG)[0].created_at.timestamp()
+    except Exception as err:  # offline or no such tag: report it and check nothing
+        print(f"[paper_numbers] the {TAG} release time is unknown ({err}): stale outputs are not detected")
+        return 0.0
+
+
 # Outputs older than the channel-level release were made with an earlier release: never read.
-RELEASE_TIME = (RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{TAG}_encoder" / "checksums.json").stat().st_mtime
+RELEASE_TIME = release_time()
 SCORES = ("cosmos_acc", "beryl_acc", DISTANCE)
 
 rows = []

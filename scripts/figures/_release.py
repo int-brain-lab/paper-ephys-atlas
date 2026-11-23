@@ -9,6 +9,7 @@ Model access and file locations, and one piece of style shared by every figure: 
 (:data:`COSMOS_COLORS`), set on every ``BrainRegions`` as soon as this module is imported.
 """
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -56,28 +57,49 @@ def _use_cosmos_colors() -> None:
 
 _use_cosmos_colors()
 
+def _current_local_release(path: Path, version: str):
+    """``path`` (as a string) if it holds a local release of model version ``version`` whose manifest
+    has the current keys (``model_version``, ``data_vintage``), else None.
+
+    A local copy written before the manifests carried these keys (ibleatools < 0.16.0) cannot be
+    loaded any more; it is skipped with a warning and the figures load the release from the Hub.
+    """
+    manifest = Path(path) / "ephysatlas_model.json"
+    if not manifest.is_file():
+        return None
+    index = json.loads(manifest.read_text())
+    if index.get("model_version") == version and index.get("data_vintage"):
+        return str(path)
+    logger.warning(
+        f"ignoring the local release {path}: its manifest has no model_version {version!r} and "
+        "data_vintage (it predates ibleatools 0.16.0); the release is loaded from the Hub instead"
+    )
+    return None
+
+
 # The published interpolation models, and the vintage the figures are made from.
 CHANNEL_MODEL_HUB_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
 VINTAGE = "2026_W42"  # the feature release
 # The channel-level release (Hub tag), trained on VINTAGE's insertions that pass the QC filter
 # (scripts/make_release_split.py). Its local release directory, written by
-# ``scripts/run_channel_model.py --mode train --no-upload``, is used when present, so the figures
-# can be made before the release is published on the Hub.
+# ``scripts/run_channel_model.py --mode train --no-upload``, is used when present and current
+# (see _current_local_release), so the figures can be made before the release is published on the
+# Hub; otherwise the release is loaded from the Hub.
 CHANNEL_MODEL_TAG = "0.0.1"  # model versions are semantic (0.0.1, ...), unlike the year_Www data releases
 CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{CHANNEL_MODEL_TAG}_encoder")
 CHANNEL_MODEL_REPO_ID = (
-    str(CHANNEL_MODEL_LOCAL_RELEASE) if CHANNEL_MODEL_LOCAL_RELEASE.is_dir() else CHANNEL_MODEL_HUB_REPO_ID
+    _current_local_release(CHANNEL_MODEL_LOCAL_RELEASE, CHANNEL_MODEL_TAG) or CHANNEL_MODEL_HUB_REPO_ID
 )
 # The unit-level release, trained on the units of UNIT_DATA_VINTAGE (the cells aggregates; their
 # positions are those of VINTAGE) that pass the QC filter, with the channel release's context
 # volumes and split. Its local release directory, written by
-# ``scripts/run_unit_model.py --mode train --no-upload``, is used when present, as for the
-# channel model.
+# ``scripts/run_unit_model.py --mode train --no-upload``, is used when present and current, as for
+# the channel model.
 UNIT_DATA_VINTAGE = "2026_W41"
 UNIT_MODEL_REVISION = "0.0.1"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
-UNIT_MODEL = str(UNIT_MODEL_LOCAL_RELEASE) if UNIT_MODEL_LOCAL_RELEASE.is_dir() else UNIT_MODEL_REPO_ID
+UNIT_MODEL = _current_local_release(UNIT_MODEL_LOCAL_RELEASE, UNIT_MODEL_REVISION) or UNIT_MODEL_REPO_ID
 # The release's prepared unit data (one directory per release, as scripts/run_unit_model.py).
 UNIT_PREPARED_DATA_DIR = DATA_DIR.joinpath("unit_level_model_data", f"prepared_data_{UNIT_MODEL_REVISION}")
 
@@ -91,8 +113,48 @@ RELEASE_SPLITS = {
 def release_excluded_pids(model: str = "channel") -> list:
     """The insertions the ``"channel"`` or ``"unit"`` release was trained and scored without, as its
     split recorded them. The figures of a release use this list rather than the current QC filter, so
-    they keep showing that release's models and insertions when the filter changes."""
-    return json.loads(RELEASE_SPLITS[model].read_text())["excluded_pids"]
+    they keep showing that release's models and insertions when the filter changes.
+
+    Without the local split file (written by scripts/make_release_split.py), the channel-level list
+    is read from the published release's ``split.json``, which carries the same list. The unit-level
+    release does not publish it.
+    """
+    path = RELEASE_SPLITS[model]
+    if path.exists():
+        return json.loads(path.read_text())["excluded_pids"]
+    if model != "channel":
+        raise FileNotFoundError(f"{path}: the {model}-level split, written by scripts/make_release_split.py")
+    from ephysatlas.model_registry import resolve_model
+
+    release_dir = resolve_model(CHANNEL_MODEL_HUB_REPO_ID, revision=CHANNEL_MODEL_TAG)
+    return json.loads(Path(release_dir).joinpath("split.json").read_text())["excluded_pids"]
+
+
+# The files of a channel-level release that the context ablations are trained from: the network,
+# its neighbour bank, the context volumes, the preprocessing statistics and the split.
+RELEASE_TRAINING_FILES = (
+    "spatial_encoder.pt",
+    "neighbor_bank.npz",
+    "agea_vol_pca.npy",
+    "merfish_vol_pca.npy",
+    "preprocessing/channel_stats.npz",
+    "split.json",
+)
+
+
+def release_training_key(release_dir) -> str:
+    """A 12-digit key of the release's training files (:data:`RELEASE_TRAINING_FILES`), from the
+    checksums in its ``checksums.json``: the folder of the ablation checkpoints trained against it.
+
+    Only these files count, so re-publishing the same model with a new card, license or manifest
+    keeps the key and the checkpoints are reused rather than retrained.
+    """
+    files = {f["path"]: f["hash"] for f in json.loads(Path(release_dir, "checksums.json").read_text())["files"]}
+    missing = [name for name in RELEASE_TRAINING_FILES if name not in files]
+    if missing:
+        raise ValueError(f"{release_dir}: checksums.json lists none of {missing}")
+    text = "\n".join(f"{name} {files[name]}" for name in RELEASE_TRAINING_FILES)
+    return hashlib.sha1(text.encode()).hexdigest()[:12]
 
 
 # Downloads (feature tables, unit data) go to data_dir; figures and diagnostics to figures_dir.
