@@ -47,6 +47,7 @@ MODEL = "Interpolation: molecular + cellular"
 # the folds, the single width and the adaptive rule are the ones each fold's validation insertions chose.
 RELEASE_METHODS = (
     "Region mean baseline",
+    "Region mean baseline (Beryl)",
     "Gaussian KDE 200 µm",
     "Gaussian KDE 500 µm",
     "Smoothing: one width chosen on validation (300 µm)",
@@ -61,6 +62,7 @@ RELEASE_METHODS = (
 )
 FOLD_METHODS = {
     "Region mean baseline": "Region mean baseline",
+    "Region mean baseline (Beryl)": "Region mean baseline (Beryl)",
     "Smoothing 200 µm": "Gaussian KDE 200 µm",
     "Smoothing 500 µm": "Gaussian KDE 500 µm",
     "Smoothing, width chosen on validation": "Smoothing: one width chosen on validation (300 µm)",
@@ -156,8 +158,8 @@ def fold_rows():
         # As cv_summary.py: the width and the adaptive rule chosen on the fold's validation insertions.
         val_r2 = {s: np.mean(ablation.r2_per_feature(sm["val_y"], sm[f"val::{s}"])) for s in SIGMAS_UM}
         best = max(val_r2, key=val_r2.get)
-        fp = {m: saved[f"pred::{m}"] for m in ("Region mean baseline", "Ridge regression", "cellular", "molecular",
-                                                "molecular + cellular")}
+        fp = {m: saved[f"pred::{m}"] for m in ("Region mean baseline", "Region mean baseline (Beryl)",
+                                                "Ridge regression", "cellular", "molecular", "molecular + cellular")}
         fp["Smoothing 200 µm"], fp["Smoothing 500 µm"] = sm["test::200"], sm["test::500"]
         fp["Smoothing, width chosen on validation"] = sm[f"test::{best}"]
         fp["Smoothing, adaptive width"] = adaptive_smoothing(

@@ -25,6 +25,7 @@ CEILING = "Ceiling (other mice, same place)"
 # Every method of the comparison, top to bottom, and its label.
 METHODS = {
     "Region mean baseline": "Cosmos regions",
+    "Region mean baseline (Beryl)": "Beryl regions",
     "Gaussian KDE 200 µm": "Smoothing, 200 µm",
     "Gaussian KDE 500 µm": "Smoothing, 500 µm",
     "Smoothing: one width chosen on validation (300 µm)": "Smoothing, 300 µm (val.)",
@@ -129,31 +130,33 @@ def draw_difference(ax, yi, r, color, xlim, *, fontsize=5.5, values=True, ms=2.6
 
 def draw_paired_grid(axes, colors, *, methods=None, groups=GROUPS, r2_xmax=0.6, diff_xlim=(-0.3, 0.1),
                      sparse_channels="sparse", fontsize=5.5, values=False):
-    """One row of ``axes`` per feature group and two columns that share the methods: (1) each
-    method's held-out R² on all test channels, (2) each method minus the full model on the sparsely
-    sampled test channels. Lines, 95% intervals over resamples of the test mice; with ``values``, the
-    value of each difference to its right. ``colors``: group -> color."""
+    """One row of ``axes`` per feature group, with one or two columns that share the methods: (1)
+    each method's held-out R² on all test channels, (2) if the row has a second axis, each method
+    minus the full model on the sparsely sampled test channels. Lines, 95% intervals over resamples
+    of the test mice; with ``values``, the value of each difference to its right. ``colors``: group ->
+    color. Returns the scores on all and on the sparsely sampled test channels."""
     methods = list(methods or METHODS)
     every, sparse = paired(channels="all"), paired(channels=sparse_channels)
     y = np.arange(len(methods))[::-1]
     for row, g in zip(axes, groups):
-        ax_r2, ax_sparse = row
+        ax_r2, ax_sparse = row[0], (row[1] if len(row) > 1 else None)
         for yi, m in zip(y, methods):
             r = _row(every, m, g)
             ax_r2.barh(yi, r.r2, height=0.7, color=colors[g], alpha=1.0 if m == MODEL else 0.45, lw=0)
             ax_r2.plot([r.r2_lo, r.r2_hi], [yi, yi], color="black", lw=0.7)
             ax_r2.text(0.008, yi, f"{r.r2:.2f}", va="center", ha="left", fontsize=fontsize,
                        color="white" if m == MODEL else "#222222")
-            if m != MODEL:
+            if m != MODEL and ax_sparse is not None:
                 draw_difference(ax_sparse, yi, _row(sparse, m, g), colors[g], diff_xlim, fontsize=fontsize,
                                 values=values)
-        ax_sparse.axvline(0, color="#7a7a7a", lw=0.6, zorder=0)
-        ax_sparse.set_xlim(*diff_xlim)
+        if ax_sparse is not None:
+            ax_sparse.axvline(0, color="#7a7a7a", lw=0.6, zorder=0)
+            ax_sparse.set_xlim(*diff_xlim)
+            ax_sparse.tick_params(labelleft=False)
         ax_r2.set_xlim(0, r2_xmax)
         for ax in row:
             ax.set_yticks(y)
             ax.set_ylim(-0.6, len(methods) - 0.4)
             ax.spines[["top", "right"]].set_visible(False)
         ax_r2.set_yticklabels([METHODS[m] for m in methods])
-        ax_sparse.tick_params(labelleft=False)
     return every, sparse

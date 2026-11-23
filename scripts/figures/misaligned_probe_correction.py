@@ -613,6 +613,18 @@ def plot_misaligned_probe_correction(
         col_axes.append(ax)
     ax_man_reg.set_ylim(len(depths_um) - 0.5, -0.5)
 
+    # Above each feature: the correlation over the depth rows of the recording with the prediction
+    # at the ElectRA (green) and at the manual (blue) positions (fit_summary, as main() prints it).
+    fits = fit_summary(rec_rows, aligned_rows, manual_rows, np.asarray(model.e_std, dtype=float))
+    for slot, feat in zip(slots, selected):
+        m = fits.get(feature_to_idx[feat])
+        if m is None:
+            continue
+        bb = gs_e[0, slot].get_position(fig)
+        xc = (bb.x0 + bb.x1) / 2
+        for dy, key, color in ((0.017, "r_aligned", COLOR_ELECTRA), (0.004, "r_manual", COLOR_MANUAL)):
+            fig.text(xc, bb.y1 + dy, f"r = {m[key]:.2f}", ha="center", va="bottom", fontsize=5, color=color)
+
     # Group labels above the region stripes and each set of three features.
     headers = [("Cosmos", 0, 1, ax_man_reg)] + [
         (name, slots[3 * i], slots[3 * i + 2], col_axes[3 * i])
@@ -623,7 +635,7 @@ def plot_misaligned_probe_correction(
         bb_last = gs_e[0, last_slot].get_position(fig)
         owner.text(
             (bb_first.x0 + bb_last.x1) / 2,
-            bb_first.y1 + 0.012,
+            bb_first.y1 + 0.034,  # above the correlations of each feature
             group_name,
             ha="center",
             va="bottom",

@@ -94,8 +94,8 @@ ax.set_xticks(range(len(cols))); ax.set_xticklabels([type_label(k) if k != "othe
 for t, k in zip(ax.get_xticklabels(), cols):
     if k in major:
         t.set_color(major[k]); t.set_fontweight("bold")
-ax.set_xlabel("brain-wide putative type of the unit model (no labels used)")
-ax.set_title("ground-truth class vs putative type (units)", fontsize=6.5)
+ax.set_xlabel("brain-wide phenotype of the unit model (no labels used)")
+ax.set_title("ground-truth class vs phenotype (units)", fontsize=6.5)
 panel_label(ax, "c")
 
 

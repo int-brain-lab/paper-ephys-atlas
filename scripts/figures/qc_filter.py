@@ -172,7 +172,7 @@ def plot_schematic(ax):
 
     # 1. Unusual for its regions: each band against the other insertions in the same regions.
     name, color, _ = GROUPS["regions"]
-    _heading(ax, 0.3, name, color, "each band against the other insertions\nin the same brain regions, in MADs")
+    _heading(ax, 0.3, name, color, "each band against the other\ninsertions in the same regions")
     _brain(ax, 0.5, 1.5, 12.5, 18.0)
     for x, tip in ((2.4, 6.5), (4.4, 9.0), (10.0, 5.0), (11.6, 8.0)):
         _probe(ax, x, tip, 19.5, GREY, channels=False)
@@ -186,6 +186,10 @@ def plot_schematic(ax):
     _profile(ax, 16.0, y, steps, steps + wiggle + 1.5, color, "level")
     bump = 2.4 * np.exp(-(((y - 8.5) / 2.2) ** 2))
     _profile(ax, 21.2, y, steps, steps + 0.5 * wiggle + bump, color, "shape")
+    # Legend of the two profiles: the reference of the regions, and this insertion's recording.
+    for yy, c, lab in ((22.0, GREY, "regional reference"), (21.0, color, "this insertion")):
+        ax.plot([16.0, 17.4], [yy, yy], color=c, lw=1.0)
+        ax.text(17.8, yy, lab, fontsize=4.4, color=MUTED, ha="left", va="center")
 
     # 2. More typical elsewhere: the recording placed at another depth, sideways, on another track.
     name, color, _ = GROUPS["elsewhere"]
@@ -205,34 +209,20 @@ def plot_schematic(ax):
 
     # 3. Dead or noisy channels.
     name, color, _ = GROUPS["channels"]
-    _heading(ax, 52.0, name, color, "a fifth of the channels")
+    _heading(ax, 52.0, name, color, "bad when ≥ 20% of the\nchannels are dead or noisy")
     _probe(ax, 58.5, 3.5, 19.5, color, lw=0.8)
     for yy in (6.3, 7.3, 9.3, 12.3, 15.3, 16.3):
         ax.plot(58.5, yy, marker="x", ms=2.6, mew=0.6, color=INK, zorder=7)
     ax.text(58.5, 1.6, "≥ 20% dead or noisy", fontsize=4.6, color=MUTED, ha="center", va="center")
 
-    # 4. z-scores and the level rule.
-    _heading(ax, 69.0, "MAD z-scores → levels", INK, "(x − median) / (1.4826 MAD)\nover all insertions")
-    x0, x1, zmax = 70.0, 98.0, 6.0
-    to_x = lambda z: x0 + (x1 - x0) * z / zmax  # noqa: E731
-    yl = 15.0
+    # 4. The level rule (band and position tests as robust z-scores over all insertions, in SD).
+    _heading(ax, 70.0, "Levels", INK, "band and position tests as robust\nz-scores over all insertions")
     limit, limit_position, limit_track = LEVEL_LIMITS[LEVEL]
-    ax.plot([x0, x1], [yl, yl], color=MUTED, lw=0.5)
-    for zt, lab in ((0, "0"), (limit, f"{limit} SD")):
-        ax.plot([to_x(zt)] * 2, [yl - 0.5, yl + 0.5], color=MUTED, lw=0.5)
-        ax.text(to_x(zt), yl - 1.0, lab, fontsize=4.6, color=MUTED, ha="center", va="top")
-    ax.plot([to_x(limit)] * 2, [yl + 0.5, yl + 2.6], color=MUTED, lw=0.4, ls=(0, (1.5, 1.2)))
-    example = {"regions": (0.3, 0.7, 1.2, 0.2, 0.9, 5.6), "elsewhere": (0.5, 1.1)}  # an insertion bad at L3
-    for g, zs in example.items():
-        ax.scatter([to_x(zv) for zv in zs], [yl + 1.5] * len(zs), s=9, color=GROUPS[g][1], lw=0, zorder=5)
-    ax.text(x0, yl + 3.0, "the z-scores of one insertion:\none beyond the limit", fontsize=4.6, color=MUTED, ha="left",
-            va="bottom", linespacing=1.1)
-    ax.add_patch(FancyBboxPatch((70.0, 1.5), 28.0, 8.0, boxstyle="round,pad=0,rounding_size=0.8", fc=PAPER, ec=INK,
+    ax.add_patch(FancyBboxPatch((70.0, 6.5), 28.0, 9.0, boxstyle="round,pad=0,rounding_size=0.8", fc=PAPER, ec=INK,
                                 lw=0.6))
-    ax.text(84.0, 7.6, f"Level {LEVEL}: bad when", fontsize=5.6, fontweight="bold", ha="center", va="center")
-    ax.text(84.0, 4.2, f"a band test exceeds {limit} SD, a position test\n{limit_position} SD, {100 * limit_track:.0f}% of the tracks fit as well\nas its own, a swap fits better, or ≥ 20% dead",
+    ax.text(84.0, 13.6, f"Level {LEVEL}: bad when", fontsize=5.6, fontweight="bold", ha="center", va="center")
+    ax.text(84.0, 10.0, f"a band test exceeds {limit} SD, a position test\n{limit_position} SD, {100 * limit_track:.0f}% of the tracks fit as well\nas its own, a swap fits better, or ≥ 20% of\nthe channels are dead or noisy",
             fontsize=4.7, ha="center", va="center", linespacing=1.15)
-    _arrow(ax, (84.0, 12.2), (84.0, 9.8))
     for xa, ya in ((48.6, 11.0), (63.0, 11.0)):
         _arrow(ax, (xa, ya), (xa + 1.6, ya), color=MUTED, lw=0.5, ms=4)
 
@@ -261,12 +251,12 @@ def plot_levels(ax, q: pd.DataFrame):
     for xi, L, tot in zip(x, LEVELS, total):
         ax.text(xi, tot + 2.5, f"{tot}\n({100 * tot / len(q):.0f}%)", ha="center", va="bottom", fontsize=5,
                 fontweight="bold" if L == LEVEL else "normal")
-    ax.set_xticks(x, [f"{L}\n> {LEVEL_LIMITS[L][0]:g} / {LEVEL_LIMITS[L][1]:g}\n> {LEVEL_LIMITS[L][2]:g}" for L in LEVELS], fontsize=5)
+    # The limits of each level are in the caption and the STAR Methods; the axis names the levels only.
+    ax.set_xticks(x, list(LEVELS), fontsize=5.5)
     for lab in ax.get_xticklabels():
-        if lab.get_text().startswith(LEVEL):
+        if lab.get_text() == LEVEL:
             lab.set_fontweight("bold")
-    ax.text(-0.02, -0.075, "SD", transform=ax.transAxes, ha="right", va="top", fontsize=5, color=MUTED)
-    ax.text(-0.02, -0.135, "Rank", transform=ax.transAxes, ha="right", va="top", fontsize=5, color=MUTED)
+    ax.set_xlabel("Level, from the most lenient to the strictest", fontsize=5.5)
     ax.set_ylabel(f"Insertions marked bad\n(of {len(q):,})")
     ax.set_ylim(0, total.max() * 1.28)
     style_axes(ax)

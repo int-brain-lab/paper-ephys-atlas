@@ -1,16 +1,17 @@
 """The interpolation accuracy figure: how good the channel-level interpolation is, related to the
 channel interpolation figure.
 
-(a) Every interpolation method, per feature group: its held-out R² on all test channels, and the
-    method minus the full model on the channels at sparsely sampled voxels. The top row of each
-    group is the replicability ceiling (outline) and the model (filled) on the test channels with a
-    training recording of another mouse within 50 µm, the only channels where the ceiling exists.
-(b) Gaussian spatial smoothing at every kernel width, per feature group, against the model.
-(c) The best spatial smoothers (one width, a width per feature, a combination of widths, an
+(a) Every interpolation method, per feature group: its held-out R² on all test channels (the
+    sparsely sampled channels are in f).
+(b) The replicability ceiling and the model, per feature group, on the test channels with a training
+    recording of another mouse within 50 µm, the only channels where the ceiling exists; both with
+    their 95% intervals.
+(c) Gaussian spatial smoothing at every kernel width, per feature group, against the model.
+(d) The best spatial smoothers (one width, a width per feature, a combination of widths, an
     adaptive width, the test-set oracle) and ridge regression, each minus the model, all features.
-(d, e) Replication on the five folds by session: each method minus the model on the release split,
+(e, f) Replication on the five folds by session: each method minus the model on the release split,
     on the five folds pooled (every insertion predicted by the fold that held it out) and in each
-    fold, on all test channels (d) and on the sparsely sampled ones (e).
+    fold, on all test channels (e) and on the sparsely sampled ones (f).
 
 Differences are paired (every method on the same test channels) and drawn as the method minus the
 model, so a method worse than the model is negative; lines, 95% intervals over 10,000 resamples of
@@ -103,21 +104,17 @@ def _ceiling_row(row, g, ceiling, n_methods):
 
 
 def panel_compare(axes):
-    """Every method, one row of ``axes`` per feature group: its held-out R² on all test channels
-    (left) and the method minus the model on the channels at sparsely sampled voxels (right); on
-    top, the ceiling and the model on the channels with another mouse within 50 µm."""
+    """Every method, one row of ``axes`` (one axis each) per feature group: its held-out R² on all
+    test channels. The ceiling is panel b; the sparsely sampled channels are in panel f (their
+    differences are printed here)."""
     every, sparse = interpolation_scores.draw_paired_grid(axes, COLORS, diff_xlim=DIFF_XLIM, r2_xmax=R2_XMAX)
     ceiling = interpolation_scores.bootstrap(interpolation_scores.CEILING_SET).set_index(["method", "group"])
     for row, g in zip(axes, interpolation_scores.GROUPS):
-        _ceiling_row(row, g, ceiling, len(interpolation_scores.METHODS))
         row[0].set_title(interpolation_scores.GROUP_TITLES[g], loc="left", pad=2)
-        _diff_ticks(row[1])
     for row in axes[:-1]:
         for ax in row:
             ax.tick_params(labelbottom=False)
-    axes[0][1].set_title("Channels at sparsely sampled voxels", loc="left", pad=2)
-    axes[-1][0].set_xlabel("Held-out $R^2$\n(all test channels)")
-    axes[-1][1].set_xlabel(f"Method minus\n{MODEL_LABEL} ($R^2$)")
+    axes[-1][0].set_xlabel("Held-out $R^2$ (all test channels)")
     print("[interpolation_accuracy panel a] held-out R² on all test channels; method minus model on the "
           "sparsely sampled ones [95% interval over test mice]:")
     sp = sparse.set_index(["method", "group"])
@@ -132,6 +129,36 @@ def panel_compare(axes):
     for g in ("all",) + interpolation_scores.GROUPS:
         top, model = ceiling.loc[(CEILING_NAME, g), "r2"], ceiling.loc[(MODEL, g), "r2"]
         print(f"  {g}: ceiling {top:.3f}, model {model:.3f} ({model / top:.0%} of the ceiling)")
+
+
+def panel_ceiling(ax):
+    """Per feature group, the replicability ceiling (outlined) and the model (filled) on the test
+    channels with a training channel of another mouse within 50 µm, the only channels where the
+    ceiling exists; lines, 95% intervals of each (bootstrap.csv, over resamples of the test
+    insertions)."""
+    ceiling = interpolation_scores.bootstrap(interpolation_scores.CEILING_SET).set_index(["method", "group"])
+    n = int(pd.read_csv(EVAL_DIR / "heldout" / "ceiling.csv").query("radius_um == 50").channels.iloc[0])
+    groups = ("all",) + interpolation_scores.GROUPS
+    y = np.arange(len(groups))[::-1].astype(float)
+    for yi, g in zip(y, groups):
+        top, model = ceiling.loc[(CEILING_NAME, g)], ceiling.loc[(MODEL, g)]
+        yc, ym = yi + 0.21, yi - 0.21
+        ax.barh(yc, top.r2, height=0.38, fill=False, edgecolor=CEILING_C, lw=0.7)
+        ax.plot([top.lo, top.hi], [yc, yc], color=CEILING_C, lw=0.7)
+        ax.text(top.hi + 0.012, yc, f"ceiling {top.r2:.2f}", va="center", ha="left", fontsize=5.2,
+                color=CEILING_C)
+        ax.barh(ym, model.r2, height=0.38, color=COLORS[g], lw=0)
+        ax.plot([model.lo, model.hi], [ym, ym], color="black", lw=0.7)
+        ax.text(model.hi + 0.012, ym, f"{model.r2:.2f} ({model.r2 / top.r2:.0%})", va="center",
+                ha="left", fontsize=5.2, color="#222222")
+    ax.set_yticks(y, [GROUP_NAMES[g] for g in groups])
+    for tick, g in zip(ax.get_yticklabels(), groups):
+        tick.set_color(COLORS[g])
+    ax.set_ylim(-0.6, len(groups) - 0.4)
+    ax.set_xlim(0, 0.85)
+    ax.set_xlabel(f"Held-out $R^2$ ({n:,} test channels within 50 µm of another mouse)")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.set_title("Ceiling (outline) and model (filled; % of the ceiling)", loc="left")
 
 
 def panel_sweep(ax):
@@ -209,32 +236,34 @@ def main():
     fig.set_size_inches(fig.get_size_inches()[0], FIG_HEIGHT_IN)
     outer = fig.add_gridspec(2, 1, height_ratios=[2.6, 1.0], hspace=0.3)
 
-    # a, every method; b, c, the smoothers beside it.
-    top = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[1.3, 1], wspace=0.85)
-    gs = GridSpecFromSubplotSpec(3, 2, subplot_spec=top[0, 0], hspace=0.34, wspace=0.34)
-    a_axes = [[fig.add_subplot(gs[i, j]) for j in range(2)] for i in range(3)]
+    # a, every method; b, the ceiling, and c, d, the smoothers beside it.
+    top = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[0], width_ratios=[0.8, 1], wspace=0.75)
+    gs = GridSpecFromSubplotSpec(3, 1, subplot_spec=top[0, 0], hspace=0.34)
+    a_axes = [[fig.add_subplot(gs[i, 0])] for i in range(3)]
     panel_compare(a_axes)
     panel_label([ax for row in a_axes for ax in row], "a")
-    gs = GridSpecFromSubplotSpec(2, 1, subplot_spec=top[0, 1], hspace=0.62)
-    ax_b, ax_c = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[1, 0])
-    panel_sweep(ax_b)
-    panel_best(ax_c)
+    gs = GridSpecFromSubplotSpec(3, 1, subplot_spec=top[0, 1], height_ratios=[0.75, 1, 1], hspace=0.75)
+    ax_b, ax_c, ax_d = (fig.add_subplot(gs[i, 0]) for i in range(3))
+    panel_ceiling(ax_b)
+    panel_sweep(ax_c)
+    panel_best(ax_d)
     panel_label(ax_b, "b")
     panel_label(ax_c, "c")
+    panel_label(ax_d, "d")
 
     gs = GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[1], wspace=0.3)
-    ax_d, ax_e = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+    ax_e, ax_f = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
     every = paired(channels="all").iloc[0]
     sparse = paired(channels="sparse").iloc[0]
     pooled, pooled_sparse = (paired("five folds pooled", c).iloc[0] for c in ("all", "sparse"))
-    panel_replication(ax_d, "all", "All test channels")
-    panel_replication(ax_e, "sparse", "Channels at sparsely sampled voxels")
-    ax_e.tick_params(labelleft=False)
-    panel_label(ax_d, "d")
+    panel_replication(ax_e, "all", "All test channels")
+    panel_replication(ax_f, "sparse", "Channels at sparsely sampled voxels")
+    ax_f.tick_params(labelleft=False)
     panel_label(ax_e, "e")
+    panel_label(ax_f, "f")
 
     fig.subplots_adjust(left=0.13, right=0.965, top=0.975, bottom=0.075)
-    # The legend of d and e, under them.
+    # The legend of e and f, under them.
     handles = [Line2D([], [], color="#222222", marker="o", ms=2.6, lw=0.8,
                       label=f"Release split ({every.insertions} test insertions, {every.mice} mice; "
                             f"sparse: {sparse.test_channels:,} channels)"),
@@ -242,9 +271,9 @@ def main():
                       label=f"Five folds pooled ({pooled.insertions} insertions, {pooled.mice} mice; "
                             f"sparse: {pooled_sparse.test_channels:,} channels)"),
                Line2D([], [], color="#a0a0a0", marker="|", ms=4, mew=0.6, ls="none", label="Each fold")]
-    box_d, box_e = ax_d.get_position(), ax_e.get_position()
+    box_e, box_f = ax_e.get_position(), ax_f.get_position()
     fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=5.5, handlelength=1.6,
-               columnspacing=1.2, bbox_to_anchor=((box_d.x0 + box_e.x1) / 2, box_d.y0 - 0.05))
+               columnspacing=1.2, bbox_to_anchor=((box_e.x0 + box_f.x1) / 2, box_e.y0 - 0.05))
     place_panel_labels(fig)
     fig.savefig(SAVE_PATH, bbox_inches="tight", pad_inches=0.02)
     fig.savefig(SAVE_PATH.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=0.02)

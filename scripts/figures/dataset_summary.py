@@ -303,8 +303,8 @@ DISPLAY_FEATURE_NAMES = {
     "psd_alpha": "Alpha-band power\nspectral density",
     "psd_gamma": "Gamma-band power\nspectral density",
     "rms_ap": "Root mean square\naction potential",
-    "alpha_mean": "Mean spike\nmagnitude",
-    "alpha_std": "Spike magnitude\nSD",
+    "alpha_mean": "Mean localization\namplitude",
+    "alpha_std": "Localization\namplitude SD",
     "spike_width_secs": "Spike width",
     "peak_to_trough_ratio_log": "Peak-to-trough\nratio (log)",
 }
@@ -314,6 +314,11 @@ DISPLAY_FEATURE_NAMES = {
 # 20 um), and the length of its scale bar.
 CHANNEL_ROW_UM = 10.0
 SCALE_BAR_UM = 1000.0
+# Panel i: the Cosmos and Beryl region stripes left of the feature columns (in column units; the
+# features sit at 0 .. n-1).
+REGION_STRIPE_X = (-2.9, -1.8)
+REGION_STRIPE_W = 0.95
+REGION_LABEL_PT = 4.2  # font size of the acronyms
 
 # Row 3 (panels i and j): title height in axes fraction, above the two-line group labels of i.
 TITLE_Y_ROW3 = 1.21
@@ -636,7 +641,8 @@ def _plot_probe_feature_panel(
       - thin borders separate every feature column
       - thicker borders separate feature groups
       - rows are drawn at their distance along the probe (Neuropixels 1.0: two channels every
-        20 um, so 10 um per channel row); excluded rows (outside the brain) stay as grey gaps
+        20 um, so 10 um per channel row), every channel with a position, in or outside the brain;
+        missing values stay grey
       - no y ticks: a scale bar gives the distance along the probe
       - group labels sit directly above the heatmap
       - the panel title is placed higher to avoid overlap with group labels
@@ -666,13 +672,9 @@ def _plot_probe_feature_panel(
     if np.any(valid_xyz):
         rids[valid_xyz] = brain_atlas.get_labels(xyz_eval[valid_xyz], mapping=mapping, mode="clip")
 
+    # Every channel with a position is drawn, including those in fiber tracts, ventricles and
+    # outside the brain: the alignment and the localization use them too.
     keep = valid_xyz.copy()
-    root_ids = _root_region_ids(brain_atlas)
-    if root_ids:
-        keep &= ~np.isin(
-            rids,
-            np.asarray(sorted(root_ids), dtype=int),
-        )
 
     valid_indices = np.flatnonzero(keep)
 
@@ -722,13 +724,48 @@ def _plot_probe_feature_panel(
         extent=[-0.5, z.shape[1] - 0.5, bottom_um, top_um],
     )
 
+    # Left of the features: the Cosmos and Beryl regions of the same channel rows (atlas colors,
+    # black outside the brain), each a stripe with the acronyms of its longer runs.
+    # Vector rectangles, one per run of a region: images side by side are merged into one bitmap in
+    # the PDF, which turns the gap between the stripes into a gray line.
+    from matplotlib.patches import Rectangle
+
+    region_x = {"Cosmos": REGION_STRIPE_X[0], "Beryl": REGION_STRIPE_X[1]}
+    um_per_pt = (bottom_um - top_um) / (ax.get_position().height * fig.get_figheight() * 72)
+    for name, x0 in region_x.items():
+        id_rows = np.full(last - first + 1, -1, dtype=int)  # -1: no channel on this row
+        id_rows[valid_indices - first] = brain_atlas.get_labels(xyz_eval[valid_indices], mapping=name, mode="clip")
+        edges = np.flatnonzero(np.diff(id_rows)) + 1
+        for start, stop in zip(np.r_[0, edges], np.r_[edges, len(id_rows)]):
+            rid = int(id_rows[start])
+            if rid == -1:
+                color = "0.85"  # as missing values in the heatmap
+            elif rid == 0:
+                color = "black"  # outside the brain
+            else:
+                color = brain_atlas.regions.get(rid).rgb[0] / 255.0
+            y0 = top_um + start * CHANNEL_ROW_UM
+            height = (stop - start) * CHANNEL_ROW_UM
+            ax.add_patch(Rectangle((x0 - REGION_STRIPE_W / 2, y0), REGION_STRIPE_W, height, facecolor=color,
+                                   edgecolor="none", lw=0, zorder=2))
+            if rid <= 0:
+                continue
+            acronym = brain_atlas.regions.id2acronym(rid)[0]
+            # The acronym only where it fits inside its run (so labels never overlap).
+            if acronym == "root" or height < len(acronym) * REGION_LABEL_PT * 0.65 * um_per_pt + 2 * CHANNEL_ROW_UM:
+                continue
+            ax.text(x0, y0 + height / 2, acronym, rotation=90, ha="center", va="center",
+                    fontsize=REGION_LABEL_PT, color="black", zorder=5)
+    ax.text(np.mean(list(region_x.values())), 1.035, "Regions", transform=ax.get_xaxis_transform(),
+            ha="center", va="bottom", fontsize=6, fontweight="bold", clip_on=False)
+
     display_labels = [
         DISPLAY_FEATURE_NAMES.get(feat, feat)
         for feat in selected_features
     ]
-    ax.set_xticks(np.arange(len(selected_features)))
+    ax.set_xticks(list(region_x.values()) + list(np.arange(len(selected_features))))
     ax.set_xticklabels(
-        display_labels,
+        list(region_x) + display_labels,
         rotation=45,
         ha="right",
         rotation_mode="anchor",
@@ -741,13 +778,14 @@ def _plot_probe_feature_panel(
     ax.set_ylabel("Depth along the probe", labelpad=24)  # clear of the scale bar and its label
     # The bar sits 0.13 in left of the heatmap and its label 0.07 in further, whatever the
     # width of the feature columns.
-    column_in = ax.get_position().width * fig.get_figwidth() / z.shape[1]
-    bar_x = -0.5 - 0.13 / column_in
+    x_left = REGION_STRIPE_X[0] - REGION_STRIPE_W / 2
+    column_in = ax.get_position().width * fig.get_figwidth() / (z.shape[1] - 0.5 - x_left)
+    bar_x = x_left - 0.13 / column_in
     ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
             solid_capstyle="butt", clip_on=False)
     ax.text(bar_x - 0.07 / column_in, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
             rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
-    ax.set_xlim(-0.5, z.shape[1] - 0.5)
+    ax.set_xlim(x_left, z.shape[1] - 0.5)
     ax.spines["left"].set_visible(False)
     ax.set_xlabel("Electrophysiological feature")
 
@@ -1064,7 +1102,7 @@ def _draw_panel_d_alpha(ax):
     """
     Bottom-middle: alpha_mean / alpha_std.
 
-    The plotted quantity is the per-spike localization magnitude. The mean and
+    The plotted quantity is the per-spike localization amplitude. The mean and
     standard deviation summarize this empirical spike-wise distribution.
     """
     rng = np.random.default_rng(19)
@@ -1127,7 +1165,7 @@ def _draw_panel_d_alpha(ax):
     ax.text(
         mean,
         line_top + ymax * 0.03,
-        "Mean spike magnitude",
+        "Mean localization amplitude",
         fontsize=6.2,
         ha="center",
         va="bottom",
@@ -1153,7 +1191,7 @@ def _draw_panel_d_alpha(ax):
     ax.text(
         mean + std + 0.06,
         arrow_y,
-        "Spike\nmagnitude SD",
+        "Localization\namplitude SD",
         fontsize=6.2,
         ha="left",
         va="center",
@@ -1167,8 +1205,47 @@ def _draw_panel_d_alpha(ax):
         0,
         ymax * 1.30,
     )
-    ax.set_xlabel("Spike magnitude")
+    # The localization amplitude alpha is fitted on recordings divided by each channel's RMS (ibleatools
+    # features.py), and the point-source model predicts amplitude alpha / distance (um): RMS x um, not volts.
+    ax.set_xlabel("Localization amplitude α (RMS × µm)")
     ax.set_ylabel("Density")
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def _draw_panel_g_spike_count(ax):
+    """
+    Panel g: spike_count. A synthetic AP-band trace in units of the channel's RMS, with the spikes
+    detected on the channel: those whose trough crosses the detection threshold (4 x RMS, as
+    DARTsort is run in ibleatools features.py). Their number per second of recording is the feature
+    (log2 in the feature table). Schematic, not recorded data.
+    """
+    rng = np.random.default_rng(7)
+    fs, dur_s, thr = 30_000, 0.1, 4.0
+    n = int(fs * dur_s)
+    t_ms = np.arange(n) / fs * 1e3
+    noise = np.convolve(rng.normal(size=n + 20), np.ones(9) / 3.0, mode="same")[:n]
+    trace = noise / noise.std()
+    tk = np.arange(-30, 31) / fs * 1e3  # +-1 ms
+    shape = -np.exp(-0.5 * (tk / 0.12) ** 2) + 0.35 * np.exp(-0.5 * ((tk - 0.35) / 0.2) ** 2)
+    detected = [8, 36, 56, 74, 92]  # ms; no spike from 9 to 35 ms, where the threshold label sits
+    small = [46, 83]  # below the threshold: not counted
+    for t0, amp in [(d, rng.uniform(7.0, 9.5)) for d in detected] + [(s, rng.uniform(2.2, 2.8)) for s in small]:
+        i0 = int(t0 * fs / 1e3)
+        trace[i0 - 30:i0 + 31] += amp * shape
+    ax.plot(t_ms, trace, color="0.2", lw=0.3)
+    ax.axhline(-thr, color="0.45", lw=0.7, ls=(0, (3, 2)))
+    ax.text(22.0, -thr - 0.5, "threshold\n4 × RMS", fontsize=5.0, ha="center", va="top", color="0.35",
+            linespacing=1.0)
+    ymax = trace.max() + 1.5
+    ax.scatter(detected, np.full(len(detected), ymax), marker="|", s=28, lw=0.9, color="black", zorder=5)
+    # Centered over the trace, clear of the y axis.
+    ax.text(t_ms[-1] / 2, ymax + 1.4, f"{len(detected)} detected spikes in {1000 * dur_s:.0f} ms\n"
+            f"= {len(detected) / dur_s:.0f} spikes/s", fontsize=5.0, ha="center", va="bottom",
+            multialignment="center", linespacing=1.1)
+    ax.set_xlim(0, t_ms[-1])
+    ax.set_ylim(trace.min() - 1.0, ymax + 7.0)
+    ax.set_xlabel("Time (ms)")
+    ax.set_ylabel("AP band (× RMS)")
     ax.spines[["top", "right"]].set_visible(False)
 
 
@@ -1473,7 +1550,7 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     signal_axes = {name: _ax_at(fig, box) for name, box in SIGNAL_BOXES.items()}
     _draw_panel_d_lfp_rms(signal_axes["lfp_rms"])
     _draw_panel_d_lfp_psd(signal_axes["lfp_psd"])
-    _draw_panel_d_alpha(signal_axes["alpha"])
+    _draw_panel_g_spike_count(signal_axes["alpha"])  # panel g: the spike count (was the localization amplitude)
     _draw_panel_d_waveform(signal_axes["waveform"])
 
     # Row 3: those features along a representative probe.

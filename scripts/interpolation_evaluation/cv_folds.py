@@ -162,6 +162,8 @@ def main():
                 train_xyz, train_y, train_ctx, _ = channel_arrays(conf_train_loader, e_mean, e_std, ctx_manager, pid_names)
                 val_xyz, val_y, _, _ = channel_arrays(val_loader, e_mean, e_std, ctx_manager, pid_names)
                 done["pred::Region mean baseline"] = ablation.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
+                done["pred::Region mean baseline (Beryl)"] = ablation.RegionMeanPredictor(
+                    train_xyz, train_y, brain_atlas, "Beryl").predict(test_xyz)
                 done["pred::Ridge regression"] = ablation.RidgePredictor(train_ctx, train_xyz, train_y, cfg.ridge_alpha).predict(test_xyz, test_ctx)
                 smoother = GridSmoother(train_xyz, train_y)
                 val_kde = {"y": val_y}
@@ -175,6 +177,34 @@ def main():
                   f"({time.time() - start:.0f} s)", flush=True)
             del model, base, train_loader, val_loader, test_loader, conf_train_loader
             torch.cuda.empty_cache()
+
+    # The Beryl baseline was added after the folds were trained: for a fold that lacks it, the fold's
+    # channels are rebuilt (no network) and it is computed as the Cosmos one was.
+    for k, manifest in enumerate(folds):
+        test_npz = OUT / f"fold{k}_test.npz"
+        done = dict(np.load(test_npz, allow_pickle=True)) if test_npz.exists() else {}
+        if not done or "pred::Region mean baseline (Beryl)" in done:
+            continue
+        (_, conf_train_loader, _, test_loader, e_mean_t, e_std_t, _, _, _, _) = build_channels_plus_emptyvoxels_with_neighbors(
+            ctx_manager, ephys, positions, RADIUS_UM=tc.radius_um, M_MAX=tc.m_max, pid_names=pid_names,
+            batch_size_train=tc.batch_size_train, batch_size_eval=tc.batch_size_eval, seed=tc.seed,
+            split_manifest=manifest, return_preprocessing_stats=True,
+        )
+        e_mean, e_std = e_mean_t.cpu().numpy(), e_std_t.cpu().numpy()
+        test_xyz, _, _, test_pid = channel_arrays(test_loader, e_mean, e_std, ctx_manager, pid_names, trilinear=True)
+        assert np.array_equal(np.asarray(test_pid).astype(str), done["pid"].astype(str)), f"fold {k}: test channels differ"
+        train_xyz, train_y, _, _ = channel_arrays(conf_train_loader, e_mean, e_std, ctx_manager, pid_names)
+        cosmos = ablation.RegionMeanPredictor(train_xyz, train_y, brain_atlas).predict(test_xyz)
+        # The same training channels: the rebuilt Cosmos baseline equals the saved one up to float noise.
+        err = np.nanmax(np.abs(cosmos - done["pred::Region mean baseline"]) / np.nanstd(done["y"], axis=0))
+        dr2 = abs(np.mean(ablation.r2_per_feature(done["y"], cosmos))
+                  - np.mean(ablation.r2_per_feature(done["y"], done["pred::Region mean baseline"])))
+        assert err < 1e-2 and dr2 < 1e-4, f"fold {k}: the rebuilt Cosmos baseline differs from the saved one"
+        done["pred::Region mean baseline (Beryl)"] = ablation.RegionMeanPredictor(
+            train_xyz, train_y, brain_atlas, "Beryl").predict(test_xyz)
+        np.savez_compressed(test_npz, **done)
+        print(f"[fold {k}] Beryl baseline added (rebuilt Cosmos baseline within {err:.1e} SD and {dr2:.1e} R² "
+              "of the saved one)", flush=True)
 
     rows = []
     for k in range(N_FOLDS):
