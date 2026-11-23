@@ -19,7 +19,6 @@ computed only on held-out test probes.
 from dataclasses import dataclass
 from pathlib import Path
 import csv
-import hashlib
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -39,6 +38,7 @@ from ephys_atlas.paths import RESULTS_DIR
 # Models are loaded from the Hugging Face Hub through the shared figure helpers (a sibling module).
 from _release import (
     release_excluded_pids,
+    release_training_key,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
     VINTAGE,
@@ -1063,9 +1063,8 @@ def main():
     ) = _resolve_verified_release(cfg)
 
     _apply_release_settings(cfg, release_config)
-    cfg.release_tag = hashlib.sha1(
-        Path(release_dir).joinpath("checksums.json").read_bytes()
-    ).hexdigest()[:12]
+    # The checkpoints of the ablations trained against this release (see release_training_key).
+    cfg.release_tag = release_training_key(release_dir)
 
     print(f"[release] release: {release_dir}")
     print(f"[release] vintage: {cfg.vintage}")

@@ -17,9 +17,7 @@
 Outputs (heldout/): arrays.npz (test, validation and training channels), predictions.npz,
 scores.csv, smoothing.csv, ceiling.csv, bootstrap.csv, variogram.csv.
 """
-import hashlib
 import time
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -65,7 +63,7 @@ def setup():
     cfg = ablation.Config()
     release, release_dir, release_config, split_manifest, stats = ablation._resolve_verified_release(cfg)
     ablation._apply_release_settings(cfg, release_config)
-    cfg.release_tag = hashlib.sha1(Path(release_dir).joinpath("checksums.json").read_bytes()).hexdigest()[:12]
+    cfg.release_tag = ablation.release_training_key(release_dir)
     cfg.use_positions = bool(release.model.use_positions)
     base = ContextAtlasManager(AtlasPCAConfig(n_cell_pcs=cfg.n_cell_pcs, n_gene_pcs=cfg.n_gene_pcs),
                                regenerate_context=False, output_dir=release.context_dir)
