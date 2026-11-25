@@ -10,14 +10,19 @@ camera paths, timings and geometry are unchanged.
 
 This change is limited to the two videos, their delivery preview and supporting
 media documentation/tests. The manuscript and paper figures are outside scope.
+The validated local delivery is `build/media/electra-20261125/site/`, also
+available through `build/media/latest/site/`. Both videos, posters and the
+preview page use ElectRA. See [the delivery record](ELECTRA_DELIVERY_20261125.md)
+for checks, artifact hashes and unchanged-science evidence.
+
 Website branding is implemented separately on `ephys-atlas-web-v2` branch
 `branding/electra`. No push or publication is implied by local video generation.
 
 
-## Ubuntu typography throughout — November 12, 2026
+## Previous delivery: Ubuntu typography throughout — November 12, 2026
 
-The latest successful delivery is `build/media/ubuntu-typography-20261112/site/` on
-fractal; the local `build/media/latest/{features,sweep}.mp4` files are updated.
+The preceding successful delivery was `build/media/ubuntu-typography-20261112/site/`
+on fractal. Its scientific frames are the baseline for the ElectRA comparison.
 All presentation text uses the bundled Ubuntu Sans variable font: Condensed
 SemiBold for the brand, feature titles and panel headings; normal-width Regular
 for colorbar numbers, units and AP coordinates. Measurement labels keep tabular
