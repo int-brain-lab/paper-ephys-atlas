@@ -47,7 +47,7 @@ def annotate_frame(rgba, frame, mode, layout=None):
     image.paste(mark, (round(inset), round(12 * scale)), mark)
     draw.text(
         (round(inset + 124 * scale), round(38 * scale)),
-        "Ephys Atlas",
+        "ElectRA",
         font=brand_font(40 * scale),
         fill=CYAN,
         anchor="lt",

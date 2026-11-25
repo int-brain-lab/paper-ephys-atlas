@@ -118,7 +118,7 @@ def test_ap_uses_true_minus_and_heads_follow_native_plot_x(data):
     assert labels["LF RMS"][0] == (28 + 580 + 528) / 2
     assert labels["AP −0.10 mm"][1] == 640
     assert set(labels) == {
-        "Ephys Atlas",
+        "ElectRA",
         "LF RMS",
         "Recorded",
         "Predicted",

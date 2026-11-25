@@ -1,4 +1,18 @@
-# Ephys Atlas interactive media
+# ElectRA interactive media
+
+## ElectRA branding — November 25, 2026
+
+The project name is **ElectRA (Electrophysiology Reference Atlas)**. New captures
+use the exact mixed-case ElectRA wordmark in the existing cyan Ubuntu Sans
+Condensed SemiBold header; IBL Core attribution is preserved. The local delivery
+preview expands the name. Scientific sources, channel selection, palettes,
+camera paths, timings and geometry are unchanged.
+
+This change is limited to the two videos, their delivery preview and supporting
+media documentation/tests. The manuscript and paper figures are outside scope.
+Website branding is implemented separately on `ephys-atlas-web-v2` branch
+`branding/electra`. No push or publication is implied by local video generation.
+
 
 ## Ubuntu typography throughout — November 12, 2026
 

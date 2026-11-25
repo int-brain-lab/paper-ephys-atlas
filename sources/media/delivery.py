@@ -140,10 +140,11 @@ def make_delivery(bundle, features, sweep, output):
     (output / "delivery.json").write_text(json.dumps(result, indent=2) + "\n")
     (output / "index.html").write_text("""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ephys Atlas video preview</title>
+<title>ElectRA video preview</title>
 <style>body{font:16px system-ui;margin:32px;color:#004d89}main{max-width:1280px;margin:auto}
 video{display:block;width:640px;max-width:100%;height:auto}section{margin:32px 0}label{display:block;margin:16px 0}</style>
-<main><h1>Ephys Atlas</h1>
+<main><h1>ElectRA</h1>
+<p>Electrophysiology Reference Atlas</p>
 <label>Preview width <select id="size"><option>640</option><option>960</option><option>1280</option></select> px</label>
 <section><h2>Regional features</h2><video controls loop playsinline preload="none" width="2560" height="1440" poster="features-poster.png" src="features.mp4"></video></section>
 <section><h2>Recorded and predicted LF RMS</h2><video controls loop playsinline preload="none" width="2560" height="1440" poster="sweep-poster.png" src="sweep.mp4"></video></section>

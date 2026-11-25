@@ -63,4 +63,4 @@ def test_brand_uses_actual_ubuntu_sans_condensed_named_instance():
     face = brand_font(80)
     regular = ImageFont.truetype(str(ASSET_ROOT / "fonts" / "UbuntuSans-VF.ttf"), 80)
     assert face.getname() == ("Ubuntu Sans", "Condensed SemiBold")
-    assert face.getlength("Ephys Atlas") < regular.getlength("Ephys Atlas")
+    assert face.getlength("ElectRA") < regular.getlength("ElectRA")
