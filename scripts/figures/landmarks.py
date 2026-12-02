@@ -36,7 +36,7 @@ import scipy.ndimage
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
 FEATURES_VINTAGE = "2026_W42"  # per-channel features and positions
-VOLUME_VINTAGE = "2026_W45"  # 50 um encoding volume (slices, PCs, edges)
+VOLUME_VINTAGE = "2026_W46"  # 50 um encoding volume (slices, PCs, edges)
 PROJECT = "ea_active"
 FEATURES_DIR = DATA_DIR.joinpath(PROJECT, FEATURES_VINTAGE, "agg_full")
 VOLUME_FILE = DATA_DIR.joinpath("encoding_volumes", PROJECT, VOLUME_VINTAGE, "brainwide_ephys_atlas_50um.npz")
@@ -102,11 +102,8 @@ def download_data():
     files = [FEATURES_DIR.joinpath(f) for f in ("raw_ephys_features_denoised.pqt", "channels.pqt")] + [VOLUME_FILE]
     if all(f.exists() for f in files):
         return
-    from one.api import ONE
-
-    one = ONE(base_url="https://alyx.internationalbrainlab.org")
-    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT, one=one)
-    ephysatlas.data.download_encoding_volume(VOLUME_FILE.parent, label=VOLUME_VINTAGE, project=PROJECT, res_um=50, one=one)
+    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT)
+    ephysatlas.data.download_encoding_volume(VOLUME_FILE.parent, label=VOLUME_VINTAGE, project=PROJECT, res_um=50)
 
 
 def apply_realignment(df_channels, skip_pids=()):

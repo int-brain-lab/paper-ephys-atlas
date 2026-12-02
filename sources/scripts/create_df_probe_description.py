@@ -29,6 +29,7 @@ def get_info(pid, insertion=None):
         probe_name=insertion['name'],
         eid=insertion['session'],
         lab=insertion['session_info']['lab'],
+        subject=insertion['session_info']['subject'],
         pname=insertion['name'],
         spike_sorting=ssl._get_spike_sorting_collection(),
         spike_sorting_version=ssl.get_version(),
