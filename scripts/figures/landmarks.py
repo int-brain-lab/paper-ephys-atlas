@@ -102,11 +102,8 @@ def download_data():
     files = [FEATURES_DIR.joinpath(f) for f in ("raw_ephys_features_denoised.pqt", "channels.pqt")] + [VOLUME_FILE]
     if all(f.exists() for f in files):
         return
-    from one.api import ONE
-
-    one = ONE(base_url="https://alyx.internationalbrainlab.org")
-    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT, one=one)
-    ephysatlas.data.download_encoding_volume(VOLUME_FILE.parent, label=VOLUME_VINTAGE, project=PROJECT, res_um=50, one=one)
+    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT)
+    ephysatlas.data.download_encoding_volume(VOLUME_FILE.parent, label=VOLUME_VINTAGE, project=PROJECT, res_um=50)
 
 
 def apply_realignment(df_channels, skip_pids=()):
