@@ -6,14 +6,28 @@ c, d. landmarks: sagittal feature slice with probe trajectories + nearest probes
 
 Single-page paper layout, styled with ibl-style; every panel is placed in mm (top-left origin) via `LAYOUT`.
 The channel features and the encoding volume have their own vintage (`FEATURES_VINTAGE`, `VOLUME_VINTAGE`); both are
-downloaded under DATA_DIR if missing. The automated re-alignments (`landmarks_data/channel_coordinates_*`) are always
-applied to the probe trajectories, depths and anatomy; the slice and the probe selection use the original coordinates.
-Writes `landmarks.pdf` / `.png` (and a `landmarks_no-panel-b` variant) under RESULTS_DIR/figures.
+downloaded under DATA_DIR if missing, together with the published histology tracks.
+
+Channel coordinates (``--coordinates``):
+    released   the histology alignment of the feature release (default)
+    realigned  the insertions flagged in `landmarks_data/realignment.csv` are re-aligned on the fly along their
+               histology track with the channel-level model (`ephysatlas.alignment.align_histology`). The model is
+               pinned to a Hub commit and the histology tracks to a checksum, so the re-alignment is reproducible.
+The re-alignment moves the probe trajectories, depths and anatomy (panels c, d) and the channels of panel b; the slice
+and the probe selection always use the released coordinates, so both variants show the same probes.
+Writes `landmarks[_realigned].pdf` / `.png` (and a `_no-panel-b` variant) under RESULTS_DIR/figures.
 """
 # %%
+import argparse
+import hashlib
+import json
+import warnings
 from pathlib import Path
 
 import brainbox.ephys_plots
+import ephysatlas.alignment
+import ephysatlas.alignment.data
+import ephysatlas.alignment.geometry
 import ephysatlas.anatomy
 import ephysatlas.data
 import ephysatlas.edges
@@ -40,9 +54,13 @@ VOLUME_VINTAGE = "2026_W46"  # 50 um encoding volume (slices, PCs, edges)
 PROJECT = "ea_active"
 FEATURES_DIR = DATA_DIR.joinpath(PROJECT, FEATURES_VINTAGE, "agg_full")
 VOLUME_FILE = DATA_DIR.joinpath("encoding_volumes", PROJECT, VOLUME_VINTAGE, "brainwide_ephys_atlas_50um.npz")
-# slim per-channel re-aligned coordinates (pid, channel, ml/ap/dv in um, atlas_id) + one row per insertion
-REALIGNED_FILE = Path(__file__).parent.joinpath("landmarks_data", "channel_coordinates_recommended.pqt")
-INSERTIONS_FILE = Path(__file__).parent.joinpath("landmarks_data", "channel_coordinates_insertions.csv")
+# one row per landmark insertion: the outcome of the visual review and whether its re-alignment is used
+REALIGNMENT_FILE = Path(__file__).parent.joinpath("landmarks_data", "realignment.csv")
+# channel-level model of the re-alignment: ea-encoder-channel 0.0.1 (trained on FEATURES_VINTAGE), pinned to its commit
+CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
+CHANNEL_MODEL_COMMIT = "a38f20fec0bdca7a396d6ebf4044b23ab81345cd"
+HISTOLOGY_PROJECT = "ibl_neuropixel_brainwide_01"  # published histology tracks (Alyx xyz_picks) of the re-alignment
+HISTOLOGY_PICKS_SHA256 = "068de43b45dea8cc3468ed06e259e123ff15c973760f78e54ffd3a3f25d047ff"
 FIGURES_DIR = RESULTS_DIR.joinpath("figures")
 
 MM = ibl_style.utils.MM_TO_INCH
@@ -58,7 +76,6 @@ PLANES = [(1, -2000e-6, "coronal"), (0, -1000e-6, "sagittal"), (2, -3000e-6, "ho
 LANDMARKS = {"c": (["TH", "HPF"], "psd_theta_bpr", 20), "d": (["GPe"], "spike_width_secs", 12)}  # n probes
 CROSSPLOT_VARIANTS = (True, False)  # figures to write: with / without panel b (the latter gets a `_no-panel-b` suffix)
 DISPLAY_SCALE = {"spike_width_secs": 1e3}  # landmark colorbar tick labels: feature stored in s, displayed in ms
-NO_REALIGN_PIDS = {"22f26d69-0b30-450e-9618-ee801b720e0a"}  # PL033/2022-10-25/001 probe00: re-alignment looks off
 INK_RGB = np.array([[0.10, 0.83, 1.00], [1.00, 0.50, 1.00], [0.90, 0.67, 0.00]])  # PC1/2/3: cyan, magenta, yellow/orange
 INK_COLORS = [matplotlib.colors.to_hex(c) for c in INK_RGB]
 OUTLINE_MAPPING = "Allen"  # parcellation of the outlines / colours in panel a: "Allen", "Beryl" or "Cosmos"
@@ -106,44 +123,85 @@ def download_data():
     ephysatlas.data.download_encoding_volume(VOLUME_FILE.parent, label=VOLUME_VINTAGE, project=PROJECT, res_um=50)
 
 
-def apply_realignment(df_channels, skip_pids=()):
-    """Overwrite the coordinates and atlas ids of the insertions re-aligned by the automated procedure.
+def load_histology_picks():
+    """Published histology tracks ``{pid: [[x, y, z], ...] (um) or None}``, warning if they changed since pinning."""
+    path = ephysatlas.data.download_histology_picks(DATA_DIR, project=HISTOLOGY_PROJECT)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != HISTOLOGY_PICKS_SHA256:
+        warnings.warn(f"{path} differs from the pinned version: the re-alignment may not be reproduced exactly")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def realign_channels(pids):
+    """Re-align insertions along their histology track with the pinned channel-level model.
+
+    Same procedure as the ``histology`` method of ibleatools' ``scripts/run_alignment_dataset.py``: the recorded
+    features are warped (DTW) onto the model's predictions along the histology track; it is deterministic.
+
+    Parameters
+    ----------
+    pids : iterable of str
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by (pid, channel), with the re-aligned x, y, z (m); channels the alignment leaves unplaced are omitted.
+    """
+    model = ephysatlas.alignment.ChannelModel(CHANNEL_MODEL_REPO_ID, CHANNEL_MODEL_COMMIT)
+    if model.data_vintage != FEATURES_VINTAGE:
+        raise ValueError(f"channel model trained on {model.data_vintage}, features are {FEATURES_VINTAGE}")
+    brain_atlas = iblatlas.atlas.AllenAtlas()  # 25 um, as the alignment runner
+    picks = load_histology_picks()
+    out = []
+    for pid in pids:
+        probe = ephysatlas.alignment.data.load_probe(pid, FEATURES_VINTAGE, project=PROJECT, data_dir=DATA_DIR)
+        xyz = ephysatlas.alignment.geometry.infer_metres(np.asarray(picks[pid], dtype=float))
+        trace = ephysatlas.alignment.geometry.histology_track(
+            xyz[ephysatlas.alignment.geometry.valid_xyz_mask(xyz)], brain_atlas)
+        result = ephysatlas.alignment.align_histology(model, probe["features"], trace, pid=pid)
+        ok = np.all(np.isfinite(result.channel_xyz), axis=1)
+        index = pd.MultiIndex.from_arrays([[pid] * ok.sum(), probe["channel"][ok]], names=["pid", "channel"])
+        out.append(pd.DataFrame(result.channel_xyz[ok], index=index, columns=["x", "y", "z"]))
+    return pd.concat(out)
+
+
+def apply_realignment(df_channels, pids=None):
+    """Overwrite the coordinates and anatomy of re-aligned insertions.
 
     Parameters
     ----------
     df_channels : pandas.DataFrame
         Indexed by (pid, channel), with x, y, z (m), atlas_id and acronym columns.
-    skip_pids : iterable of str
-        Insertions that keep their original coordinates even if re-aligned.
+    pids : iterable of str, optional
+        Insertions to re-align; defaults to those flagged ``use_realigned`` in `REALIGNMENT_FILE`.
 
     Returns
     -------
     pandas.DataFrame
-        Copy of `df_channels` with the re-aligned channels updated (only the insertions whose `coordinates_source`
-        is ``realigned`` actually move, the ``human`` ones are the original coordinates).
+        Copy of `df_channels`, the insertions re-aligned by `realign_channels` and their channels re-labeled
+        in the 50 um classifier atlas.
     """
-    ins = pd.read_csv(INSERTIONS_FILE, index_col="pid")
-    new = pd.read_parquet(REALIGNED_FILE).set_index(["pid", "channel"])
-    keep = ins.index[ins["coordinates_source"].isin(("realigned", "human"))].difference(list(skip_pids))
-    new = new[new.index.get_level_values("pid").isin(keep)]
+    if pids is None:
+        review = pd.read_csv(REALIGNMENT_FILE, index_col="pid")
+        pids = review.index[review["use_realigned"]]
+    new = realign_channels(pids)
     df = df_channels.copy()
     idx = new.index.intersection(df.index)
-    new = new.loc[idx]
-    df.loc[idx, ["x", "y", "z"]] = new[["ml_um", "ap_um", "dv_um"]].to_numpy() * 1e-6
-    df.loc[idx, "atlas_id"] = new["atlas_id"].to_numpy()
-    df.loc[idx, "acronym"] = ephysatlas.anatomy.ClassifierAtlas(res_um=50).regions.id2acronym(new["atlas_id"].to_numpy())
+    xyz = new.loc[idx, ["x", "y", "z"]].to_numpy()
+    atlas = ephysatlas.anatomy.ClassifierAtlas(res_um=50)
+    atlas_id = atlas.get_labels(xyz, mapping="Allen")
+    df.loc[idx, ["x", "y", "z"]] = xyz
+    df.loc[idx, "atlas_id"] = atlas_id
+    df.loc[idx, "acronym"] = atlas.regions.id2acronym(atlas_id)
     return df
 
 
-def load_channel_dataframe(realigned=False, skip_pids=()):
+def load_channel_dataframe(realigned=False):
     """Per-channel denoised features and anatomy of `FEATURES_VINTAGE`, without the known misaligned insertions.
 
     Parameters
     ----------
     realigned : bool
-        Apply the automated re-alignments (see `apply_realignment`).
-    skip_pids : iterable of str
-        Insertions that keep their original coordinates when `realigned`.
+        Re-align the insertions flagged in `REALIGNMENT_FILE` (see `apply_realignment`).
 
     Returns
     -------
@@ -154,7 +212,7 @@ def load_channel_dataframe(realigned=False, skip_pids=()):
     df_channels = pd.read_parquet(FEATURES_DIR.joinpath("channels.pqt"))
     df = df_features.join(df_channels.drop(columns=set(df_features.columns) & set(df_channels.columns)), how="inner")
     if realigned:
-        df = apply_realignment(df, skip_pids=skip_pids)
+        df = apply_realignment(df)
     return df.loc[~df.index.get_level_values("pid").isin(ephysatlas.fixtures.misaligned_pids)]
 
 
@@ -556,8 +614,12 @@ def plot_landmark(fig, letter, atlas, df, df_sel, k=3):
     depths, spans = {}, {}
     for pid in pids:
         df_pid = df.loc[pid].sort_values("axial_um")
-        anchor = (region_boundary_depth(atlas, df_pid, *regions) if len(regions) == 2
-                  else alignment_depth(atlas, df_pid, regions[0], dv))
+        try:
+            anchor = (region_boundary_depth(atlas, df_pid, *regions) if len(regions) == 2
+                      else alignment_depth(atlas, df_pid, regions[0], dv))
+        except ValueError:  # a re-aligned probe may no longer cross both regions: anchor on its released boundary
+            print(f"{pid}: re-aligned probe does not cross {regions}, anchored on its released coordinates")
+            anchor = region_boundary_depth(atlas, df_sel.loc[pid], *regions)
         depths[pid] = (df_pid, df_pid["axial_um"].to_numpy() - anchor)
         spans[pid] = [(s[0] - anchor, s[1] - anchor) for r in regions
                       if (s := region_depth_span(atlas, df_pid, r)) is not None]
@@ -645,11 +707,15 @@ def hdr_crossplot(ax, pc_vol, pc_chan, lim, title=""):
 
 # ---------------------------------------------------------------------------------------------- main
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--coordinates", choices=("released", "realigned"), default="released",
+                        help="channel coordinates of the probes (see the module docstring)")
+    args = parser.parse_args()
     download_data()
     ibl_style.style.figure_style()
     atlas = ephysatlas.anatomy.ClassifierAtlas(res_um=50)
     df_sel = load_channel_dataframe()
-    df = load_channel_dataframe(realigned=True, skip_pids=NO_REALIGN_PIDS)
+    df = load_channel_dataframe(realigned=True) if args.coordinates == "realigned" else df_sel
     pca = ephysatlas.edges.load_whitened_pcs(VOLUME_FILE, atlas)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     for show_crossplot in CROSSPLOT_VARIANTS:
@@ -662,7 +728,7 @@ if __name__ == "__main__":
             plot_crossplot(fig, atlas, df, pca)
         for letter in ("a", "b", "c", "d") if show_crossplot else ("a", "c", "d"):  # letters of c, d are kept as is
             panel_label(fig, letter)
-        suffix = "" if show_crossplot else "_no-panel-b"
+        suffix = ("_realigned" if args.coordinates == "realigned" else "") + ("" if show_crossplot else "_no-panel-b")
         for ext in ("png", "pdf"):
             fig.savefig(FIGURES_DIR.joinpath(f"{Path(__file__).stem}{suffix}.{ext}"), dpi=300)
         plt.close(fig)
