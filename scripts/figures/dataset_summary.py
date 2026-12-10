@@ -316,10 +316,11 @@ DISPLAY_FEATURE_NAMES = {
 CHANNEL_ROW_UM = 10.0
 SCALE_BAR_UM = 1000.0
 # Panel i: the Cosmos and Beryl region stripes left of the feature columns (in column units; the
-# features sit at 0 .. n-1).
-REGION_STRIPE_X = (-2.9, -1.8)
-REGION_STRIPE_W = 0.95
+# features sit at 0 .. n-1), wide enough for horizontal acronyms such as "Isocortex".
+REGION_STRIPE_X = (-2.95, -1.35)
+REGION_STRIPE_W = 1.5
 REGION_LABEL_PT = 4.2  # font size of the acronyms
+REGION_LABEL_PAD_PT = 0.6  # least space between an acronym and the edges of its run
 # Panel i: one color scale for both probes, z from -Z_LIMIT to Z_LIMIT (beyond it the color saturates),
 # in the colormap the paper uses for every electrophysiological feature (Figure 2c).
 Z_LIMIT = 3.0
@@ -822,8 +823,13 @@ def _plot_probe_feature_panel(
     # the PDF, which turns the gap between the stripes into a gray line.
     from matplotlib.patches import Rectangle
 
+    # The x range first: the fit of each acronym in its stripe is measured in display units.
+    x_left = REGION_STRIPE_X[0] - REGION_STRIPE_W / 2
+    ax.set_xlim(x_left, z.shape[1] - 0.5)
+    renderer = fig.canvas.get_renderer()
+    pad_px = REGION_LABEL_PAD_PT * fig.dpi / 72
+    stripe_px = abs(ax.transData.transform((REGION_STRIPE_W, 0))[0] - ax.transData.transform((0, 0))[0])
     region_x = {"Cosmos": REGION_STRIPE_X[0], "Beryl": REGION_STRIPE_X[1]}
-    um_per_pt = (bottom_um - top_um) / (ax.get_position().height * fig.get_figheight() * 72)
     for name, x0 in region_x.items():
         id_rows = np.full(last - first + 1, -1, dtype=int)  # -1: no channel on this row
         id_rows[valid_indices - first] = brain_atlas.get_labels(xyz_eval[valid_indices], mapping=name, mode="clip")
@@ -843,11 +849,16 @@ def _plot_probe_feature_panel(
             if rid <= 0:
                 continue
             acronym = brain_atlas.regions.id2acronym(rid)[0]
-            # The acronym only where it fits inside its run (so labels never overlap).
-            if acronym == "root" or height < len(acronym) * REGION_LABEL_PT * 0.65 * um_per_pt + 2 * CHANNEL_ROW_UM:
+            if acronym == "root":
                 continue
-            ax.text(x0, y0 + height / 2, acronym, rotation=90, ha="center", va="center",
-                    fontsize=REGION_LABEL_PT, color="black", zorder=5)
+            # Horizontal, and only where it fits inside its run, so that labels never overlap or spill
+            # out of their stripe.
+            label = ax.text(x0, y0 + height / 2, acronym, ha="center", va="center",
+                            fontsize=REGION_LABEL_PT, color="black", zorder=5)
+            box = label.get_window_extent(renderer)
+            run_px = abs(ax.transData.transform((0, y0 + height))[1] - ax.transData.transform((0, y0))[1])
+            if box.width > stripe_px - 2 * pad_px or box.height > run_px - pad_px:
+                label.remove()
     ax.text(np.mean(list(region_x.values())), 1.035, "Regions", transform=ax.get_xaxis_transform(),
             ha="center", va="bottom", fontsize=5, fontweight="bold", clip_on=False)
 
@@ -855,11 +866,12 @@ def _plot_probe_feature_panel(
         DISPLAY_FEATURE_NAMES.get(feat, feat)
         for feat in selected_features
     ]
-    ax.set_xticks(list(region_x.values()) + list(np.arange(len(selected_features))))
+    # No ticks under the region stripes: the caption names their levels (Cosmos left, Beryl right).
+    ax.set_xticks(list(np.arange(len(selected_features))))
     # Vertical: two probes share the row, and at 45 degrees the two-line names of neighboring columns
     # overlap.
     ax.set_xticklabels(
-        list(region_x) + display_labels,
+        display_labels,
         rotation=90,
         ha="right",
         va="center",
@@ -874,14 +886,12 @@ def _plot_probe_feature_panel(
         ax.set_ylabel("Channel depth along the probe", labelpad=24)  # clear of the scale bar and its label
     # The bar sits 0.13 in left of the heatmap and its label 0.07 in further, whatever the
     # width of the feature columns.
-    x_left = REGION_STRIPE_X[0] - REGION_STRIPE_W / 2
     column_in = ax.get_position().width * fig.get_figwidth() / (z.shape[1] - 0.5 - x_left)
     bar_x = x_left - 0.13 / column_in
     ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
             solid_capstyle="butt", clip_on=False)
     ax.text(bar_x - 0.07 / column_in, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
             rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
-    ax.set_xlim(x_left, z.shape[1] - 0.5)
     ax.spines["left"].set_visible(False)
     ax.set_xlabel("Electrophysiological feature")
 
