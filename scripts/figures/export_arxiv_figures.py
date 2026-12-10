@@ -30,10 +30,11 @@ FIGURES = [
     "interpolation_ablation_coronal.pdf",
     "interpolation_ablation_sagittal.pdf",
     "interpolation_accuracy.pdf",
+    "website_snapshots.pdf",
     "unit_model_validation.pdf",
-    "misaligned_probe_correction.pdf",
     "unit_alignment.pdf",
     "alignment_qc.pdf",
+    "misaligned_probe_correction.pdf",
     "raw_snippets.pdf",
     "dtw_cost_matrix.pdf",
 ]
