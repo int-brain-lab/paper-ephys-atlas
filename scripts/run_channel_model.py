@@ -13,8 +13,8 @@ Two modes:
     table and a figure to ``RESULTS_DIR``. Needs no IBL account.
 
 ``train``
-    Downloads the vintage's channel feature tables into ``DATA_DIR`` (needs ONE credentials for the
-    IBL S3 bucket), trains the encoder and its probe-confidence model, evaluates them on the
+    Downloads the vintage's channel feature tables into ``DATA_DIR`` (public S3 bucket, no IBL
+    account needed), trains the encoder and its probe-confidence model, evaluates them on the
     held-out insertions, and writes the publish-ready release to
     ``RESULTS_DIR/releases/ea-encoder-channel/<release tag>_encoder``: weights, context volumes, neighbour bank,
     training-data statistics, split, evaluation results, golden example (the expected output of
@@ -204,8 +204,6 @@ def train(
         LoadInsertionData,
         build_channels_plus_emptyvoxels_with_neighbors,
     )
-    from one.api import ONE
-
     start = time.time()
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
@@ -316,7 +314,6 @@ def train(
     conf_model = ProbeSequenceConfidenceTransformer(**conf_architecture).to(device)
     handles = _neighbor_handles(train_loader)
     train_conf_ds, val_conf_ds, conf_ds_info = build_probe_confidence_datasets(
-        one=ONE(),
         pid_names=pid_names,
         ctx_manager=ctx_manager,
         ephys=ephys,

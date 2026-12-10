@@ -47,8 +47,7 @@ PROBES = [
 br = BrainRegions()
 one = None
 if not CHANNELS_FILE.exists():
-    one = ONE(base_url="https://alyx.internationalbrainlab.org")
-    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT, one=one)
+    ephysatlas.data.download_tables(DATA_DIR, label=FEATURES_VINTAGE, project=PROJECT)
 channels = pd.read_parquet(CHANNELS_FILE)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 destriped = {}
