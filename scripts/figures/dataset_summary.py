@@ -29,6 +29,7 @@ from _release import (
     data_dir as DATA_DIR,
     figures_dir as FIGURES_DIR,
 )
+from ephys_atlas.paths import RESULTS_DIR
 from ephysatlas.spatial_encoder.utils import (
     FEATURE_LIST,
     LoadInsertionData,
@@ -315,10 +316,25 @@ DISPLAY_FEATURE_NAMES = {
 CHANNEL_ROW_UM = 10.0
 SCALE_BAR_UM = 1000.0
 # Panel i: the Cosmos and Beryl region stripes left of the feature columns (in column units; the
-# features sit at 0 .. n-1).
-REGION_STRIPE_X = (-2.9, -1.8)
-REGION_STRIPE_W = 0.95
+# features sit at 0 .. n-1), wide enough for horizontal acronyms such as "Isocortex".
+REGION_STRIPE_X = (-2.95, -1.35)
+REGION_STRIPE_W = 1.5
 REGION_LABEL_PT = 4.2  # font size of the acronyms
+REGION_LABEL_PAD_PT = 0.6  # least space between an acronym and the edges of its run
+# Panel i: one color scale for both probes, z from -Z_LIMIT to Z_LIMIT (beyond it the color saturates),
+# in the colormap the paper uses for every electrophysiological feature (Figure 2c).
+Z_LIMIT = 3.0
+FEATURE_CMAP = "inferno"
+# Panel i: the first probe is the repeated-site insertion with the median LFP power in the dentate gyrus
+# (_pick_repeated_site_probe); the second keeps the seeded random draw the panel showed before.
+REPEATED_SITE_TAG = "RepeatedSite"  # Alyx dataset tag of the IBL repeated-site insertions
+PUBLIC_RELEASES = RESULTS_DIR / "paper_numbers" / "public_release_insertions_2026_11_12.json"
+MIN_DG_CHANNELS = 20
+
+# Panels e and g are schematics drawn on a typical voltage scale: LFP components of about 150 uV
+# (e) and an AP-band RMS of 10 uV, so that the 4 x RMS detection threshold sits at -40 uV (g).
+LFP_SCALE_UV = 150.0
+AP_RMS_UV = 10.0
 
 # Row 3 (panels i and j): title height in axes fraction, above the two-line group labels of i.
 TITLE_Y_ROW3 = 1.21
@@ -617,6 +633,82 @@ def _pick_random_probe_for_panel_c(
     )
 
 
+def _probe_labels(probe_xyz, brain_atlas: AllenAtlas, mapping: str, mirror_fn) -> np.ndarray:
+    """Region id of each channel in ``mapping`` (-1 for channels without a position)."""
+    xyz = np.asarray(probe_xyz, dtype=np.float32)
+    valid = ~np.all(xyz == 0.0, axis=1)
+    rids = np.full(len(xyz), -1, dtype=int)
+    if np.any(valid):
+        xyz_eval = xyz[valid].copy()
+        if mirror_fn is not None:
+            xyz_eval = mirror_fn(xyz_eval)
+        rids[valid] = brain_atlas.get_labels(xyz_eval, mapping=mapping, mode="clip")
+    return rids
+
+
+def _pick_repeated_site_probe(
+    *,
+    pids: np.ndarray,
+    ephys: np.ndarray,
+    probe_positions: np.ndarray,
+    feature_list: list[str],
+    brain_atlas: AllenAtlas,
+    mirror_fn,
+) -> int:
+    """
+    The repeated-site insertion with the median LFP power in the dentate gyrus (no visual choice).
+
+    Candidates: insertions of the release with the Alyx tag REPEATED_SITE_TAG (PUBLIC_RELEASES), at
+    least MIN_DG_CHANNELS channels in DG (Beryl) and the panel-i features finite on at least 90% of
+    their channels in the brain. Each is scored by the mean, over its DG channels, of the LFP RMS
+    z-scored across the channels of the probe, as panel i shows it; the candidate with the median score
+    is returned (the lower middle one for an even count). DG stands out on every candidate, so the
+    median shows a typical repeated-site profile, not the most striking one.
+    """
+    import json
+
+    repeated = set(json.loads(Path(PUBLIC_RELEASES).read_text())[REPEATED_SITE_TAG])
+    features = [f for group in PANEL_C_FEATURE_GROUPS.values() for f in group]
+    columns = [feature_list.index(f) for f in features]
+    i_lfp = features.index("rms_lf")
+    dg = brain_atlas.regions.acronym2id("DG")[0]
+    scored = []
+    for p_idx, pid in enumerate(np.asarray(pids).astype(str)):
+        if pid not in repeated:
+            continue
+        beryl = _probe_labels(probe_positions[p_idx], brain_atlas, "Beryl", mirror_fn)
+        valid = beryl != -1
+        in_dg = beryl == dg
+        values = np.asarray(ephys[p_idx], dtype=float)[:, columns]
+        in_brain = valid & (beryl > 0)
+        if in_dg.sum() < MIN_DG_CHANNELS or np.isfinite(values[in_brain]).all(axis=1).mean() < 0.9:
+            continue
+        v = values[valid]
+        sd = np.nanstd(v, axis=0)
+        z = (v - np.nanmean(v, axis=0)) / np.where(sd > 1e-12, sd, 1.0)
+        scored.append((float(np.nanmean(z[in_dg[valid], i_lfp])), pid, p_idx))
+    if not scored:
+        raise RuntimeError("No repeated-site insertion qualifies for panel i.")
+    scored.sort()
+    score, pid, p_idx = scored[(len(scored) - 1) // 2]
+    print(f"[dataset_summary] panel i repeated site: {pid} (median of {len(scored)} candidates; "
+          f"z-scored LFP RMS in DG {score:+.2f}, range {scored[0][0]:+.2f} to {scored[-1][0]:+.2f})")
+    return p_idx
+
+
+def _region_path(probe_xyz, brain_atlas: AllenAtlas, mirror_fn, min_channels: int = 20) -> list[str]:
+    """The Cosmos regions with at least ``min_channels`` channels, in channel order (root left out)."""
+    rids = _probe_labels(probe_xyz, brain_atlas, "Cosmos", mirror_fn)
+    path = []
+    for rid in rids:
+        if rid <= 0 or np.sum(rids == rid) < min_channels:
+            continue
+        acronym = brain_atlas.regions.id2acronym(rid)[0]
+        if acronym != "root" and acronym not in path:
+            path.append(acronym)
+    return path
+
+
 def _plot_probe_feature_panel(
     fig,
     ax,
@@ -629,10 +721,13 @@ def _plot_probe_feature_panel(
     brain_atlas: AllenAtlas,
     mapping: str,
     mirror_fn,
+    title: str = "Z-scored feature profiles along one probe",
+    ylabel: bool = True,
 ):
     """
     Panel i: z-scored electrophysiological feature heatmap for one probe, in ``ax``, with its
-    color bar in ``cax``.
+    color bar in ``cax`` (None: no color bar). The colors run from -Z_LIMIT to Z_LIMIT, so that the
+    probes drawn side by side share one scale.
 
     Columns are electrophysiological features and rows are recording channels.
     Each feature is independently z-scored across valid recording channels.
@@ -701,17 +796,15 @@ def _plot_probe_feature_panel(
     std[~np.isfinite(std) | (std < 1e-12)] = 1.0
     z = (values - mean) / std
 
-    # Symmetric robust color range so rare outliers do not dominate.
-    finite_abs = np.abs(z[np.isfinite(z)])
-    vmax = float(np.nanpercentile(finite_abs, 99)) if finite_abs.size else 1.0
-    vmax = max(vmax, 1.0)
+    # One symmetric color range for every probe of the panel; beyond it the color saturates.
+    vmax = Z_LIMIT
 
     # Rows at their distance along the probe, from the first to the last kept channel.
     first, last = int(valid_indices.min()), int(valid_indices.max())
     z_rows = np.full((last - first + 1, z.shape[1]), np.nan)
     z_rows[valid_indices - first] = z
     top_um, bottom_um = first * CHANNEL_ROW_UM, (last + 1) * CHANNEL_ROW_UM
-    cmap = plt.get_cmap("RdBu_r").copy()
+    cmap = plt.get_cmap(FEATURE_CMAP).copy()
     cmap.set_bad("0.85")
     im = ax.imshow(
         z_rows,
@@ -730,8 +823,13 @@ def _plot_probe_feature_panel(
     # the PDF, which turns the gap between the stripes into a gray line.
     from matplotlib.patches import Rectangle
 
+    # The x range first: the fit of each acronym in its stripe is measured in display units.
+    x_left = REGION_STRIPE_X[0] - REGION_STRIPE_W / 2
+    ax.set_xlim(x_left, z.shape[1] - 0.5)
+    renderer = fig.canvas.get_renderer()
+    pad_px = REGION_LABEL_PAD_PT * fig.dpi / 72
+    stripe_px = abs(ax.transData.transform((REGION_STRIPE_W, 0))[0] - ax.transData.transform((0, 0))[0])
     region_x = {"Cosmos": REGION_STRIPE_X[0], "Beryl": REGION_STRIPE_X[1]}
-    um_per_pt = (bottom_um - top_um) / (ax.get_position().height * fig.get_figheight() * 72)
     for name, x0 in region_x.items():
         id_rows = np.full(last - first + 1, -1, dtype=int)  # -1: no channel on this row
         id_rows[valid_indices - first] = brain_atlas.get_labels(xyz_eval[valid_indices], mapping=name, mode="clip")
@@ -751,48 +849,56 @@ def _plot_probe_feature_panel(
             if rid <= 0:
                 continue
             acronym = brain_atlas.regions.id2acronym(rid)[0]
-            # The acronym only where it fits inside its run (so labels never overlap).
-            if acronym == "root" or height < len(acronym) * REGION_LABEL_PT * 0.65 * um_per_pt + 2 * CHANNEL_ROW_UM:
+            if acronym == "root":
                 continue
-            ax.text(x0, y0 + height / 2, acronym, rotation=90, ha="center", va="center",
-                    fontsize=REGION_LABEL_PT, color="black", zorder=5)
+            # Horizontal, and only where it fits inside its run, so that labels never overlap or spill
+            # out of their stripe.
+            label = ax.text(x0, y0 + height / 2, acronym, ha="center", va="center",
+                            fontsize=REGION_LABEL_PT, color="black", zorder=5)
+            box = label.get_window_extent(renderer)
+            run_px = abs(ax.transData.transform((0, y0 + height))[1] - ax.transData.transform((0, y0))[1])
+            if box.width > stripe_px - 2 * pad_px or box.height > run_px - pad_px:
+                label.remove()
     ax.text(np.mean(list(region_x.values())), 1.035, "Regions", transform=ax.get_xaxis_transform(),
-            ha="center", va="bottom", fontsize=6, fontweight="bold", clip_on=False)
+            ha="center", va="bottom", fontsize=5, fontweight="bold", clip_on=False)
 
     display_labels = [
         DISPLAY_FEATURE_NAMES.get(feat, feat)
         for feat in selected_features
     ]
-    ax.set_xticks(list(region_x.values()) + list(np.arange(len(selected_features))))
+    # No ticks under the region stripes: the caption names their levels (Cosmos left, Beryl right).
+    ax.set_xticks(list(np.arange(len(selected_features))))
+    # Vertical: two probes share the row, and at 45 degrees the two-line names of neighboring columns
+    # overlap.
     ax.set_xticklabels(
-        list(region_x) + display_labels,
-        rotation=45,
+        display_labels,
+        rotation=90,
         ha="right",
+        va="center",
         rotation_mode="anchor",
-        fontsize=6,
+        fontsize=5,
     )
 
     # No channel ticks: a vertical scale bar gives the distance along the probe.
     ax.set_yticks([])
     ax.tick_params(axis="y", left=False, labelleft=False)
-    ax.set_ylabel("Depth along the probe", labelpad=24)  # clear of the scale bar and its label
+    if ylabel:
+        ax.set_ylabel("Channel depth along the probe", labelpad=24)  # clear of the scale bar and its label
     # The bar sits 0.13 in left of the heatmap and its label 0.07 in further, whatever the
     # width of the feature columns.
-    x_left = REGION_STRIPE_X[0] - REGION_STRIPE_W / 2
     column_in = ax.get_position().width * fig.get_figwidth() / (z.shape[1] - 0.5 - x_left)
     bar_x = x_left - 0.13 / column_in
     ax.plot([bar_x, bar_x], [bottom_um, bottom_um - SCALE_BAR_UM], color="black", lw=1.5,
             solid_capstyle="butt", clip_on=False)
     ax.text(bar_x - 0.07 / column_in, bottom_um - SCALE_BAR_UM / 2, f"{SCALE_BAR_UM / 1000:g} mm",
             rotation=90, ha="right", va="center", fontsize=6, clip_on=False)
-    ax.set_xlim(x_left, z.shape[1] - 0.5)
     ax.spines["left"].set_visible(False)
     ax.set_xlabel("Electrophysiological feature")
 
     # Put the title clearly above the feature-group labels.
     ax.set_title(
-        "Z-scored feature profiles along one probe",
-        fontsize=8,
+        title,
+        fontsize=7,
         y=TITLE_Y_ROW3,
         pad=0,
     )
@@ -833,19 +939,21 @@ def _plot_probe_feature_panel(
             transform=ax.get_xaxis_transform(),
             ha="center",
             va="bottom",
-            fontsize=6,
+            fontsize=5,
             fontweight="bold",
             linespacing=1.0,
             clip_on=False,
         )
         left = right
 
-    cbar = fig.colorbar(
-        im,
-        cax=cax,
-    )
-    cbar.set_label("Z score", fontsize=7)
-    cbar.ax.tick_params(labelsize=6)
+    if cax is not None:
+        cbar = fig.colorbar(
+            im,
+            cax=cax,
+            extend="both",
+        )
+        cbar.set_label("Z score", fontsize=7)
+        cbar.ax.tick_params(labelsize=6)
 
     return [ax]
 
@@ -897,7 +1005,9 @@ def _simple_psd(signal: np.ndarray, fs_hz: float):
 
 
 def _draw_panel_d_lfp_rms(ax):
-    """Top-left: representative LFP and time-resolved RMS computation."""
+    """Panel e: representative LFP and time-resolved RMS computation, in microvolts.
+
+    Schematic on a typical scale (LFP_SCALE_UV): the slow components reach about 150 uV."""
     fs = 2500.0
     duration = 0.60
     t = np.arange(
@@ -907,7 +1017,7 @@ def _draw_panel_d_lfp_rms(ax):
     rng = np.random.default_rng(4)
 
     # Slow LFP-like signal with several oscillatory components and weak noise.
-    signal = (
+    signal = LFP_SCALE_UV * (
         0.72 * np.sin(
             2 * np.pi * 2.7 * t
         )
@@ -954,10 +1064,10 @@ def _draw_panel_d_lfp_rms(ax):
     )
 
     ax.set_title(
-        "Local field potential signal (2.5 kHz)",
+        "Local field potential signal",
         pad=2,
     )
-    ax.set_ylabel("Amplitude [a.u.]")
+    ax.set_ylabel("Voltage [µV]")
     ax.set_xlabel("Time [ms]")
     ax.set_xticks([])
 
@@ -1214,10 +1324,11 @@ def _draw_panel_d_alpha(ax):
 
 def _draw_panel_g_spike_count(ax):
     """
-    Panel g: spike_count. A synthetic AP-band trace in units of the channel's RMS, with the spikes
-    detected on the channel: those whose trough crosses the detection threshold (4 x RMS, as
-    DARTsort is run in ibleatools features.py). Their number per second of recording is the feature
-    (log2 in the feature table). Schematic, not recorded data.
+    Panel g: spike_count. A synthetic AP-band trace, with the spikes detected on the channel: those
+    whose trough crosses the detection threshold (4 x RMS, as DARTsort is run in ibleatools
+    features.py). Their number per second of recording is the feature (log2 in the feature table).
+    Built in units of the channel's RMS and drawn in microvolts for a typical AP-band RMS
+    (AP_RMS_UV). Schematic, not recorded data.
     """
     rng = np.random.default_rng(7)
     fs, dur_s, thr = 30_000, 0.1, 4.0
@@ -1232,20 +1343,21 @@ def _draw_panel_g_spike_count(ax):
     for t0, amp in [(d, rng.uniform(7.0, 9.5)) for d in detected] + [(s, rng.uniform(2.2, 2.8)) for s in small]:
         i0 = int(t0 * fs / 1e3)
         trace[i0 - 30:i0 + 31] += amp * shape
-    ax.plot(t_ms, trace, color="0.2", lw=0.3)
-    ax.axhline(-thr, color="0.45", lw=0.7, ls=(0, (3, 2)))
-    ax.text(22.0, -thr - 0.5, "threshold\n4 × RMS", fontsize=5.0, ha="center", va="top", color="0.35",
+    uv = AP_RMS_UV  # every vertical position below is in RMS units, drawn in microvolts
+    ax.plot(t_ms, trace * uv, color="0.2", lw=0.3)
+    ax.axhline(-thr * uv, color="0.45", lw=0.7, ls=(0, (3, 2)))
+    ax.text(22.0, (-thr - 0.5) * uv, "threshold\n4 × RMS", fontsize=5.0, ha="center", va="top", color="0.35",
             linespacing=1.0)
     ymax = trace.max() + 1.5
-    ax.scatter(detected, np.full(len(detected), ymax), marker="|", s=28, lw=0.9, color="black", zorder=5)
+    ax.scatter(detected, np.full(len(detected), ymax * uv), marker="|", s=28, lw=0.9, color="black", zorder=5)
     # Centered over the trace, clear of the y axis.
-    ax.text(t_ms[-1] / 2, ymax + 1.4, f"{len(detected)} detected spikes in {1000 * dur_s:.0f} ms\n"
+    ax.text(t_ms[-1] / 2, (ymax + 1.4) * uv, f"{len(detected)} detected spikes in {1000 * dur_s:.0f} ms\n"
             f"= {len(detected) / dur_s:.0f} spikes/s", fontsize=5.0, ha="center", va="bottom",
             multialignment="center", linespacing=1.1)
     ax.set_xlim(0, t_ms[-1])
-    ax.set_ylim(trace.min() - 1.0, ymax + 7.0)
+    ax.set_ylim((trace.min() - 1.0) * uv, (ymax + 7.0) * uv)
     ax.set_xlabel("Time (ms)")
-    ax.set_ylabel("AP band (× RMS)")
+    ax.set_ylabel("AP band [µV]")
     ax.spines[["top", "right"]].set_visible(False)
 
 
@@ -1366,8 +1478,10 @@ SIGNAL_BOXES = {
     "alpha": (2.911, 4.198, 1.454, 1.118),
     "waveform": (4.872, 4.198, 1.454, 1.118),
 }
-HEATMAP_BOX = (0.50, 6.28, 8 * 0.62, 1.22)  # eight feature columns of 0.62 in, the row to itself
-COLORBAR_BOX = (0.50 + 8 * 0.62 + 0.07, 6.28, 0.065, 1.22)
+# Panel i: two probes side by side, each with its region stripes and eight feature columns, and one
+# color bar for both; the second leaves room on its left for its own scale bar.
+HEATMAP_BOXES = ((0.50, 6.28, 2.50, 1.22), (3.40, 6.28, 2.50, 1.22))
+COLORBAR_BOX = (3.40 + 2.50 + 0.07, 6.28, 0.065, 1.22)
 
 # Panel b's legend, in the order of the Cosmos hierarchy
 COSMOS_LEGEND = ["Isocortex", "OLF", "HPF", "CTXsp", "CNU", "TH", "HY", "MB", "HB", "CB"]
@@ -1422,7 +1536,8 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
       d. Sorted-neuron sampling density by brain region.
       e-h. Cartoons explaining representative features: the LFP signal and its spectrum,
            the spike magnitudes and the average spike waveform.
-      i. Z-scored channel-by-feature heatmap for one random non-root probe.
+      i. Z-scored channel-by-feature heatmaps of two probes: the repeated-site insertion with the
+         median LFP power in the dentate gyrus, and a seeded random probe elsewhere.
 
     Cosmos root (rid=1) is excluded throughout.
     """
@@ -1482,8 +1597,16 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     surface = _neuron_map.brain_surface(brain_atlas, cache_path=surface_cache_path)
 
     # ------------------------------------------------------------------
-    # Panel i: one reproducibly random probe for the z-scored heatmap
+    # Panel i: the repeated-site probe, chosen by rule, and the seeded random probe shown before
     # ------------------------------------------------------------------
+    repeated_probe_idx = _pick_repeated_site_probe(
+        pids=pids,
+        ephys=ephys,
+        probe_positions=probe_positions,
+        feature_list=feature_list,
+        brain_atlas=brain_atlas,
+        mirror_fn=mirror_fn,
+    )
     random_probe_idx = _pick_random_probe_for_panel_c(
         pids=pids,
         ephys=ephys,
@@ -1495,7 +1618,10 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
         seed=seed,
     )
 
-    random_pid = str(pids[random_probe_idx])
+    panel_i_probes = [
+        (repeated_probe_idx, "IBL repeated site: "),
+        (random_probe_idx, ""),
+    ]
 
     # ------------------------------------------------------------------
     # Layout
@@ -1553,20 +1679,27 @@ def plot_ephys_atlas_dataset_summary_figure_ibl_style(
     _draw_panel_g_spike_count(signal_axes["alpha"])  # panel g: the spike count (was the localization amplitude)
     _draw_panel_d_waveform(signal_axes["waveform"])
 
-    # Row 3: those features along a representative probe.
-    ax_heat = _ax_at(fig, HEATMAP_BOX)
-    panel_i_axes = _plot_probe_feature_panel(
-        fig,
-        ax_heat,
-        _ax_at(fig, COLORBAR_BOX),
-        pid=random_pid,
-        probe_ephys=ephys[random_probe_idx],
-        probe_xyz=probe_positions[random_probe_idx],
-        feature_list=feature_list,
-        brain_atlas=brain_atlas,
-        mapping=mapping,
-        mirror_fn=mirror_fn,
-    )
+    # Row 3: those features along two probes, side by side on one color scale.
+    cax = _ax_at(fig, COLORBAR_BOX)
+    panel_i_axes = []
+    for k, ((p_idx, prefix), box) in enumerate(zip(panel_i_probes, HEATMAP_BOXES)):
+        regions = _region_path(probe_positions[p_idx], brain_atlas, mirror_fn)
+        path = " → ".join(regions)
+        panel_i_axes += _plot_probe_feature_panel(
+            fig,
+            _ax_at(fig, box),
+            cax if k == len(panel_i_probes) - 1 else None,
+            pid=str(pids[p_idx]),
+            probe_ephys=ephys[p_idx],
+            probe_xyz=probe_positions[p_idx],
+            feature_list=feature_list,
+            brain_atlas=brain_atlas,
+            mapping=mapping,
+            mirror_fn=mirror_fn,
+            title=prefix + path,
+            ylabel=k == 0,
+        )
+        print(f"[dataset_summary] panel i probe {k + 1}: {pids[p_idx]} ({', '.join(regions)})")
 
     panel_label(ax_render, "a")
     panel_label(list(projection_axes.values()), "b")
