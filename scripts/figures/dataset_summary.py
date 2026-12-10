@@ -104,7 +104,6 @@ def prepare_unit_metadata(
     cache_dir: Path,
     project: str = UNIT_PROJECT_DEFAULT,
     download: bool = True,
-    one_base_url: str = "https://alyx.internationalbrainlab.org",
     overwrite_cache: bool = False,
 ) -> tuple[Path, Path, Path]:
     """
@@ -165,17 +164,13 @@ def prepare_unit_metadata(
 
     # Same small-data download pattern used by the unit encoder preparation.
     if download and not clusters_table_path.exists():
-        from one.api import ONE
-
         print(
             "[dataset_summary] unit metadata not found locally; downloading "
             f"cell aggregates for project={project}"
         )
-        one = ONE(base_url=one_base_url)
         ephysatlas.data.download_project_data(
             root_path,
             project=project,
-            one=one,
             acg3d=False,
         )
 
@@ -1750,7 +1745,6 @@ class RunConfig:
     unit_cache_dir: Path = FIGURES_DIR / f"dataset_summary_unit_metadata_{CHANNEL_MODEL_TAG}"
     download_unit_data: bool = True
     overwrite_unit_cache: bool = False
-    one_base_url: str = "https://alyx.internationalbrainlab.org"
 
     # The brain surface of panel a depends only on the atlas, so one cache serves every release.
     surface_cache_path: Path = FIGURES_DIR / f"dataset_summary_brain_surface_v{_neuron_map.SURFACE_VERSION}.vtp"
@@ -1820,7 +1814,6 @@ def main():
         cache_dir=cfg.unit_cache_dir,
         project=cfg.unit_project,
         download=cfg.download_unit_data,
-        one_base_url=cfg.one_base_url,
         overwrite_cache=cfg.overwrite_unit_cache,
     )
 
