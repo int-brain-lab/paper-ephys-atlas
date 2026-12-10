@@ -10,8 +10,9 @@ default.
           centroid, aligned on the boundary and sorted by AP: feature | PC1-3 | anatomy; right of them, the median
           (+- quartiles) of the feature vs depth from the boundary over every probe crossing both regions. A probe
           crosses both regions with >= `MIN_REGION_CHANNELS` channels in each (and in `REQUIRED_AREAS`: MO layer 5).
-    b, d. Cross-plot of all the features of the volume: mean of the channels of the upper region (x) vs the lower one
-          (y), z-scored against all channels, whiskers +-1 SEM across probes; colour: Cohen's d (lower - upper), shape:
+          The slices carry the feature colourbar and a small PC1-3 ink key.
+    b, d. Cross-plot of all the features of the volume: each feature z-scored over all the channels of the atlas
+          dataset, mean z-score of the channels of the upper region (x) vs the lower one (y), whiskers +-1 SEM across probes; colour: Cohen's d (lower - upper), shape:
           family (LFP, BPR, AP band, waveform); the `N_PER_FAMILY` largest |d| of each family are labelled and listed.
 `figure_targeting` (DROPPED) -> landmarks_supplementary_targeting.pdf, two regions adjacent along AP (`TARGETING`, IC / CB)
     Most probes go through one region or the other, so the probes are not aligned on a boundary: each one is drawn at
@@ -275,7 +276,8 @@ def plot_feature_crossplot(ax, table, upper, lower, d_lim, codes, marker_size=14
         sel = order[order["family"] == fam]
         ax.scatter(sel["x"], sel["y"], s=marker_size, marker=marker, c=cmap(norm(sel["d"].to_numpy())),
                    edgecolors="0.2", linewidths=0.3, zorder=4)
-    ax.set(xlim=(-lim, lim), ylim=(-lim, lim), aspect="equal", xlabel=f"{upper}, mean z", ylabel=f"{lower}, mean z")
+    ax.set(xlim=(-lim, lim), ylim=(-lim, lim), aspect="equal", xlabel=f"{upper} channels, mean z-score",
+           ylabel=f"{lower} channels, mean z-score")
     labelled = table.loc[list(codes)]
     offsets = place_labels(ax, labelled[["x", "y"]].to_numpy(), table[["x", "y"]].to_numpy(), min_pt=label_pt)
     for (feature, row), off in zip(labelled.iterrows(), offsets):
@@ -338,7 +340,25 @@ def plot_slices(fig, atlas, df, pids, regions, feature, x, y, w, h, gap, zoom, m
     cb.ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(3))
     cb.ax.xaxis.set_major_formatter(tick_formatter(feature))
     cb.ax.tick_params(labelsize=5, length=1.5, pad=1)
-    return axes + [cb.ax]
+    key = plot_pc_key(fig, x + w + gap + w * 0.1, y + h + 0.8, 14, 6.5)
+    return axes + [cb.ax, key]
+
+
+def plot_pc_key(fig, x, y, w, h, fontsize=5):
+    """Small triangle key of the PC1-3 inks (barycentric mix, as `landmarks.plot_pc_key`) at (x, y, w, h) mm."""
+    ax = axes_mm(fig, x, y, w, h)
+    vertices = np.array([[0.5, np.sqrt(3) / 2], [0, 0], [1, 0]])
+    gx, gy = np.meshgrid(np.linspace(0, 1, 200), np.linspace(0, np.sqrt(3) / 2, 200))
+    t = np.linalg.solve(np.c_[vertices[0] - vertices[2], vertices[1] - vertices[2]],
+                        np.c_[gx.ravel(), gy.ravel()].T - vertices[2][:, None])
+    bary = np.c_[t[0], t[1], 1 - t[0] - t[1]]
+    key = np.c_[lm.mix_inks(np.clip(bary, 0, 1)), np.all(bary >= 0, axis=1)].reshape(200, 200, 4)
+    ax.imshow(key, extent=[0, 1, 0, np.sqrt(3) / 2], origin="lower", interpolation="bilinear")
+    ax.add_patch(matplotlib.patches.Polygon(vertices, fill=False, edgecolor="0.3", linewidth=0.4))
+    for c, (tx, ty, ha) in enumerate([(0.62, 0.8, "left"), (-0.08, 0.02, "right"), (1.08, 0.02, "left")]):
+        ax.text(tx, ty, f"PC{c + 1}", ha=ha, va="center", fontsize=fontsize)
+    ax.set_xlim(-0.6, 1.6), ax.set_ylim(-0.05, 0.92), ax.set_aspect("equal"), ax.axis("off")
+    return ax
 
 
 def plot_channel_column(ax, depth, colors, ylim, max_half_um=30):
@@ -568,7 +588,8 @@ def plot_depth_profile(ax, df, depths, feature, ylim, step_um=20, min_probes=5):
     ax.spines["left"].set_visible(False)
     ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(2))
     ax.tick_params(axis="x", labelsize=5, length=1.5, pad=1)
-    ax.set_title(f"Median, IQR\n{len(depths)} probes", fontsize=5.5)
+    ax.set_title(f"All {len(depths)} probes\nmedian, IQR", fontsize=5.5)
+    ax.set_xlabel(feature_label(feature), fontsize=5.5, labelpad=1)
 
 
 # ---------------------------------------------------------------------------------------------- figures
@@ -639,8 +660,8 @@ def figure_interfaces(atlas, df, pca, interfaces=INTERFACES, n_probes=N_PROBES):
         codes = label_codes(table)
         ax = axes_mm(fig, 110, y0 + 4, 42, 42)
         plot_feature_crossplot(ax, table, *regions, d_lim, codes, lim=xy_lim)
-        ax.set_title(f"{'/'.join(regions)}: {int(table['x_n'].iloc[0]):,} / {int(table['y_n'].iloc[0]):,} channels",
-                     fontsize=6)
+        ax.set_title(f"{'/'.join(regions)}: {int(table['x_n'].iloc[0]):,} / {int(table['y_n'].iloc[0]):,} channels\n"
+                     f"each feature z-scored over all {len(df):,} atlas channels", fontsize=6)
         plot_crossplot_key(fig, 100, y0 + 56, 78, table, codes, *regions, d_lim)
         panel_label(ax, "abcdef"[2 * b + 1])
     place_panel_labels(fig)

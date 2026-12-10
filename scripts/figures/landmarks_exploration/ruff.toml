@@ -1,0 +1,4 @@
+# The official figure modules live one level up and are reached through `_parent` (see _parent.py):
+# keep them in the local import block, after `import _parent`.
+[lint.isort]
+known-first-party = ["_parent", "_panel_labels", "landmarks", "landmarks_supplementary"]
