@@ -1,17 +1,17 @@
-"""The website supplementary figure: snapshots of the ElectRA website (https://ephys-atlas.iblcore.org).
+"""The website supplementary figure: snapshots of the ElectRA website (https://electra.iblcore.org).
 
 a: the whole interface, with the recorded spike-band RMS of the channels averaged by Beryl region, four regions
-selected (VISp, CA1, LP, CP) and their distributions compared. b: the datasets that can be loaded, including a
-local dataset. c-i: the same coronal section (AP -2.0 mm) in seven views: the predicted electrophysiological
-volume, its boundaries, the spike-sorted units, the Brain-Wide Map, gene expression (AGEA), cell classes (MERFISH)
-and lipids. j: the four selected regions in 3D.
+selected (VISp, CA1, LP, CP) and their distributions compared. b, c: the crossplots of all features for two regions,
+a sharp interface (SUB/SCm) and a weak contrast (CB/MY). d-j: the same coronal section (AP -2.0 mm) in seven views:
+the predicted electrophysiological volume, its boundaries, the spike-sorted units, the Brain-Wide Map, gene
+expression (AGEA), cell classes (MERFISH) and lipids. k: the four selected regions in 3D.
 
 Every snapshot is a link of the website (its state is in the URL), captured by a headless Chrome
 (_headless_chrome.py: Chrome must be installed). The PNGs and the links are kept under SNAPSHOT_DIR, with the
 build of the website they show, so the figure is composed again without the network; set RECAPTURE to take them
 again from the live website. The cursor guides of the sections and the controls of the 3D view are hidden, and the
-Data menu is shown whole (STYLE); nothing else is changed. In the figure, the empty margins of the single views and
-the empty gap before their colour bars are cut. Writes `website_snapshots.pdf` / `.png` under RESULTS_DIR/figures.
+crossplots show the scatter only, with larger axis labels (STYLE); nothing else is changed. In the figure, the empty
+margins of the single views and the empty gap before their colour bars are cut. Writes `website_snapshots.pdf` / `.png` under RESULTS_DIR/figures.
 """
 # %%
 import datetime
@@ -27,7 +27,7 @@ from ephys_atlas.paths import RESULTS_DIR
 from PIL import Image
 
 # --- user-editable settings ---------------------------------------------------------------------
-SITE = "https://ephys-atlas.iblcore.org/app/"
+SITE = "https://electra.iblcore.org/app/"
 SNAPSHOT_DIR = RESULTS_DIR.joinpath("figures", "website_snapshots")  # PNGs, links and website build
 FIGURES_DIR = RESULTS_DIR.joinpath("figures")
 RECAPTURE = False  # True: take every snapshot again from the live website; or a list of SNAPSHOTS keys
@@ -36,19 +36,22 @@ SELECTED = {"VISp": -385, "CA1": -382, "LP": -218, "CP": -672}  # signed Allen i
 MM = 1 / 25.4
 FIG_W = 180  # mm
 DPI = 450  # resolution of the snapshots in the figure
+CMAP = "coolwarm"  # colormap of the feature values (website `cmap`), in every panel
+# region pairs of the crossplots (k, l), signed Allen ids: a sharp interface and a weak contrast
+PAIRS = {"sharp": {"SUB": -502, "SCm": -294}, "weak": {"CB": -512, "MY": -354}}
 # -------------------------------------------------------------------------------------------------
 
 EPHYS = dict(project="ephys-atlas", edition="ibl-review-20261113-v5")
 GENOMICS = dict(project="genomics", edition="ibl-review-20261007-v1")
 CURSOR = f"-2500,{AP_UM},-3000"  # ML, AP, DV in um; only AP matters for the coronal views
-CHANNELS = dict(dataset="ephys_atlas_channels", release="2026_W42-ibl-review-20261113-v1", **EPHYS)
-SECTION = dict(max="coronal", cursor=CURSOR)  # one coronal view, filling the window
+CHANNELS = dict(dataset="ephys_atlas_channels", release="2026_W42-ibl-review-20261113-v1", **EPHYS, cmap=CMAP)
+SECTION = dict(max="coronal", cursor=CURSOR, cmap=CMAP)  # one coronal view, filling the window
 
 # key: (panel title, website state, kind). kind: "app" = the whole window, "menu" = the open Data menu,
-# "slice" = the maximized coronal view, "scene" = the maximized 3D view.
+# "slice" = the maximized coronal view, "scene" = the maximized 3D view, "pair" = the crossplot of all features
+# for two selected regions.
 SNAPSHOTS = {
     "interface": ("", dict(**CHANNELS, parcel="beryl", selected=",".join(map(str, SELECTED.values()))), "app"),
-    "datasets": ("", dict(**CHANNELS, parcel="beryl"), "menu"),
     "volume": (
         "Predicted spike-band RMS",
         dict(dataset="ephys_atlas_volumes", release="2026_W46-ibl-review-20261113-v1", **EPHYS, feature="rms_ap",
@@ -80,9 +83,9 @@ SNAPSHOTS = {
         "slice",
     ),
     "merfish": (
-        "Thalamic glutamatergic cells (MERFISH)",
+        "IT-ET glutamatergic cells (MERFISH)",
         dict(dataset="merfish_class", release="class-processed-all-3b4a73f-ibl-review-20261007-v1", **GENOMICS,
-             feature="type-18", repr="volume", **SECTION),
+             feature="type-1", repr="volume", **SECTION),
         "slice",
     ),
     "lipids": (
@@ -97,12 +100,18 @@ SNAPSHOTS = {
              max="secondary"),
         "scene",
     ),
+    **{
+        f"pair_{name}": (
+            " vs ".join(pair), dict(**CHANNELS, parcel="beryl", selected=",".join(map(str, pair.values()))), "pair",
+        )
+        for name, pair in PAIRS.items()
+    },
 }
 # Window (CSS px) and device pixels per CSS pixel. The whole interface needs 1600 px for its wide layout. The
 # coronal views are taken in a small (phone-layout) window at a high scale, so that their colour-bar labels stay
 # legible; the 3D view loads only in a wider layout.
-WINDOW = {"app": (1600, 1000), "menu": (1600, 1000), "slice": (720, 620), "scene": (1100, 900)}
-SCALE = {"app": 2, "menu": 2, "slice": 3, "scene": 2}
+WINDOW = {"app": (1600, 1000), "slice": (720, 620), "scene": (1100, 900), "pair": (1400, 1800)}
+SCALE = {"app": 2, "slice": 3, "scene": 2, "pair": 2}
 
 TOUR_SEEN = "localStorage.setItem('ibl-ephys-atlas:help-tour-seen:v1', 'seen')"  # no welcome tour
 READY = (  # the slice views and every panel have loaded
@@ -115,13 +124,17 @@ READY_SCENE = (  # the 3D view has loaded (the hidden panels report loading unti
 )
 STYLE = {  # CSS added before a snapshot
     "slice": "line[data-source-axis] { display: none !important; }",  # the cursor guides
-    "menu": ".context-menu__panel { max-height: none !important; }",  # the whole list, without scrolling
     "scene": ".secondary-view__scene3d-controls, .secondary-view__scene3d-notice { display: none !important; }",
+    # the scatter only, its axis labels enlarged to stay legible at ~40 mm (the marker-size legend is dropped; the
+    # y label is moved inside the plot so the larger font is not clipped)
+    "pair": ".region-pair__plot > text:nth-of-type(n+3), .region-pair__legend { display: none !important; }"
+            " .region-pair__plot text { font-size: 30px !important; }"
+            " .region-pair__plot > text:nth-of-type(2) { dominant-baseline: hanging; }",
 }
 CROP = {
-    "menu": "div.context-menu__panel[data-open='true']",
     "slice": "section.view-frame[data-maximized='true'] .view-frame__viewport",
     "scene": "section.secondary-view[data-maximized='true'] .secondary-view__scene3d-host",
+    "pair": "svg.region-pair__plot",
 }
 
 
@@ -150,13 +163,10 @@ def capture(keys) -> None:
             chrome.wait_until(READY_SCENE if kind == "scene" else READY)
             if kind in STYLE:
                 _add_style(chrome, STYLE[kind])
-            if kind == "app":  # open the comparison of the selected regions
+            if kind in ("app", "pair"):  # open the comparison of the selected regions
                 chrome.evaluate("document.querySelector('button.analysis-panel__toggle').click()")
                 time.sleep(1)
-                chrome.wait_until(READY)
-            elif kind == "menu":
-                chrome.evaluate("document.querySelector('button[aria-label^=\"Data:\"]').click()")
-                chrome.wait_until(f"!!document.querySelector({json.dumps(CROP['menu'])})")
+                chrome.wait_until(READY + (" && !!document.querySelector('.region-pair__plot')" if kind == "pair" else ""))
             time.sleep(2)
             png = chrome.stable_screenshot(clip=chrome.rect(CROP[kind]) if kind in CROP else None)
             SNAPSHOT_DIR.joinpath(f"{key}.png").write_bytes(png)
@@ -224,20 +234,25 @@ missing = [key for key in SNAPSHOTS if key in again or not SNAPSHOT_DIR.joinpath
 if missing:
     capture(missing)
 
-# %% figure: a and b on top, c-j below (two rows of four views)
+# %% figure: a with the crossplots b and c beside it, then d-k (two rows of four views)
 GAP = 3.0  # mm between panels
 TITLE_H = 3.0  # mm above a view, for its title
 ROW_GAP = 5.0  # mm between the two rows of views, for the panel labels
+TOP = 5.0  # mm above a, for its label
 TILE_W = (FIG_W - 3 * GAP) / 4
 tile_keys = [key for key in SNAPSHOTS if SNAPSHOTS[key][2] in ("slice", "scene")]
 views = {key: snapshot(key) for key in tile_keys}
 # the height of the widest coronal view at TILE_W; the 3D view fits in the same box
 tile_h = min(TILE_W * v.height / v.width for k, v in views.items() if SNAPSHOTS[k][2] == "slice")
-app, menu = snapshot("interface"), snapshot("datasets")
-# a and b share one height; their widths fill the row
-top_h = (FIG_W - GAP) / (app.width / app.height + menu.width / menu.height)
-app_w, menu_w = top_h * app.width / app.height, top_h * menu.width / menu.height
-y_tiles = 5.0 + top_h + ROW_GAP
+pair_keys = [key for key in SNAPSHOTS if SNAPSHOTS[key][2] == "pair"]
+app = snapshot("interface")
+# a ends just before the last column of views; the square crossplots fill that column at the height of a, so
+# that the labels b, c line up with g, k
+x_pairs = 3 * (TILE_W + GAP)
+app_w = x_pairs - 1.0
+top_h = app_w / (app.width / app.height)
+pair_w = (top_h - 2 * TITLE_H - ROW_GAP) / 2
+y_tiles = TOP + top_h + ROW_GAP
 FIG_H = y_tiles + 2 * (TITLE_H + tile_h) + ROW_GAP + 0.5
 
 plt.rcParams.update({"font.family": "Arial", "font.size": 6, "pdf.fonttype": 42, "mathtext.fontset": "custom",
@@ -252,23 +267,25 @@ def axes_mm(x, y, w, h):
     return ax
 
 
-ax_a = axes_mm(0, 5.0, app_w, top_h)
-ax_a.imshow(fitted(app, app_w), interpolation="none", aspect="auto")
-panel_label(ax_a, "a")
-ax_b = axes_mm(app_w + GAP, 5.0, menu_w, top_h)
-ax_b.imshow(fitted(menu, menu_w), interpolation="none", aspect="auto")
-panel_label(ax_b, "b")
-
-for i, (key, label) in enumerate(zip(tile_keys, "cdefghij")):
-    row, col = divmod(i, 4)
-    im = fitted(views[key], TILE_W, tile_h)
-    h, w = np.array(im.shape[:2]) / (MM * DPI)  # mm
-    y0 = y_tiles + row * (TITLE_H + tile_h + ROW_GAP) + TITLE_H
-    ax = axes_mm(col * (TILE_W + GAP) + (TILE_W - w) / 2, y0 + (tile_h - h) / 2, w, h)
+def titled(key: str, label: str, x: float, y: float, w: float, h: float):
+    """Snapshot ``key`` fitted and centred in the ``w`` x ``h`` mm box at ``x``, ``y``, its title above."""
+    im = fitted(views.get(key) or snapshot(key), w, h)
+    ih, iw = np.array(im.shape[:2]) / (MM * DPI)  # mm
+    ax = axes_mm(x + (w - iw) / 2, y + (h - ih) / 2, iw, ih)
     ax.imshow(im, interpolation="none", aspect="auto")
-    ax_title = axes_mm(col * (TILE_W + GAP), y0 - TITLE_H, TILE_W, TITLE_H)
+    ax_title = axes_mm(x, y - TITLE_H, w, TITLE_H)
     ax_title.text(0.5, 0.15, SNAPSHOTS[key][0], ha="center", va="bottom", fontsize=6, transform=ax_title.transAxes)
     panel_label([ax_title, ax], label)
+
+
+ax_a = axes_mm(0, TOP, app_w, top_h)
+ax_a.imshow(fitted(app, app_w), interpolation="none", aspect="auto")
+panel_label(ax_a, "a")
+for i, (key, label) in enumerate(zip(pair_keys, "bc")):
+    titled(key, label, x_pairs, TOP + TITLE_H + i * (TITLE_H + pair_w + ROW_GAP), FIG_W - x_pairs, pair_w)
+for i, (key, label) in enumerate(zip(tile_keys, "defghijk")):
+    row, col = divmod(i, 4)
+    titled(key, label, col * (TILE_W + GAP), y_tiles + row * (TITLE_H + tile_h + ROW_GAP) + TITLE_H, TILE_W, tile_h)
 
 place_panel_labels(fig)
 FIGURES_DIR.mkdir(parents=True, exist_ok=True)
