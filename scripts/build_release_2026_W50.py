@@ -30,7 +30,7 @@ Usage:
 import argparse
 import json
 import shutil
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -152,8 +152,8 @@ def main(args):
     dst_cells = args.dst.joinpath("projects", UNIT_PROJECT, "cells_aggregates", LABEL)
     dst_features.mkdir(parents=True, exist_ok=True)
     dst_cells.mkdir(parents=True, exist_ok=True)
-    manifest = dict(label=LABEL, source_label=SOURCE_LABEL, created=datetime.now().isoformat(timespec="seconds"),
-                    decisions="ELECTRA_RELEASE_DECISIONS.md", files={})
+    manifest = {"label": LABEL, "source_label": SOURCE_LABEL, "created": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "decisions": "ELECTRA_RELEASE_DECISIONS.md", "files": {}}
 
     # --- loader check: every insertion's channels against SpikeSortingLoader on internal Alyx -----
     check = pd.read_parquet(args.loader_check).set_index("pid")
@@ -172,13 +172,13 @@ def main(args):
         src = args.src_features.joinpath(name)
         if name in CHANNEL_TABLES and patch is not None:
             df = patch_channels(pd.read_parquet(src), patch)
-            manifest["files"][name] = dict(channels_patched=df.attrs["n_patched"])
+            manifest["files"][name] = {"channels_patched": df.attrs["n_patched"]}
             df.to_parquet(dst_features.joinpath(name))
             if name == "channels.pqt":
                 channels = df
         else:
             shutil.copy2(src, dst_features.joinpath(name))
-            manifest["files"][name] = dict(copied=True)
+            manifest["files"][name] = {"copied": True}
         pids = set(pd.read_parquet(dst_features.joinpath(name), columns=[]).reset_index()["pid"]) \
             if name != "snippets_df.pqt" else set(pd.read_parquet(dst_features.joinpath(name), columns=["pid"])["pid"])
         assert pids == feature_pids, f"{name}: insertions differ from channels.pqt"
@@ -194,10 +194,10 @@ def main(args):
         units = unit_positions(units.loc[keep], channels)
         moved = np.linalg.norm(units[["x", "y", "z"]].to_numpy() - before, axis=1) * 1e6 > MAX_CHANNEL_SHIFT_UM
         units.to_parquet(dst_cells.joinpath(name))
-        manifest["files"][name] = dict(rows_in=int(keep.size), rows_out=int(keep.sum()),
-                                       insertions_dropped=sorted(set(pd.read_parquet(args.src_cells.joinpath(name), columns=["pid"])["pid"].astype(str)) - feature_pids),
-                                       units_moved=int(moved.sum()),
-                                       insertions_with_units_moved=int(units.loc[moved, "pid"].nunique()))
+        manifest["files"][name] = {"rows_in": int(keep.size), "rows_out": int(keep.sum()),
+                                       "insertions_dropped": sorted(set(pd.read_parquet(args.src_cells.joinpath(name), columns=["pid"])["pid"].astype(str)) - feature_pids),
+                                       "units_moved": int(moved.sum()),
+                                       "insertions_with_units_moved": int(units.loc[moved, "pid"].nunique())}
         print(f"{name}: {keep.sum()} of {keep.size} units kept, {moved.sum()} moved onto their channel")
     good = pd.read_parquet(dst_cells.joinpath("clusters_good.table.pqt"), columns=["uuids"])
     allu = pd.read_parquet(dst_cells.joinpath("clusters.table.pqt"), columns=["uuids"])
@@ -208,17 +208,17 @@ def main(args):
     wmask = pc.is_in(pc.cast(wt["pid"], pa.string()), value_set=pa.array(sorted(feature_pids))).to_numpy(zero_copy_only=False)
     masks["waveforms.table.pqt"] = wmask
     pq.write_table(wt.filter(pa.array(wmask)), dst_cells.joinpath("waveforms.table.pqt"))
-    manifest["files"]["waveforms.table.pqt"] = dict(rows_in=int(wmask.size), rows_out=int(wmask.sum()))
+    manifest["files"]["waveforms.table.pqt"] = {"rows_in": int(wmask.size), "rows_out": int(wmask.sum())}
     del wt
 
     # --- arrays whose rows follow a table ----------------------------------------------------------
     for name, table in ROW_ARRAYS.items():
         src = args.src_cells.joinpath(name)
         if args.tables_only:
-            manifest["files"][name] = dict(skipped="--tables-only")
+            manifest["files"][name] = {"skipped": "--tables-only"}
             continue
         shape = subset_array(src, dst_cells.joinpath(name), masks[table])
-        manifest["files"][name] = dict(rows_out=shape[0], shape=list(shape))
+        manifest["files"][name] = {"rows_out": shape[0], "shape": list(shape)}
         print(f"{name}: {shape}")
     for name in COPY_AS_IS:
         if not args.tables_only:
@@ -231,8 +231,8 @@ def main(args):
     old = det["histology"].copy()
     det["histology"] = det["pid"].map(check["source"]).to_numpy()
     det.to_parquet(dst_cells.joinpath("df_probe_details.pqt"))
-    manifest["files"]["df_probe_details.pqt"] = dict(rows=len(det), histology_relabelled=int((old.to_numpy() != det["histology"].to_numpy()).sum()),
-                                                     histology=det["histology"].value_counts().to_dict())
+    manifest["files"]["df_probe_details.pqt"] = {"rows": len(det), "histology_relabelled": int((old.to_numpy() != det["histology"].to_numpy()).sum()),
+                                                     "histology": det["histology"].value_counts().to_dict()}
 
     # --- final checks -----------------------------------------------------------------------------
     ch = pd.read_parquet(dst_features.joinpath("channels.pqt")).reset_index()
