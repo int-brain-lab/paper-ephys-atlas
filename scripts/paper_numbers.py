@@ -49,7 +49,8 @@ RETRAIN = QC_DIR / f"retrain_levels_{TAG}"  # scripts/qc_retraining
 FIGURES = RESULTS_DIR / "figures"
 EVAL = RESULTS_DIR / "interpolation_evaluation" / TAG  # scripts/interpolation_evaluation
 UNIT_SUMMARY = RESULTS_DIR / "unit_level_model_results" / TAG / "summary.json"
-DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{TAG}.json"
+DATASET_VINTAGE = "2026_W50"  # release of the dataset counts (scripts/dataset_numbers.py)
+DATASET_NUMBERS = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{DATASET_VINTAGE}.json"
 OUT = RESULTS_DIR / "paper_numbers" / f"paper_numbers_{TAG}.json"
 CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
 
