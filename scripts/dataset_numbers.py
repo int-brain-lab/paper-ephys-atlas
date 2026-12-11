@@ -18,17 +18,28 @@ import pandas as pd
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-VINTAGE = "2026_W42"
-UNIT_DATA_VINTAGE = "2026_W41"  # units the unit-level release was trained on (same insertions and positions)
+VINTAGE = "2026_W50"  # feature and cells-aggregates release: channels and units
 PROJECT = "ea_active"
-RELEASE_TAG = "0.0.1"  # the channel- and unit-level releases the counts describe
-CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{RELEASE_TAG}_encoder"  # for split.json
-UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"  # the unit-level split
-UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{RELEASE_TAG}"  # prepared unit data
+# Release whose probe splits the counts use. The 1.0.0 models keep the 0.0.1 splits: W50 has the same
+# insertions and QC as W42, and the insertions W50 drops had units only (training).
+SPLIT_TAG = "0.0.1"
+CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{SPLIT_TAG}_encoder"  # local, else the Hub
+UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{SPLIT_TAG}_unit.json"  # local, else the Hub
+# Prepared unit data of the release (run_unit_model.py, or prepare_unit_data on VINTAGE's cells aggregates)
+UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{VINTAGE}"
 REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
 MIN_CHANNELS_PER_REGION = 1  # a region counts as covered with at least this many channels (the paper: 1)
 ALYX = "https://alyx.internationalbrainlab.org"
 # -------------------------------------------------------------------------------------------------
+
+
+def split_file(local: Path, repo_id: str) -> Path:
+    """The split.json of a release: the local file if present, else the one published on the Hub."""
+    if local.exists():
+        return local
+    from ephysatlas import model_registry
+
+    return model_registry.resolve_model(repo_id, revision=SPLIT_TAG).joinpath("split.json")
 
 
 def sessions_and_labs(pids: list[str]) -> pd.DataFrame:
@@ -85,7 +96,7 @@ def main():
 
     out = {
         "release": VINTAGE,
-        "models": RELEASE_TAG,
+        "splits": SPLIT_TAG,
         "insertions_in_release": int(len(all_pids)),
         "excluded_qc": int(len(excluded & set(all_pids))),
         "qc_level": pid_qc_filter.LEVEL,
@@ -100,9 +111,9 @@ def main():
     if (CHANNEL_RELEASE / "merfish_vol_pca.npy").exists():
         out.update(sampled_voxels(channels[["x", "y", "z"]].to_numpy()))
 
-    split_file = CHANNEL_RELEASE / "split.json"
-    if split_file.exists():
-        split = json.loads(split_file.read_text())
+    channel_split = split_file(CHANNEL_RELEASE / "split.json", "int-brain-lab/ea-encoder-channel")
+    if channel_split.exists():
+        split = json.loads(channel_split.read_text())
         test = set(split["test_pids"])
         train_eids = set(ses.loc[[p for p in split["train_pids"] if p in ses.index], "eid"])
         out["split"] = {k: len(split[k]) for k in ("train_pids", "validation_pids", "test_pids")}
@@ -116,8 +127,9 @@ def main():
         unit_pids = np.load(prepared / "pids.npy", allow_pickle=True).astype(str)
         out["NUnitCount"] = int(len(unit_pids))
         out["unit_insertions"] = int(len(np.unique(unit_pids)))
-        if UNIT_SPLIT.exists():
-            usplit = json.loads(UNIT_SPLIT.read_text())
+        unit_split = split_file(UNIT_SPLIT, "int-brain-lab/ea-encoder-unit")
+        if unit_split.exists():
+            usplit = json.loads(unit_split.read_text())
             for name, key in (("validation", "validation_pids"), ("test", "test_pids")):
                 sel = np.isin(unit_pids, usplit[key])
                 out[f"units_{name}"] = [int(sel.sum()), int(len(np.unique(unit_pids[sel])))]
@@ -125,7 +137,7 @@ def main():
             sel = ~np.isin(unit_pids, usplit["validation_pids"] + usplit["test_pids"])
             out["units_train"] = [int(sel.sum()), int(len(np.unique(unit_pids[sel])))]
     print(json.dumps(out, indent=1))
-    path = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{RELEASE_TAG}.json"
+    path = RESULTS_DIR / "paper_numbers" / f"dataset_numbers_{VINTAGE}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=1))
     print(f"-> {path}")
