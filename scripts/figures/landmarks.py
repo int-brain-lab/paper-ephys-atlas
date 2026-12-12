@@ -45,7 +45,6 @@ import matplotlib.path
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
-import one.remote.aws
 import pandas as pd
 import scipy.ndimage
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
@@ -502,23 +501,6 @@ def show_slice(ax, atlas, image, axis, **kwargs):
     return im
 
 
-def load_slice_outlines(slice_name, mapping=OUTLINE_MAPPING):
-    """iblatlas' vectorised 10 um region outlines of one slice orientation, as `iblatlas.plots.load_slice_files` gives them.
-
-    iblatlas 1.3.1 asks the public bucket for atlas/{slice}_{mapping}_paths.npy (e.g. coronal_Allen_paths.npy), but the
-    bucket's keys are lower case (coronal_allen_paths.npy) and it has no horizontal_allen_paths.npy: the Allen outlines
-    of all three orientations are atlas/{slice}_paths.npy. This fetches the file under its bucket name, once, into the
-    iblatlas cache folder that `load_slice_files` uses.
-    """
-    mapping = mapping.lower()
-    name = f"{slice_name}_paths.npy" if mapping == "allen" else f"{slice_name}_{mapping}_paths.npy"
-    path = iblatlas.atlas.AllenAtlas._get_cache_dir() / "svg" / name
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        one.remote.aws.s3_download_file(f"atlas/{name}", path)
-    return np.load(path, allow_pickle=True)
-
-
 def vector_region_paths(coordinate, axis, mapping=OUTLINE_MAPPING):
     """Smooth outlines (`mapping` parcellation) from iblatlas' vectorised 10 um slices -> [(BrainRegions index, Path in um)]."""
     bc = iblatlas.atlas.get_bc(res_um=10)
@@ -528,7 +510,7 @@ def vector_region_paths(coordinate, axis, mapping=OUTLINE_MAPPING):
     (h0, dh), (v0, dv) = {0: ((bc.y0, bc.dy), (bc.z0, bc.dz)), 1: ((bc.x0, bc.dx), (bc.z0, bc.dz)),
                           2: ((bc.x0, bc.dx), (bc.y0, bc.dy))}[axis]
     paths = []
-    for reg in load_slice_outlines(slice_name, mapping).item().get(str(int(i_plane))):
+    for reg in iblatlas.plots.load_slice_files(slice_name, mapping).item().get(str(int(i_plane))):
         coords = reg["coordsReg"]
         if len(coords) == 0 or (isinstance(coords, dict) and len(coords["x"]) < 3):  # empty / degenerate outline
             continue
