@@ -29,12 +29,11 @@ from ibl_style.utils import double_column_fig
 from ephys_atlas.paths import RESULTS_DIR
 
 from _panel_labels import panel_label, place_panel_labels
-from _release import CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
+from _release import CHANNEL_MODEL_TAG, QC_DIR, SPLIT_ALL, VINTAGE, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
 ALIGNMENT_DIR = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
-QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
-SPLIT_ALL = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}_all.json"  # the automatic split, before the QC
+QC_TABLE = QC_DIR / "qc_levels.pqt"
 LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 FAR_UM = 500.0  # panel g: a potential misplacement, the auto-alignment 500 um or more from the recorded positions

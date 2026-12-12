@@ -78,7 +78,7 @@ def load_channel_interpolation_model_from_registry(
 # Unit-level metadata download / preparation for panel b
 # -----------------------------------------------------------------------------
 
-UNIT_PROJECT_DEFAULT = f"ibl_neuropixel_brainwide_01_{VINTAGE}"  # unit tables refreshed for the vintage (refresh_alignments.py)
+UNIT_PROJECT_DEFAULT = "ibl_neuropixel_brainwide_01"  # its cells_aggregates/<CELLS_AGGREGATES_LABEL> (2026_W50) tables
 
 
 def _first_existing_column(

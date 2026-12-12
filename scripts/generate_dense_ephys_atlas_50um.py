@@ -40,7 +40,7 @@ from ephysatlas.spatial_encoder.utils import FEATURE_LIST, get_device
 # Grid queries belong to no insertion: an id absent from the neighbour bank excludes nothing.
 GRID_PID = "dense_atlas_voxel"
 
-VINTAGE = "0.0.1"  # Hub tag (version) of the channel-level release (trained on the 2026_W42 features)
+VINTAGE = "1.0.0"  # Hub tag (version) of the channel-level release (trained on the 2026_W50 features)
 # The local release directory written by ``scripts/run_channel_model.py --mode train --no-upload``
 # is used when present (same files as the published release); otherwise the Hub release.
 LOCAL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{VINTAGE}_encoder"

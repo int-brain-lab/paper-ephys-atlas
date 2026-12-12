@@ -52,11 +52,12 @@ _logger = logging.getLogger("run_channel_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference" or "train"
 REPO_ID = "int-brain-lab/ea-encoder-channel"
-VINTAGE = "2026_W42"  # feature release to train on
-RELEASE_TAG = "0.0.1"  # Hub tag (model version, 0.0.1, ...) and release name of the model
+VINTAGE = "2026_W50"  # feature release to train on
+RELEASE_TAG = "1.0.0"  # Hub tag (model version, 0.0.1, ...) and release name of the model
 # The split to train on (train_pids, validation_pids, test_pids; insertions the QC marks bad are
 # left out by the data loader); None: a random split, or the --frozen-release's split.
-SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}.json"
+# The 0.0.1 split: the paper's split counts assume the same split for every release.
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_0.0.1.json"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: auto-detect (cuda, mps, cpu)
 

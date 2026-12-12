@@ -34,8 +34,8 @@ import pandas as pd
 from ephys_atlas.paths import RESULTS_DIR
 
 # %% User settings --------------------------------------------------------------------------------
-TAG = "0.0.1"  # channel- and unit-level releases (model version)
-VINTAGE = "2026_W42"  # feature release
+TAG = "1.0.0"  # channel- and unit-level releases (model version)
+VINTAGE = "2026_W50"  # feature release
 QC_LEVEL = "L3"
 DISTANCE = "median_distance_um"  # channel distance of an insertion: the median over its channels
 N_BOOT = 10_000  # bootstrap resamples of the confidence intervals
@@ -44,7 +44,7 @@ ALIGN = RESULTS_DIR / "alignment"
 HELDOUT = ALIGN / f"heldout_{TAG}" / "alignment_metrics.csv"
 HELDOUT_UNIT = ALIGN / f"heldout_{TAG}_unit_{TAG}" / "alignment_metrics.csv"
 DATASET = ALIGN / f"dataset_{TAG}" / "alignment_metrics.csv"
-QC_DIR = RESULTS_DIR / "qc" / VINTAGE
+QC_DIR = RESULTS_DIR / "qc" / "2026_W42"  # the QC levels (2026_W50 has the insertions and QC of 2026_W42)
 RETRAIN = QC_DIR / f"retrain_levels_{TAG}"  # scripts/qc_retraining
 FIGURES = RESULTS_DIR / "figures"
 EVAL = RESULTS_DIR / "interpolation_evaluation" / TAG  # scripts/interpolation_evaluation
@@ -304,7 +304,7 @@ def main():
     if current(DATASET):
         m = scored(DATASET, "histology")
         bad = q[f"{QC_LEVEL}_bad"].reindex(m.index).fillna(False).astype(bool)
-        split = json.loads((RESULTS_DIR / "releases" / "splits" / f"split_{TAG}_all.json").read_text())
+        split = json.loads((RESULTS_DIR / "releases" / "splits" / "split_0.0.1_all.json").read_text())
         test = m.index.isin(split["test_pids"])
         put("dataset-wide", "n pass / bad", f"{int((~bad).sum())} / {int(bad.sum())}", DATASET, "{}")
         for c in SCORES:
@@ -317,13 +317,15 @@ def main():
                 DATASET, "{}")
             put_difference("dataset-wide", f"test insertions, QC bad - QC pass, {c}", m.loc[test & bad, c],
                            m.loc[test & ~bad, c], DATASET, c, paired=False)
-        from alignment_qc import load_table, relocation_groups
+        # The typicality gain of Figure S8g (alignment_qc.py; the relocation check it replaced is gone).
+        from alignment_qc import load_table, typicality_groups
 
         dtab = load_table()
-        _, masks = relocation_groups(dtab)
-        put("dataset-wide", "QC pass moved > 200 um (with a typicality score)", int(masks["moved_pass"].sum()), DATASET, "{}")
-        put("dataset-wide", "relocation check: flagged / of which QC bad",
-            f"{int(masks['relocation'].sum())} / {int((masks['relocation'] & dtab['bad']).sum())}", DATASET, "{}")
+        gain, groups, reference = typicality_groups(dtab)
+        for label, mask, _ in groups:
+            put("dataset-wide", f"typicality gain, {' '.join(label.split())}: insertions / median gain",
+                f"{int(mask.sum())} / {float(gain[mask].median()):.3f}", DATASET, "{}")
+        put("dataset-wide", "typicality gain exceeded by 5% of the held-out QC-pass insertions", reference, DATASET, "{:.3f}")
 
     # ----- unit-level model -----
     if current(UNIT_SUMMARY):

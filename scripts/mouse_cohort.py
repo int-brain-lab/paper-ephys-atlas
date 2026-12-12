@@ -18,7 +18,8 @@ import pandas as pd
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
 # --- user-editable settings ---------------------------------------------------------------------
-TAG = "0.0.1"  # model version (Hub tag)
+TAG = "1.0.0"  # model version (Hub tag)
+SPLIT_TAG = "0.0.1"  # the splits the 1.0.0 models were trained on
 SPLITS = RESULTS_DIR / "releases" / "splits"  # split_<TAG>.json, split_<TAG>_unit.json (make_release_split.py)
 UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{TAG}"
 HELDOUT = RESULTS_DIR / "alignment" / f"heldout_{TAG}" / "alignment_metrics.csv"
@@ -31,8 +32,8 @@ N_BOOT = 10_000
 
 def insertions_of_release():
     """``({set: pids}, all pids)``: the insertions of the channel- and unit-level splits."""
-    ch = json.loads((SPLITS / f"split_{TAG}.json").read_text())
-    un = json.loads((SPLITS / f"split_{TAG}_unit.json").read_text())
+    ch = json.loads((SPLITS / f"split_{SPLIT_TAG}.json").read_text())
+    un = json.loads((SPLITS / f"split_{SPLIT_TAG}_unit.json").read_text())
     sets = {k: set(ch[f"{k}_pids"]) | set(un[f"{k}_pids"]) for k in ("train", "validation", "test")}
     units = set(map(str, np.unique(np.load(UNIT_PREPARED / "pids.npy", allow_pickle=True))))
     return sets, set().union(*sets.values()) | units

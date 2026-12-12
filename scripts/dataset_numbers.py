@@ -20,13 +20,15 @@ from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 # --- user-editable settings ---------------------------------------------------------------------
 VINTAGE = "2026_W50"  # feature and cells-aggregates release: channels and units
 PROJECT = "ea_active"
+UNIT_PROJECT = "ibl_neuropixel_brainwide_01"  # cells aggregates (units, insertion details)
 # Release whose probe splits the counts use. The 1.0.0 models keep the 0.0.1 splits: W50 has the same
 # insertions and QC as W42, and the insertions W50 drops had units only (training).
 SPLIT_TAG = "0.0.1"
 CHANNEL_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{SPLIT_TAG}_encoder"  # local, else the Hub
 UNIT_SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{SPLIT_TAG}_unit.json"  # local, else the Hub
-# Prepared unit data of the release (run_unit_model.py, or prepare_unit_data on VINTAGE's cells aggregates)
-UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / f"prepared_data_{VINTAGE}"
+# Prepared unit data of the unit-level release, as run_unit_model.py writes it (prepared_data_<model version>),
+# from VINTAGE's cells aggregates
+UNIT_PREPARED = DATA_DIR / "unit_level_model_data" / "prepared_data_1.0.0"
 REGION_MAPPING = "Allen"  # parcellation of the region count (iblatlas mapping: "Allen", "Beryl", "Cosmos")
 MIN_CHANNELS_PER_REGION = 1  # a region counts as covered with at least this many channels (the paper: 1)
 ALYX = "https://alyx.internationalbrainlab.org"
@@ -108,6 +110,13 @@ def main():
         "region_count_definition": f"{REGION_MAPPING} regions with >= {MIN_CHANNELS_PER_REGION} channels",
     }
 
+    # Insertion details of the cells aggregates: histology status, Brain-Wide Map membership, mouse.
+    details = pd.read_parquet(DATA_DIR / UNIT_PROJECT / "cells_aggregates" / VINTAGE / "df_probe_details.pqt")
+    details = details.set_index("pid")
+    out["histology_only"] = int((details.reindex(all_pids)["histology"] == "traced").sum())
+    out["bwm_insertions"] = int(details.reindex(all_pids)["bwm"].fillna(False).astype(bool).sum())
+    out["NMouseCount"] = int(details.reindex(pids)["subject"].nunique())
+
     if (CHANNEL_RELEASE / "merfish_vol_pca.npy").exists():
         out.update(sampled_voxels(channels[["x", "y", "z"]].to_numpy()))
 
@@ -118,6 +127,7 @@ def main():
         train_eids = set(ses.loc[[p for p in split["train_pids"] if p in ses.index], "eid"])
         out["split"] = {k: len(split[k]) for k in ("train_pids", "validation_pids", "test_pids")}
         out["test_channels"] = int(channels.index.get_level_values("pid").isin(test).sum())
+        out["test_mice"] = int(details.reindex(sorted(test))["subject"].nunique())
         out["test_insertions_sharing_a_session_with_training"] = int(
             sum(ses.loc[p, "eid"] in train_eids for p in test if p in ses.index)
         )

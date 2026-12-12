@@ -30,16 +30,12 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon, Rectang
 from ibl_style.style import figure_style
 from ibl_style.utils import double_column_fig
 
-from ephys_atlas.paths import RESULTS_DIR
-
 from _panel_labels import panel_label, place_panel_labels
-from _release import CHANNEL_MODEL_TAG, VINTAGE, figures_dir as FIGURES_DIR
+from _release import QC_DIR, SPLIT_ALL, figures_dir as FIGURES_DIR
 
 # %% Settings ------------------------------------------------------------------------------------
-QC_DIR = RESULTS_DIR / "qc" / VINTAGE
 QC_TABLE = QC_DIR / "qc_levels.pqt"  # one row per insertion: z-scores and labels at every level
 PLANTED_TABLE = QC_DIR / "planted_levels.pqt"  # the planted problems, scored like real insertions
-SPLIT_ALL = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}_all.json"  # every insertion, before the QC
 LEVEL = "L3"  # the level of the released filter
 LEVEL_LIMITS = {  # (band tests, position tests, track rank)
     "L1": (7, 5, 0.9),

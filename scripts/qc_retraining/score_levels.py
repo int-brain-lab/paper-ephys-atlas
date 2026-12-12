@@ -26,7 +26,7 @@ import pandas as pd
 from ephys_atlas.paths import RESULTS_DIR
 from train_levels import HERE, MODEL_TAG, QC_TABLE, manifests  # noqa: E402
 
-VINTAGE = "2026_W42"
+VINTAGE = "2026_W50"
 # The clipping percentiles of the targets, the same for every model: those of the released model.
 PUBLISHED = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"
 REL = Path("releases") / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"

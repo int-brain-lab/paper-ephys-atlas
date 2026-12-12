@@ -80,13 +80,13 @@ def _current_local_release(path: Path, version: str):
 # The published interpolation models, and the vintage the figures are made from.
 CHANNEL_MODEL_HUB_REPO_ID = "int-brain-lab/ea-encoder-channel"
 UNIT_MODEL_REPO_ID = "int-brain-lab/ea-encoder-unit"
-VINTAGE = "2026_W42"  # the feature release
+VINTAGE = "2026_W50"  # the feature release
 # The channel-level release (Hub tag), trained on VINTAGE's insertions that pass the QC filter
 # (scripts/make_release_split.py). Its local release directory, written by
 # ``scripts/run_channel_model.py --mode train --no-upload``, is used when present and current
 # (see _current_local_release), so the figures can be made before the release is published on the
 # Hub; otherwise the release is loaded from the Hub.
-CHANNEL_MODEL_TAG = "0.0.1"  # model versions are semantic (0.0.1, ...), unlike the year_Www data releases
+CHANNEL_MODEL_TAG = "1.0.0"  # model versions are semantic (0.0.1, ...), unlike the year_Www data releases
 CHANNEL_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-channel", f"{CHANNEL_MODEL_TAG}_encoder")
 CHANNEL_MODEL_REPO_ID = (
     _current_local_release(CHANNEL_MODEL_LOCAL_RELEASE, CHANNEL_MODEL_TAG) or CHANNEL_MODEL_HUB_REPO_ID
@@ -96,17 +96,23 @@ CHANNEL_MODEL_REPO_ID = (
 # volumes and split. Its local release directory, written by
 # ``scripts/run_unit_model.py --mode train --no-upload``, is used when present and current, as for
 # the channel model.
-UNIT_DATA_VINTAGE = "2026_W41"
-UNIT_MODEL_REVISION = "0.0.1"
+UNIT_DATA_VINTAGE = "2026_W50"
+UNIT_MODEL_REVISION = "1.0.0"
 UNIT_MODEL_LOCAL_RELEASE = RESULTS_DIR.joinpath("releases", "ea-encoder-unit", f"{UNIT_MODEL_REVISION}_unit")
 UNIT_MODEL = _current_local_release(UNIT_MODEL_LOCAL_RELEASE, UNIT_MODEL_REVISION) or UNIT_MODEL_REPO_ID
 # The release's prepared unit data (one directory per release, as scripts/run_unit_model.py).
 UNIT_PREPARED_DATA_DIR = DATA_DIR.joinpath("unit_level_model_data", f"prepared_data_{UNIT_MODEL_REVISION}")
 
-# The insertions each release left out, written by scripts/make_release_split.py.
+# The insertions each release left out, written by scripts/make_release_split.py. The 1.0.0 models
+# were trained on the 0.0.1 splits (the 2026_W50 release has the insertions and QC of 2026_W42).
+SPLIT_TAG = "0.0.1"
+SPLIT_ALL = RESULTS_DIR.joinpath("releases", "splits", f"split_{SPLIT_TAG}_all.json")  # the automatic split, before the QC
+# The QC levels (ibleatools scripts/build_pid_qc_filter.py), computed on 2026_W42: the 2026_W50
+# release has the same insertions and QC.
+QC_DIR = RESULTS_DIR.joinpath("qc", "2026_W42")
 RELEASE_SPLITS = {
-    "channel": RESULTS_DIR.joinpath("releases", "splits", f"split_{CHANNEL_MODEL_TAG}.json"),
-    "unit": RESULTS_DIR.joinpath("releases", "splits", f"split_{UNIT_MODEL_REVISION}_unit.json"),
+    "channel": RESULTS_DIR.joinpath("releases", "splits", f"split_{SPLIT_TAG}.json"),
+    "unit": RESULTS_DIR.joinpath("releases", "splits", f"split_{SPLIT_TAG}_unit.json"),
 }
 
 

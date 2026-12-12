@@ -5,7 +5,7 @@ Models: ``none`` (no QC: every training and validation insertion of the split) a
 (the training and validation insertions that pass that level, ``qc_levels.pqt`` of ibleatools
 scripts/build_pid_qc_filter.py). The test set is
 the split's 210 test insertions, never trained on; scores on subsets of it come from score_levels.py.
-The context volumes are those of the 2026_W42 release (atlas-derived, no electrophysiology), the
+The context volumes are those of the released model (atlas-derived, no electrophysiology), the
 architecture and settings are the release's, one seed per model, and the probe-confidence model is
 not trained (it plays no part in R2 or in the alignment path).
 
@@ -25,11 +25,13 @@ import pandas as pd
 # %% Settings ------------------------------------------------------------------------------------
 from ephys_atlas.paths import RESULTS_DIR
 
-VINTAGE = "2026_W42"
-QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"  # ibleatools scripts/build_pid_qc_filter.py
-MODEL_TAG = "0.0.1"  # the code version of the released models (mirroring about the atlas midline)
-OUT_DIR = RESULTS_DIR / "qc" / VINTAGE / f"retrain_levels_{MODEL_TAG}"  # one release directory per model
-CONTEXT_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / "2026_W42_encoder"  # context volumes
+VINTAGE = "2026_W50"  # feature release the models are trained on
+# The QC levels were computed on 2026_W42; 2026_W50 has the same insertions and QC.
+QC_DIR = RESULTS_DIR / "qc" / "2026_W42"
+QC_TABLE = QC_DIR / "qc_levels.pqt"  # ibleatools scripts/build_pid_qc_filter.py
+MODEL_TAG = "1.0.0"  # the version of the released models whose settings are retrained
+OUT_DIR = QC_DIR / f"retrain_levels_{MODEL_TAG}"  # one release directory per model
+CONTEXT_RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{MODEL_TAG}_encoder"  # context volumes
 PAPER_SCRIPTS = Path(__file__).resolve().parents[1]
 MODELS = ("none", "L1", "L2", "L3", "L4", "L5")
 HERE = OUT_DIR

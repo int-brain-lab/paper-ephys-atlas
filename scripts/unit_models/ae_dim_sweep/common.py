@@ -2,7 +2,7 @@
 reconstruction numbers of the unit-model validation figure).
 
 Data, split and training settings are those of the released unit model (TAG, whose autoencoder
-was trained on the 2026_W41 unit data of the insertions that pass the QC filter, with the TAG
+was trained on the 2026_W50 unit data of the insertions that pass the QC filter, with the TAG
 split; prepared data in prepared_data_<TAG>). Run in order: evaluate_release.py, train_sweep.py,
 evaluate_runs.py, make_figure.py. Reconstruction quality is measured in the
 input space the autoencoder trains on: the prepared arrays as stored (max-abs normalized
@@ -21,7 +21,7 @@ from ephysatlas.unit_level_encoder.config import Config
 from ephysatlas.unit_level_encoder.data import load_prepared_data
 
 # ---- settings -----------------------------------------------------------------------------------
-TAG = "0.0.1"  # Hub tag (version) of the unit-level model
+TAG = "1.0.0"  # Hub tag (version) of the unit-level model
 RELEASE_DIR = RESULTS_DIR / "releases" / "ea-encoder-unit" / f"{TAG}_unit"
 PREPARED_DATA_DIR = DATA_DIR / "unit_level_model_data" / f"prepared_data_{TAG}"
 OUT_DIR = RESULTS_DIR / "unit_models" / f"ae_dim_sweep_{TAG}"

@@ -16,7 +16,7 @@ dependencies = [
     # Public inference API and the channel/unit-level interpolation models, with ibleatools' full
     # feature stack, pinned to the release the figures and numbers are made with (models 0.0.1;
     # 0.16.0 reads the model_version / data_vintage manifests the Hub releases now carry).
-    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@1.0.1",
+    "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@1.1.0",
     # The misaligned-probe figure reads the histology with the alignment GUI's loader. Pinned to the
     # merge of ibl-alignment-gui#32 (data_vintage manifests), which no release tag has yet.
     "ibl-alignment-gui @ git+https://github.com/int-brain-lab/ibl-alignment-gui.git@9a07afaf249c66f2589782fef1efb2951d4322cc",

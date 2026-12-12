@@ -20,8 +20,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "figures"))
 
 import interpolation_ablation as ablation  # noqa: E402
-from _release import CHANNEL_MODEL_TAG, interpolation_evaluation_dir  # noqa: E402
-from ephys_atlas.paths import DATA_DIR, RESULTS_DIR  # noqa: E402
+from _release import QC_DIR, RELEASE_SPLITS, interpolation_evaluation_dir  # noqa: E402
+from ephys_atlas.paths import DATA_DIR  # noqa: E402
 from ephysatlas.models.encoder_inpainting import NEIGHBOUR_DRAW_SEED  # noqa: E402
 from ephysatlas.spatial_encoder.utils import (  # noqa: E402
     FEATURE_GROUPS,
@@ -35,9 +35,9 @@ EVAL_DIR = interpolation_evaluation_dir
 GROUPS = ("lf", "ap", "waveform")
 GROUP_INDEX = {g: np.array([FEATURE_LIST.index(f) for f in FEATURE_GROUPS[g]]) for g in GROUPS}
 # Subject of every insertion (the QC's table) and session of every insertion.
-MICE = RESULTS_DIR / "qc" / ablation.VINTAGE / "mice.csv"
+MICE = QC_DIR / "mice.csv"
 SESSIONS = DATA_DIR / "alignment" / "insertion_sessions.pqt"
-SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{CHANNEL_MODEL_TAG}.json"
+SPLIT = RELEASE_SPLITS["channel"]
 RADIUS_UM = 500
 M_MAX = 8
 DRAWS = 4
