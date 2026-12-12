@@ -8,7 +8,7 @@ with open("requirements.txt") as f:
 
 setuptools.setup(
     name="paper-ephys-atlas",
-    version="0.0.0",
+    version="1.0.0",
     author="IBL",
     description="paper-ephys-atlas code",
     long_description=long_description,

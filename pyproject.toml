@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-ephys-atlas"
-version = "0.0.0"
+version = "1.0.0"
 description = "paper-ephys-atlas code"
 readme = "README.md"
 # Matches ibleatools, which requires >=3.12 (since its #139): with a lower bound a fresh install on

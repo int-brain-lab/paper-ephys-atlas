@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "paper-ephys-atlas: training, evaluation and figure scripts of the electrophysiological atlas"
+abstract: >
+  The scripts behind the figures and numbers of "An electrophysiological atlas of
+  the mouse brain" by the International Brain Laboratory: training and evaluation of
+  the channel- and unit-level models and the region decoders, and the figures, run on
+  the 2026_W50 feature and unit release with the 1.0.0 models.
+version: 1.0.0
+date-released: 2026-12-12
+license: MIT
+repository-code: "https://github.com/int-brain-lab/paper-ephys-atlas"
+authors:
+  - name: "International Brain Laboratory"
+    email: "info@internationalbrainlab.org"
+    website: "https://www.internationalbrainlab.com"
+keywords:
+  - neuroscience
+  - electrophysiology
+  - Neuropixels
+  - brain atlas
+  - mouse
