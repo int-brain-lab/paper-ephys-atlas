@@ -10,6 +10,7 @@ abstract: >
 version: 1.0.0
 date-released: 2026-12-12
 license: MIT
+doi: "10.5281/zenodo.25132344"
 repository-code: "https://github.com/int-brain-lab/paper-ephys-atlas"
 authors:
   - name: "International Brain Laboratory"
