@@ -58,7 +58,7 @@ VOLUME_FILE = DATA_DIR.joinpath("encoding_volumes", PROJECT, VOLUME_VINTAGE, "br
 REALIGNMENT_FILE = Path(__file__).parent.joinpath("landmarks_data", "realignment.csv")
 # channel-level model of the re-alignment: ea-encoder-channel 1.0.0 (trained on FEATURES_VINTAGE), pinned to its commit
 CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
-CHANNEL_MODEL_COMMIT = "5aff3d8c168a74b018bde42129b4d3466578dcbb"
+CHANNEL_MODEL_COMMIT = "e9f50250a301b5d57338aa3d25d02717ae85dd88"
 HISTOLOGY_PROJECT = "ibl_neuropixel_brainwide_01"  # published histology tracks (Alyx xyz_picks) of the re-alignment
 HISTOLOGY_PICKS_SHA256 = "068de43b45dea8cc3468ed06e259e123ff15c973760f78e54ffd3a3f25d047ff"
 FIGURES_DIR = RESULTS_DIR.joinpath("figures")
