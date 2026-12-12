@@ -64,10 +64,12 @@ def voxel_index(xyz):
 def merfish(level):
     """Denoised composition volume (all types kept) and the name of each type."""
     from iblatlas.atlas import AllenAtlas
-    from iblatlas.genomics.merfish import TAXONOMY, load_volume
+    from iblatlas.genomics.merfish import TAXONOMY, is_non_neuronal, load_volume
 
     vol, labels, _ = load_volume(level, label="processed", include_non_neuronal=True)
-    # The taxonomy table that load_volume's is_non_neuronal reads, next to the volumes.
+    # The taxonomy table, next to the volumes. With include_non_neuronal=True, load_volume does not read it, so
+    # is_non_neuronal fetches it (a small table of the IBL atlas bucket) when it is not in the cache yet.
+    is_non_neuronal(level, labels)
     table = pd.read_parquet(AllenAtlas._get_cache_dir() / "merfish" / f"{TAXONOMY[level][0]}.pqt")
     return vol, table.loc[labels.astype(int), level].to_numpy().astype(str)
 

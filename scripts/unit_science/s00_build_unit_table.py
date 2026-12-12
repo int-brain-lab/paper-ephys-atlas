@@ -45,12 +45,10 @@ for j, c in enumerate(names):
     df[f"tab_{c}"] = tab_feats[:, j]
 
 # Cluster-table metrics of each unit, joined on (pid, cluster_id), from the cells aggregates the unit
-# release was prepared from (its project and the label folder of ephysatlas.data).
-import ephysatlas.data  # noqa: E402
-
+# release was prepared from (cells_aggregates/<UNIT_DATA_VINTAGE>).
 good = pd.read_parquet(
-    Path(_release.data_dir) / f"ibl_neuropixel_brainwide_01_{_release.UNIT_DATA_VINTAGE}" / "cells_aggregates"
-    / ephysatlas.data.CELLS_AGGREGATES_LABEL / "clusters_good.table.pqt"
+    Path(_release.data_dir) / "ibl_neuropixel_brainwide_01" / "cells_aggregates"
+    / _release.UNIT_DATA_VINTAGE / "clusters_good.table.pqt"
 )
 good["pid"] = good["pid"].astype(str)
 good["cluster_id"] = good["cluster_id"].astype(np.int64)

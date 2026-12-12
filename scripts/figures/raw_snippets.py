@@ -21,7 +21,7 @@ from iblatlas.regions import BrainRegions
 from ibldsp.voltage import destripe
 from one.api import ONE
 
-FEATURES_VINTAGE = "2026_W42"
+FEATURES_VINTAGE = "2026_W50"
 PROJECT = "ea_active"
 CHANNELS_FILE = DATA_DIR.joinpath(PROJECT, FEATURES_VINTAGE, "agg_full", "channels.pqt")
 CACHE_DIR = DATA_DIR.joinpath("raw_snippets")  # destriped blocks

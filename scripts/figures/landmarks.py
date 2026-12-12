@@ -45,20 +45,21 @@ import matplotlib.path
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
+import one.remote.aws
 import pandas as pd
 import scipy.ndimage
 from ephys_atlas.paths import DATA_DIR, RESULTS_DIR
 
-FEATURES_VINTAGE = "2026_W42"  # per-channel features and positions
-VOLUME_VINTAGE = "2026_W46"  # 50 um encoding volume (slices, PCs, edges)
+FEATURES_VINTAGE = "2026_W50"  # per-channel features and positions
+VOLUME_VINTAGE = "2026_W50"  # 50 um encoding volume (slices, PCs, edges)
 PROJECT = "ea_active"
 FEATURES_DIR = DATA_DIR.joinpath(PROJECT, FEATURES_VINTAGE, "agg_full")
 VOLUME_FILE = DATA_DIR.joinpath("encoding_volumes", PROJECT, VOLUME_VINTAGE, "brainwide_ephys_atlas_50um.npz")
 # one row per landmark insertion: the outcome of the visual review and whether its re-alignment is used
 REALIGNMENT_FILE = Path(__file__).parent.joinpath("landmarks_data", "realignment.csv")
-# channel-level model of the re-alignment: ea-encoder-channel 0.0.1 (trained on FEATURES_VINTAGE), pinned to its commit
+# channel-level model of the re-alignment: ea-encoder-channel 1.0.0 (trained on FEATURES_VINTAGE), pinned to its commit
 CHANNEL_MODEL_REPO_ID = "int-brain-lab/ea-encoder-channel"
-CHANNEL_MODEL_COMMIT = "a38f20fec0bdca7a396d6ebf4044b23ab81345cd"
+CHANNEL_MODEL_COMMIT = "5aff3d8c168a74b018bde42129b4d3466578dcbb"
 HISTOLOGY_PROJECT = "ibl_neuropixel_brainwide_01"  # published histology tracks (Alyx xyz_picks) of the re-alignment
 HISTOLOGY_PICKS_SHA256 = "068de43b45dea8cc3468ed06e259e123ff15c973760f78e54ffd3a3f25d047ff"
 FIGURES_DIR = RESULTS_DIR.joinpath("figures")
@@ -501,6 +502,23 @@ def show_slice(ax, atlas, image, axis, **kwargs):
     return im
 
 
+def load_slice_outlines(slice_name, mapping=OUTLINE_MAPPING):
+    """iblatlas' vectorised 10 um region outlines of one slice orientation, as `iblatlas.plots.load_slice_files` gives them.
+
+    iblatlas 1.3.1 asks the public bucket for atlas/{slice}_{mapping}_paths.npy (e.g. coronal_Allen_paths.npy), but the
+    bucket's keys are lower case (coronal_allen_paths.npy) and it has no horizontal_allen_paths.npy: the Allen outlines
+    of all three orientations are atlas/{slice}_paths.npy. This fetches the file under its bucket name, once, into the
+    iblatlas cache folder that `load_slice_files` uses.
+    """
+    mapping = mapping.lower()
+    name = f"{slice_name}_paths.npy" if mapping == "allen" else f"{slice_name}_{mapping}_paths.npy"
+    path = iblatlas.atlas.AllenAtlas._get_cache_dir() / "svg" / name
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        one.remote.aws.s3_download_file(f"atlas/{name}", path)
+    return np.load(path, allow_pickle=True)
+
+
 def vector_region_paths(coordinate, axis, mapping=OUTLINE_MAPPING):
     """Smooth outlines (`mapping` parcellation) from iblatlas' vectorised 10 um slices -> [(BrainRegions index, Path in um)]."""
     bc = iblatlas.atlas.get_bc(res_um=10)
@@ -510,7 +528,7 @@ def vector_region_paths(coordinate, axis, mapping=OUTLINE_MAPPING):
     (h0, dh), (v0, dv) = {0: ((bc.y0, bc.dy), (bc.z0, bc.dz)), 1: ((bc.x0, bc.dx), (bc.z0, bc.dz)),
                           2: ((bc.x0, bc.dx), (bc.y0, bc.dy))}[axis]
     paths = []
-    for reg in iblatlas.plots.load_slice_files(slice_name, mapping).item().get(str(int(i_plane))):
+    for reg in load_slice_outlines(slice_name, mapping).item().get(str(int(i_plane))):
         coords = reg["coordsReg"]
         if len(coords) == 0 or (isinstance(coords, dict) and len(coords["x"]) < 3):  # empty / degenerate outline
             continue

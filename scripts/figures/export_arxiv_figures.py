@@ -31,6 +31,7 @@ FIGURES = [
     "interpolation_ablation_sagittal.pdf",
     "interpolation_accuracy.pdf",
     "website_snapshots.pdf",
+    "landmarks_supplementary_interfaces.pdf",
     "unit_model_validation.pdf",
     "unit_alignment.pdf",
     "alignment_qc.pdf",

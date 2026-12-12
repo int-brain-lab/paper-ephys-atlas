@@ -33,6 +33,7 @@ from _release import (
     release_excluded_pids,
     CHANNEL_MODEL_REPO_ID,
     CHANNEL_MODEL_TAG,
+    QC_DIR,
     VINTAGE,
     draw_atlas_slice,
     figures_dir as FIGURES_DIR,
@@ -526,7 +527,7 @@ def plot_auto_alignment_figure(
 # whole dataset (scripts/run_alignment_dataset.py) places FAR_UM or more from their recorded
 # positions, for every insertion of the release and for the Brain-Wide Map ones (Alyx tag).
 FAR_UM = 500.0
-QC_TABLE = RESULTS_DIR / "qc" / VINTAGE / "qc_levels.pqt"
+QC_TABLE = QC_DIR / "qc_levels.pqt"
 DATASET_ALIGNMENTS = RESULTS_DIR / "alignment" / f"dataset_{CHANNEL_MODEL_TAG}"
 PUBLIC_RELEASES = RESULTS_DIR / "paper_numbers" / "public_release_insertions_2026_11_12.json"
 OVERLAP_STYLE = {  # wedge: (label, face color, hatch color or None)

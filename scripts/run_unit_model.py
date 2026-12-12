@@ -65,19 +65,20 @@ _logger = logging.getLogger("run_unit_model")
 # ------------------------------------------------------------------------------------------------
 MODE = "inference"  # "inference", "train" or "publish"
 REPO_ID = "int-brain-lab/ea-encoder-unit"
-RELEASE_TAG = "0.0.1"  # Hub tag (model version) of the unit-level release
+RELEASE_TAG = "1.0.0"  # Hub tag (model version) of the unit-level release
 CHANNEL_MODEL = "int-brain-lab/ea-encoder-channel"  # or a local channel release directory
-CHANNEL_MODEL_REVISION = "0.0.1"  # Hub tag (model version) of CHANNEL_MODEL; ignored for a directory
+CHANNEL_MODEL_REVISION = "1.0.0"  # Hub tag (model version) of CHANNEL_MODEL; ignored for a directory
 # Reuse the autoencoder and the probe split of this earlier unit release (repo id or local release
 # directory, and its tag), trained on the same data; None trains a new autoencoder.
 AUTOENCODER_FROM = None
 # The probe split to train on (make_release_split.py: insertions the QC marks bad for their
 # alignment, AP band or waveforms left out); None: the channel-level release's split.
-SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / f"split_{RELEASE_TAG}_unit.json"
+# The 0.0.1 split: the paper's split counts assume the same split for every release.
+SPLIT_MANIFEST = RESULTS_DIR / "releases" / "splits" / "split_0.0.1_unit.json"
 # Unit tables under DATA_DIR/UNIT_PROJECT/cells_aggregates/<ephysatlas.data.CELLS_AGGREGATES_LABEL>/:
-# the cells aggregates whose unit positions follow the 2026_W41 alignments
-# (scripts/refresh_alignments.py derives them from the previous release's aggregates).
-UNIT_PROJECT = "ibl_neuropixel_brainwide_01_2026_W41"
+# the 2026_W50 cells aggregates, every unit on its peak channel and restricted to the 1,049 insertions
+# of the 2026_W50 feature release (scripts/build_release_2026_W50.py).
+UNIT_PROJECT = "ibl_neuropixel_brainwide_01"
 UPLOAD = True  # train mode: push the packaged release to REPO_ID, tagged RELEASE_TAG (--no-upload: local only)
 DEVICE = None  # None: cuda if available, else cpu
 

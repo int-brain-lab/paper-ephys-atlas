@@ -21,10 +21,10 @@ from ephysatlas.alignment.models import ChannelModel
 from iblatlas.atlas import AllenAtlas
 
 # %% User settings --------------------------------------------------------------------------------
-TAG = "0.0.1"  # channel-level release (model version)
-VINTAGE = "2026_W42"  # feature release
+TAG = "1.0.0"  # channel-level release (model version)
+VINTAGE = "2026_W50"  # feature release
 RELEASE = RESULTS_DIR / "releases" / "ea-encoder-channel" / f"{TAG}_encoder"
-SPLIT = RESULTS_DIR / "releases" / "splits" / f"split_{TAG}.json"
+SPLIT = RESULTS_DIR / "releases" / "splits" / "split_0.0.1.json"  # the 1.0.0 models keep the 0.0.1 split
 OUT = RESULTS_DIR / "paper_numbers" / f"prediction_options_{TAG}.csv"
 FIBER_TRACTS, VENTRICLES, ROOT = 1009, 73, 997  # Allen ids
 
