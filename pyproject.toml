@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-ephys-atlas"
-version = "0.0.0"
+version = "1.0.0"
 description = "paper-ephys-atlas code"
 readme = "README.md"
 # Matches ibleatools, which requires >=3.12 (since its #139): with a lower bound a fresh install on
@@ -17,6 +17,7 @@ dependencies = [
     # feature stack, pinned to the release the figures and numbers are made with (models 0.0.1;
     # 0.16.0 reads the model_version / data_vintage manifests the Hub releases now carry).
     "ibleatools[full] @ git+https://github.com/int-brain-lab/ibleatools.git@1.1.0",
+    "iblatlas>=1.3.2",  # ibleatools 1.1.0 only requires >=1.3.1
     # The misaligned-probe figure reads the histology with the alignment GUI's loader. Pinned to the
     # merge of ibl-alignment-gui#32 (data_vintage manifests), which no release tag has yet.
     "ibl-alignment-gui @ git+https://github.com/int-brain-lab/ibl-alignment-gui.git@9a07afaf249c66f2589782fef1efb2951d4322cc",
