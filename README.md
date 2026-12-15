@@ -27,7 +27,7 @@ types and their sub-types, whose weights depend on the molecular context at the 
 |---|---|
 | `scripts/run_channel_model.py` | train + publish (`--mode train`, `--no-upload` to keep it local) or try out (default) the channel-level model |
 | `scripts/run_unit_model.py` | the same for the unit-level model |
-| `scripts/figures/` | the paper figures, one script per figure, named after it; its PDF takes the script's name (`export_arxiv_figures.py` copies them to the Overleaf folder under the same names) |
+| `scripts/figures/` | the paper figures, one script per figure, named after it; its PDF takes the script's name (`export_cell_figures.py` copies them to the Overleaf folder under the same names) |
 | `scripts/unit_science/` | the putative cell types figure: the putative cell types against MERFISH classes and ground-truth cerebellar neurons |
 | `scripts/generate_dense_ephys_atlas_50um.py` | the dense 50 µm channel-level atlas (HDF5) |
 | `scripts/make_release_split.py` | the automatic split of a release (before and after the QC) |

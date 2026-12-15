@@ -6,7 +6,7 @@ b. The squared distance of the recorded channels to one window of the prediction
 c. The recorded channels shifted along the prediction.
 d. The cost matrix those shifts build.
 
-No longer in the paper; export_arxiv_figures.py still copies it.
+No longer in the paper; export_cell_figures.py still copies it.
 """
 import matplotlib.pyplot as plt
 import numpy as np
